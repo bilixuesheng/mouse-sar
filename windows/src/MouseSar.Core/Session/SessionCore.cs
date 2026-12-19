@@ -65,6 +65,12 @@ public sealed class SessionCore(IDesktopPort desktop)
                 case PopupMessage:
                     reply = new PopupRejected();
                     break;
+                case Scroll sc:
+                    desktop.ScrollWheel(sc.Dx, sc.Dy);
+                    break;
+                case Zoom z:
+                    desktop.CtrlScrollWheel(z.Delta);
+                    break;
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }

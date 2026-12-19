@@ -16,6 +16,11 @@ public sealed record PopupMessage(string Title, string Content, int FontSize, in
 
 /// <summary>Sent to the 手机端 when the 电脑端 has turned off receiving 弹窗消息.</summary>
 public sealed record PopupRejected : Message;
+/// <summary>Wheel scroll in Windows wheel units (120 = one notch). <c>Dy</c> &gt; 0 scrolls up, <c>Dx</c> &gt; 0 scrolls right.</summary>
+public sealed record Scroll(int Dx, int Dy) : Message;
+
+/// <summary>Zoom, equivalent to Ctrl + wheel by <c>Delta</c> wheel units. Positive zooms in.</summary>
+public sealed record Zoom(int Delta) : Message;
 
 public enum MouseButton : byte
 {

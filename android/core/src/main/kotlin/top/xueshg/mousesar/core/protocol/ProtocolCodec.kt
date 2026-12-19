@@ -21,6 +21,8 @@ object ProtocolCodec {
     private const val TYPE_POPUP_REJECTED: Byte = 0x51
     private const val POPUP_FLAG_FULL_SCREEN = 0x01
     private const val MAX_BODY_SIZE = 0xFFFF
+    private const val TYPE_SCROLL: Byte = 0x05
+    private const val TYPE_ZOOM: Byte = 0x06
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
     fun encode(message: Message): ByteArray {
@@ -32,6 +34,9 @@ object ProtocolCodec {
             is ButtonUp -> byteArrayOf(TYPE_BUTTON_UP, message.button.code.toByte())
             is PopupMessage -> encodePopup(message)
             PopupRejected -> byteArrayOf(TYPE_POPUP_REJECTED)
+            is Scroll -> ByteBuffer.allocate(5).put(TYPE_SCROLL)
+                .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
+            is Zoom -> ByteBuffer.allocate(3).put(TYPE_ZOOM).putShort(message.delta.toShortChecked()).array()
         }
         require(body.size <= MAX_BODY_SIZE) { "Message too large for one frame" }
         return ByteBuffer.allocate(body.size + 2).putShort(body.size.toShort()).put(body).array()
@@ -72,6 +77,8 @@ object ProtocolCodec {
             body[0] == TYPE_BUTTON_UP && size == 1 -> ButtonUp(button(body[1]))
             body[0] == TYPE_POPUP_MESSAGE -> decodePopup(payload)
             body[0] == TYPE_POPUP_REJECTED && size == 0 -> PopupRejected
+            body[0] == TYPE_SCROLL && size == 4 -> Scroll(payload.getShort().toInt(), payload.getShort().toInt())
+            body[0] == TYPE_ZOOM && size == 2 -> Zoom(payload.getShort().toInt())
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }

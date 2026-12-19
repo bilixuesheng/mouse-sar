@@ -19,6 +19,8 @@ public static class ProtocolCodec
     private const byte TypePopupMessage = 0x50;
     private const byte TypePopupRejected = 0x51;
     private const byte PopupFlagFullScreen = 0x01;
+    private const byte TypeScroll = 0x05;
+    private const byte TypeZoom = 0x06;
     private static readonly byte[] Magic = "MSAR"u8.ToArray();
 
     public static byte[] Encode(Message message)
@@ -34,6 +36,8 @@ public static class ProtocolCodec
                 .. UInt16(p.FontSize), .. UInt16(p.AutoCloseSeconds ?? 0),
                 .. Utf8WithLength(p.Title), .. Utf8WithLength(p.Content)],
             PopupRejected => [TypePopupRejected],
+            Scroll s => [TypeScroll, .. Int16(s.Dx), .. Int16(s.Dy)],
+            Zoom z => [TypeZoom, .. Int16(z.Delta)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
         if (body.Length > ushort.MaxValue) throw new ArgumentException("Message too large for one frame");
@@ -76,6 +80,9 @@ public static class ProtocolCodec
             TypeButtonUp when payload.Length == 1 => new ButtonUp(Button(payload[0])),
             TypePopupMessage => DecodePopup(payload),
             TypePopupRejected when payload.IsEmpty => new PopupRejected(),
+            TypeScroll when payload.Length == 4 => new Scroll(
+                BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
+            TypeZoom when payload.Length == 2 => new Zoom(BinaryPrimitives.ReadInt16BigEndian(payload)),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }

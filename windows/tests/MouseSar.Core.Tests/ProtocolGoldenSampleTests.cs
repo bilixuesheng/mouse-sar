@@ -58,6 +58,8 @@ public class ProtocolGoldenSampleTests
                 fields["title"], fields["content"], int.Parse(fields["fontSize"]),
                 fields["autoClose"] == "none" ? null : int.Parse(fields["autoClose"]), bool.Parse(fields["fullScreen"])),
             "PopupRejected" => new PopupRejected(),
+            "Scroll" => new Scroll(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
+            "Zoom" => new Zoom(int.Parse(fields["delta"])),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

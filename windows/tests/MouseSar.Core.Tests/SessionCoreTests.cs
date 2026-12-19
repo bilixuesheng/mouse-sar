@@ -39,6 +39,27 @@ public class SessionCoreTests
     }
 
     [Fact]
+    public void Scroll_scrolls_the_system_wheel_both_ways()
+    {
+        var device = ConnectedDevice();
+
+        device.Receive(new Scroll(0, -120));
+        device.Receive(new Scroll(30, 0));
+
+        Assert.Equal([new WheelScrolled(0, -120), new WheelScrolled(30, 0)], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Zoom_is_a_ctrl_wheel()
+    {
+        var device = ConnectedDevice();
+
+        device.Receive(new Zoom(120));
+
+        Assert.Equal([new CtrlWheelScrolled(120)], _desktop.Actions);
+    }
+
+    [Fact]
     public void Device_counts_as_connected_from_handshake_until_closed()
     {
         var device = _session.Accept();

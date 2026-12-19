@@ -54,6 +54,8 @@ class ProtocolGoldenSampleTest {
                 fullScreen = fields.getValue("fullScreen").toBooleanStrict(),
             )
             "PopupRejected" -> PopupRejected
+            "Scroll" -> Scroll(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
+            "Zoom" -> Zoom(fields.getValue("delta").toInt())
             else -> error("Unknown message in golden sample: $text")
         }
     }
