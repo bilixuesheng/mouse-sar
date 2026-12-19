@@ -20,6 +20,18 @@ data class KeyDown(val key: Int) : Message
 /** Keyboard key released; [key] is a Windows virtual-key code (VK_*). */
 data class KeyUp(val key: Int) : Message
 
+/** 弹窗消息 sent to the 电脑端. [autoCloseSeconds] null means it stays until dismissed. */
+data class PopupMessage(
+    val title: String,
+    val content: String,
+    val fontSize: Int,
+    val autoCloseSeconds: Int?,
+    val fullScreen: Boolean,
+) : Message
+
+/** The 电脑端 has turned off receiving 弹窗消息. */
+data object PopupRejected : Message
+
 enum class MouseButton(val code: Int) { Left(0), Right(1), Middle(2) }
 
 class ProtocolException(message: String) : Exception(message)

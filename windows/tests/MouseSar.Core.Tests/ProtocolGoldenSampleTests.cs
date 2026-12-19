@@ -63,6 +63,10 @@ public class ProtocolGoldenSampleTests
             "TextInput" => new TextInput(fields["text"]),
             "KeyDown" => new KeyDown(int.Parse(fields["key"])),
             "KeyUp" => new KeyUp(int.Parse(fields["key"])),
+            "PopupMessage" => new PopupMessage(
+                fields["title"], fields["content"], int.Parse(fields["fontSize"]),
+                fields["autoClose"] == "none" ? null : int.Parse(fields["autoClose"]), bool.Parse(fields["fullScreen"])),
+            "PopupRejected" => new PopupRejected(),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

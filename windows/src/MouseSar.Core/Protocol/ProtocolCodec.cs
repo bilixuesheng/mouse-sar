@@ -20,6 +20,9 @@ public static class ProtocolCodec
     private const byte TypeKeyDown = 0x11;
     private const byte TypeKeyUp = 0x12;
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private const byte TypePopupMessage = 0x50;
+    private const byte TypePopupRejected = 0x51;
+    private const byte PopupFlagFullScreen = 0x01;
     private static readonly byte[] Magic = "MSAR"u8.ToArray();
 
     public static byte[] Encode(Message message)
@@ -33,9 +36,14 @@ public static class ProtocolCodec
             TextInput t => [TypeTextInput, .. StrictUtf8.GetBytes(t.Text)],
             KeyDown k => [TypeKeyDown, checked((byte)k.Key)],
             KeyUp k => [TypeKeyUp, checked((byte)k.Key)],
+            PopupMessage p => [
+                TypePopupMessage, p.FullScreen ? PopupFlagFullScreen : (byte)0,
+                .. UInt16(p.FontSize), .. UInt16(p.AutoCloseSeconds ?? 0),
+                .. Utf8WithLength(p.Title), .. Utf8WithLength(p.Content)],
+            PopupRejected => [TypePopupRejected],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
-        if (body.Length > ushort.MaxValue) throw new ArgumentException("Message too long for one frame");
+        if (body.Length > ushort.MaxValue) throw new ArgumentException("Message too large for one frame");
         var frame = new byte[body.Length + 2];
         BinaryPrimitives.WriteUInt16BigEndian(frame, (ushort)body.Length);
         body.CopyTo(frame, 2);
@@ -76,8 +84,46 @@ public static class ProtocolCodec
             TypeTextInput => new TextInput(Utf8(payload)),
             TypeKeyDown when payload.Length == 1 => new KeyDown(payload[0]),
             TypeKeyUp when payload.Length == 1 => new KeyUp(payload[0]),
+            TypePopupMessage => DecodePopup(payload),
+            TypePopupRejected when payload.IsEmpty => new PopupRejected(),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
+    }
+
+    private static PopupMessage DecodePopup(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 5 || (payload[0] & ~PopupFlagFullScreen) != 0)
+            throw new ProtocolException("Malformed popup message");
+        var fontSize = BinaryPrimitives.ReadUInt16BigEndian(payload[1..]);
+        var autoClose = BinaryPrimitives.ReadUInt16BigEndian(payload[3..]);
+        var rest = payload[5..];
+        var title = ReadUtf8WithLength(ref rest);
+        var content = ReadUtf8WithLength(ref rest);
+        if (fontSize == 0 || !rest.IsEmpty) throw new ProtocolException("Malformed popup message");
+        return new PopupMessage(title, content, fontSize, autoClose == 0 ? null : autoClose, payload[0] == PopupFlagFullScreen);
+    }
+
+    private static string ReadUtf8WithLength(ref ReadOnlySpan<byte> span)
+    {
+        if (span.Length < 2) throw new ProtocolException("Malformed text field");
+        var length = BinaryPrimitives.ReadUInt16BigEndian(span);
+        if (span.Length < 2 + length) throw new ProtocolException("Malformed text field");
+        var text = Encoding.UTF8.GetString(span.Slice(2, length));
+        span = span[(2 + length)..];
+        return text;
+    }
+
+    private static byte[] Utf8WithLength(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        return [.. UInt16(bytes.Length), .. bytes];
+    }
+
+    private static byte[] UInt16(int value)
+    {
+        var bytes = new byte[2];
+        BinaryPrimitives.WriteUInt16BigEndian(bytes, checked((ushort)value));
+        return bytes;
     }
 
     private static MouseButton Button(byte value) =>

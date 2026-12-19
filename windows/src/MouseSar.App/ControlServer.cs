@@ -31,10 +31,20 @@ internal sealed class ControlServer(SessionCore session, int port) : IDisposable
 
     private void Serve(TcpClient client)
     {
-        var device = session.Accept();
+        var stream = client.GetStream();
+        var writeLock = new Lock();
+        var device = session.Accept(
+            (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "手机端",
+            message =>
+            {
+                lock (writeLock)
+                {
+                    try { stream.Write(ProtocolCodec.Encode(message)); }
+                    catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+                }
+            });
         try
         {
-            using var stream = client.GetStream();
             while (ProtocolCodec.ReadFrame(stream) is { } message)
                 device.Receive(message);
         }

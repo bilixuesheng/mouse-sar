@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 
 namespace MouseSar.App;
 
-/// <summary>Real desktop port adapter: injects mouse input with SendInput.</summary>
-internal sealed partial class Win32DesktopPort : IDesktopPort
+/// <summary>Real desktop port adapter: injects mouse input with SendInput; shows windows on the UI thread.</summary>
+internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPort
 {
     private const uint InputMouse = 0;
     private const uint MouseEventMove = 0x0001;
@@ -25,6 +26,9 @@ internal sealed partial class Win32DesktopPort : IDesktopPort
         MouseButton.Right => 0x0010u,
         _ => 0x0040u,
     });
+
+    public void ShowPopup(string deviceName, PopupMessage popup) =>
+        ui.TryEnqueue(() => new PopupWindow(deviceName, popup).Activate());
 
     private static void SendMouse(uint flags, int dx = 0, int dy = 0)
     {

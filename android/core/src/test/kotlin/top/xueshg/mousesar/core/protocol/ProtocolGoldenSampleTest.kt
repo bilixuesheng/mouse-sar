@@ -55,6 +55,14 @@ class ProtocolGoldenSampleTest {
             "TextInput" -> TextInput(fields.getValue("text"))
             "KeyDown" -> KeyDown(fields.getValue("key").toInt())
             "KeyUp" -> KeyUp(fields.getValue("key").toInt())
+            "PopupMessage" -> PopupMessage(
+                title = fields.getValue("title"),
+                content = fields.getValue("content"),
+                fontSize = fields.getValue("fontSize").toInt(),
+                autoCloseSeconds = fields.getValue("autoClose").takeUnless { it == "none" }?.toInt(),
+                fullScreen = fields.getValue("fullScreen").toBooleanStrict(),
+            )
+            "PopupRejected" -> PopupRejected
             else -> error("Unknown message in golden sample: $text")
         }
     }

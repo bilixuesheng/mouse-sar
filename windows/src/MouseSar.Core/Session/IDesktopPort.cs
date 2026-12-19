@@ -20,4 +20,7 @@ public interface IDesktopPort
 
     /// <summary>Releases a keyboard key; <paramref name="key"/> is a Windows virtual-key code (VK_*).</summary>
     void ReleaseKey(int key);
+
+    /// <summary>Shows a 弹窗消息 centered and topmost, labelled with the sending 手机端's name. Must not block.</summary>
+    void ShowPopup(string deviceName, PopupMessage popup);
 }

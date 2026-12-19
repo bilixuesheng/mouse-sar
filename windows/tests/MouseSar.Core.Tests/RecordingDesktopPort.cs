@@ -14,6 +14,7 @@ public sealed class RecordingDesktopPort : IDesktopPort
     public void TypeText(string text) => Actions.Add(new TextTyped(text));
     public void PressKey(int key) => Actions.Add(new KeyPressed(key));
     public void ReleaseKey(int key) => Actions.Add(new KeyReleased(key));
+    public void ShowPopup(string deviceName, PopupMessage popup) => Actions.Add(new PopupShown(deviceName, popup));
 }
 
 public abstract record DesktopAction;
@@ -23,3 +24,4 @@ public sealed record ButtonReleased(MouseButton Button) : DesktopAction;
 public sealed record TextTyped(string Text) : DesktopAction;
 public sealed record KeyPressed(int Key) : DesktopAction;
 public sealed record KeyReleased(int Key) : DesktopAction;
+public sealed record PopupShown(string DeviceName, PopupMessage Popup) : DesktopAction;
