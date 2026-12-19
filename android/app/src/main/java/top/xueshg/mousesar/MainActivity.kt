@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,7 +21,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,9 @@ import top.xueshg.mousesar.core.gesture.TouchAction
 import top.xueshg.mousesar.core.gesture.TouchEvent
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.PopupRejected
+import top.xueshg.mousesar.shell.ControlMode
+import top.xueshg.mousesar.shell.ControlShell
+import top.xueshg.mousesar.shell.CursorMode
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
@@ -76,7 +80,6 @@ private fun MouseSarApp() {
     var status by remember { mutableStateOf("") }
     var connection by remember { mutableStateOf<PcConnection?>(null) }
     var connecting by remember { mutableStateOf(false) }
-    var composingPopup by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     fun connect() {
@@ -91,7 +94,6 @@ private fun MouseSarApp() {
             },
         ) {
             connection = null
-            composingPopup = false
             status = "连接已断开"
         }
         scope.launch {
@@ -108,35 +110,58 @@ private fun MouseSarApp() {
         }
     }
 
+    val current = connection
+    if (current != null) {
+        ControlPage(current)
+        return
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.safeDrawingPadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val current = connection
-            if (current == null) {
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("电脑端 IP") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(onClick = ::connect, enabled = !connecting && host.isNotBlank()) { Text("连接") }
-            } else {
-                OutlinedButton(onClick = current::close) { Text("断开") }
-                // Temporary entry until the control page's top-right 弹窗消息 entry exists.
-                OutlinedButton(onClick = { composingPopup = true }) { Text("弹窗消息") }
-                if (composingPopup) {
-                    PopupComposeDialog(onSend = { current.send(listOf(it)) }, onDismiss = { composingPopup = false })
-                }
-            }
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it },
+                label = { Text("电脑端 IP") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = ::connect, enabled = !connecting && host.isNotBlank()) { Text("连接") }
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
-            if (current != null) {
-                TouchArea(onMessages = current::send, modifier = Modifier.weight(1f).fillMaxWidth())
-            }
         }
+    }
+}
+
+/** 控制页: the [ControlShell] with one screen per 模式. Mode screens plug in here. */
+@Composable
+private fun ControlPage(connection: PcConnection) {
+    var mode by rememberSaveable { mutableStateOf(ControlMode.Touchpad) }
+    var cursorMode by rememberSaveable { mutableStateOf(CursorMode.Takeover) }
+    ControlShell(
+        mode = mode,
+        onModeChange = { mode = it },
+        cursorMode = cursorMode,
+        onCursorModeChange = { cursorMode = it },
+        onDisconnect = connection::close,
+        onSendPopup = { connection.send(listOf(it)) },
+    ) { current, contentPadding ->
+        when (current) {
+            ControlMode.Touchpad -> TouchArea(
+                onMessages = connection::send,
+                modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 12.dp),
+            )
+            ControlMode.Keyboard -> ModePlaceholder("键盘模式", contentPadding)
+            ControlMode.Screen -> ModePlaceholder("投屏模式", contentPadding)
+        }
+    }
+}
+
+@Composable
+private fun ModePlaceholder(title: String, contentPadding: PaddingValues) {
+    Box(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.Center) {
+        Text("$title 即将推出", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
