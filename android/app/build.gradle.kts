@@ -12,8 +12,30 @@ android {
         applicationId = "top.xueshg.mousesar"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // The release workflow passes these from the tag (scripts/release/release.py).
+        versionCode = (findProperty("mousesar.versionCode") as String?)?.toInt() ?: 1
+        versionName = findProperty("mousesar.versionName") as String? ?: "0.1.0"
+    }
+
+    // Release APKs are signed with one fixed key so updates install over older versions.
+    // The key lives in GitHub Secrets; see docs/release.md. Without these env vars the
+    // release APK is left unsigned.
+    val releaseKeystore = System.getenv("MOUSESAR_KEYSTORE_FILE")
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("MOUSESAR_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MOUSESAR_KEY_ALIAS")
+                keyPassword = System.getenv("MOUSESAR_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {
