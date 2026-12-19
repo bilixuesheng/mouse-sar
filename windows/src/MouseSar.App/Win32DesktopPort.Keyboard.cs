@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace MouseSar.App;
@@ -6,9 +5,7 @@ namespace MouseSar.App;
 /// <summary>Keyboard half of the real desktop port adapter: virtual keys and KEYEVENTF_UNICODE text via SendInput.</summary>
 internal sealed partial class Win32DesktopPort
 {
-    private const uint InputKeyboard = 1;
     private const uint KeyEventExtendedKey = 0x0001;
-    private const uint KeyEventKeyUp = 0x0002;
     private const uint KeyEventUnicode = 0x0004;
     private const ushort VkReturn = 0x0D;
 
@@ -21,7 +18,7 @@ internal sealed partial class Win32DesktopPort
 
     public void TypeText(string text)
     {
-        var inputs = new List<KeyboardInput>();
+        var inputs = new List<INPUT>();
         foreach (var c in text.Replace("\r\n", "\n").Replace('\r', '\n'))
         {
             if (c == '\n')
@@ -31,58 +28,28 @@ internal sealed partial class Win32DesktopPort
                 continue;
             }
             // Each UTF-16 code unit (surrogate halves included) goes as its own Unicode key stroke.
-            inputs.Add(new KeyboardInput { type = InputKeyboard, ki = new KEYBDINPUT { wScan = c, dwFlags = KeyEventUnicode } });
-            inputs.Add(new KeyboardInput { type = InputKeyboard, ki = new KEYBDINPUT { wScan = c, dwFlags = KeyEventUnicode | KeyEventKeyUp } });
+            inputs.Add(Key(0, c, KeyEventUnicode));
+            inputs.Add(Key(0, c, KeyEventUnicode | KeyEventKeyUp));
         }
-        Send(inputs.ToArray());
+        if (inputs.Count > 0) Send(inputs.ToArray());
     }
 
-    public void PressKey(int key) => Send([VirtualKey((ushort)key, keyUp: false)]);
+    public void PressKey(int key) => Send(VirtualKey((ushort)key, keyUp: false));
 
-    public void ReleaseKey(int key) => Send([VirtualKey((ushort)key, keyUp: true)]);
+    public void ReleaseKey(int key) => Send(VirtualKey((ushort)key, keyUp: true));
 
-    private static KeyboardInput VirtualKey(ushort key, bool keyUp)
+    private static INPUT VirtualKey(ushort key, bool keyUp)
     {
         var flags = (ExtendedKeys.Contains(key) ? KeyEventExtendedKey : 0) | (keyUp ? KeyEventKeyUp : 0);
-        return new KeyboardInput
-        {
-            type = InputKeyboard,
-            ki = new KEYBDINPUT { wVk = key, wScan = (ushort)MapVirtualKey(key, 0), dwFlags = flags },
-        };
+        return Key(key, (ushort)MapVirtualKey(key, 0), flags);
     }
 
-    private static void Send(KeyboardInput[] inputs)
+    private static INPUT Key(ushort vk, ushort scan, uint flags) => new()
     {
-        Debug.Assert(Marshal.SizeOf<KeyboardInput>() == Marshal.SizeOf<INPUT>());
-        if (inputs.Length > 0) SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<KeyboardInput>());
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, KeyboardInput[] pInputs, int cbSize);
+        type = InputKeyboard,
+        u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags } },
+    };
 
     [DllImport("user32.dll")]
     private static extern uint MapVirtualKey(uint uCode, uint uMapType);
-
-    /// <summary>
-    /// A Win32 INPUT carrying a KEYBDINPUT. The two trailing uints pad it to the size of the union's largest member
-    /// (MOUSEINPUT is 8 bytes larger than KEYBDINPUT on both 32- and 64-bit), so cbSize equals sizeof(INPUT).
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KeyboardInput
-    {
-        public uint type;
-        public KEYBDINPUT ki;
-        private uint _pad1;
-        private uint _pad2;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public nint dwExtraInfo;
-    }
 }
