@@ -39,3 +39,7 @@ Name: "{autodesktop}\Mouse SAR"; Filename: "{app}\MouseSar.exe"; Tasks: desktopi
 
 [Run]
 Filename: "{app}\MouseSar.exe"; Description: "{cm:LaunchProgram,Mouse SAR}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Remove the autostart task (SchtasksAutostartPort) so it does not point at a deleted exe.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Mouse SAR"" /F"; Flags: runhidden; RunOnceId: "DeleteAutostartTask"
