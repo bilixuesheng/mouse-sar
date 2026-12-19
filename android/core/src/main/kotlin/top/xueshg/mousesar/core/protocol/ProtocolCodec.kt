@@ -17,6 +17,8 @@ object ProtocolCodec {
     private const val TYPE_RELATIVE_MOVE: Byte = 0x02
     private const val TYPE_BUTTON_DOWN: Byte = 0x03
     private const val TYPE_BUTTON_UP: Byte = 0x04
+    private const val TYPE_SCROLL: Byte = 0x05
+    private const val TYPE_ZOOM: Byte = 0x06
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
     fun encode(message: Message): ByteArray {
@@ -26,6 +28,9 @@ object ProtocolCodec {
                 .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
             is ButtonDown -> byteArrayOf(TYPE_BUTTON_DOWN, message.button.code.toByte())
             is ButtonUp -> byteArrayOf(TYPE_BUTTON_UP, message.button.code.toByte())
+            is Scroll -> ByteBuffer.allocate(5).put(TYPE_SCROLL)
+                .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
+            is Zoom -> ByteBuffer.allocate(3).put(TYPE_ZOOM).putShort(message.delta.toShortChecked()).array()
         }
         return ByteBuffer.allocate(body.size + 2).putShort(body.size.toShort()).put(body).array()
     }
@@ -63,6 +68,8 @@ object ProtocolCodec {
                 RelativeMove(payload.getShort().toInt(), payload.getShort().toInt())
             body[0] == TYPE_BUTTON_DOWN && size == 1 -> ButtonDown(button(body[1]))
             body[0] == TYPE_BUTTON_UP && size == 1 -> ButtonUp(button(body[1]))
+            body[0] == TYPE_SCROLL && size == 4 -> Scroll(payload.getShort().toInt(), payload.getShort().toInt())
+            body[0] == TYPE_ZOOM && size == 2 -> Zoom(payload.getShort().toInt())
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }

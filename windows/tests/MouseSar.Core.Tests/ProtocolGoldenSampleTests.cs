@@ -54,6 +54,8 @@ public class ProtocolGoldenSampleTests
             "RelativeMove" => new RelativeMove(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
             "ButtonDown" => new ButtonDown(Enum.Parse<MouseButton>(fields["button"])),
             "ButtonUp" => new ButtonUp(Enum.Parse<MouseButton>(fields["button"])),
+            "Scroll" => new Scroll(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
+            "Zoom" => new Zoom(int.Parse(fields["delta"])),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

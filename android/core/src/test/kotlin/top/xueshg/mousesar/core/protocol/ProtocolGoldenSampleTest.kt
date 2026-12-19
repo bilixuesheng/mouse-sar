@@ -46,6 +46,8 @@ class ProtocolGoldenSampleTest {
             "RelativeMove" -> RelativeMove(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
             "ButtonDown" -> ButtonDown(MouseButton.valueOf(fields.getValue("button")))
             "ButtonUp" -> ButtonUp(MouseButton.valueOf(fields.getValue("button")))
+            "Scroll" -> Scroll(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
+            "Zoom" -> Zoom(fields.getValue("delta").toInt())
             else -> error("Unknown message in golden sample: $text")
         }
     }

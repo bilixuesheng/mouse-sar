@@ -11,6 +11,12 @@ public sealed record ButtonDown(MouseButton Button) : Message;
 
 public sealed record ButtonUp(MouseButton Button) : Message;
 
+/// <summary>Wheel scroll in Windows wheel units (120 = one notch). <c>Dy</c> &gt; 0 scrolls up, <c>Dx</c> &gt; 0 scrolls right.</summary>
+public sealed record Scroll(int Dx, int Dy) : Message;
+
+/// <summary>Zoom, equivalent to Ctrl + wheel by <c>Delta</c> wheel units. Positive zooms in.</summary>
+public sealed record Zoom(int Delta) : Message;
+
 public enum MouseButton : byte
 {
     Left = 0,

@@ -5,15 +5,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -31,21 +28,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import top.xueshg.mousesar.core.gesture.GestureRecognizer
-import top.xueshg.mousesar.core.gesture.TouchAction
-import top.xueshg.mousesar.core.gesture.TouchEvent
-import top.xueshg.mousesar.core.protocol.Message
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
@@ -117,42 +104,8 @@ private fun MouseSarApp() {
             }
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
             if (current != null) {
-                TouchArea(onMessages = current::send, modifier = Modifier.weight(1f).fillMaxWidth())
+                TouchpadScreen(onMessages = current::send, modifier = Modifier.weight(1f).fillMaxWidth())
             }
         }
-    }
-}
-
-/** 触控板 area: feeds raw pointer events into the 手势识别器 and forwards the resulting messages. */
-@Composable
-private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier) {
-    val recognizer = remember { GestureRecognizer() }
-    Box(
-        modifier
-            .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        for (change in awaitPointerEvent().changes) {
-                            val action = when {
-                                change.changedToDownIgnoreConsumed() -> TouchAction.Down
-                                change.changedToUpIgnoreConsumed() -> TouchAction.Up
-                                change.positionChanged() -> TouchAction.Move
-                                else -> continue
-                            }
-                            val event = TouchEvent(
-                                change.id.value.toInt(), action, change.position.x, change.position.y, change.uptimeMillis,
-                            )
-                            val messages = recognizer.onTouch(event)
-                            if (messages.isNotEmpty()) onMessages(messages)
-                            change.consume()
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("触控区", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -6,6 +6,8 @@
 #   0x02 相对移动    负载 = i16 dx + i16 dy
 #   0x03 按键按下    负载 = u8 按键（0 左键、1 右键、2 中键）
 #   0x04 按键抬起    负载同上
+#   0x05 滚动        负载 = i16 dx + i16 dy，单位是 Windows 滚轮刻度（120 = 一格）；dy 正 = 向上滚，dx 正 = 向右滚
+#   0x06 缩放        负载 = i16 delta，等价于按住 Ctrl 滚动滚轮 delta；正 = 放大
 #
 # 每行格式：消息 | 十六进制字节。消息写法：类型名 后跟 字段=值。
 Handshake version=0 | 00 06 01 4D 53 41 52 00
@@ -16,3 +18,8 @@ ButtonDown button=Left | 00 02 03 00
 ButtonUp button=Left | 00 02 04 00
 ButtonDown button=Right | 00 02 03 01
 ButtonUp button=Middle | 00 02 04 02
+Scroll dx=0 dy=-120 | 00 05 05 00 00 FF 88
+Scroll dx=30 dy=0 | 00 05 05 00 1E 00 00
+Scroll dx=-1 dy=1 | 00 05 05 FF FF 00 01
+Zoom delta=120 | 00 03 06 00 78
+Zoom delta=-240 | 00 03 06 FF 10

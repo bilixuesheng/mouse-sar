@@ -47,6 +47,12 @@ public sealed class SessionCore(IDesktopPort desktop)
                 case ButtonUp u:
                     desktop.ReleaseButton(u.Button);
                     break;
+                case Scroll sc:
+                    desktop.ScrollWheel(sc.Dx, sc.Dy);
+                    break;
+                case Zoom z:
+                    desktop.CtrlScrollWheel(z.Delta);
+                    break;
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }

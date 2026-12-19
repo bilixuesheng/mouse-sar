@@ -15,6 +15,8 @@ public static class ProtocolCodec
     private const byte TypeRelativeMove = 0x02;
     private const byte TypeButtonDown = 0x03;
     private const byte TypeButtonUp = 0x04;
+    private const byte TypeScroll = 0x05;
+    private const byte TypeZoom = 0x06;
     private static readonly byte[] Magic = "MSAR"u8.ToArray();
 
     public static byte[] Encode(Message message)
@@ -25,6 +27,8 @@ public static class ProtocolCodec
             RelativeMove m => [TypeRelativeMove, .. Int16(m.Dx), .. Int16(m.Dy)],
             ButtonDown d => [TypeButtonDown, (byte)d.Button],
             ButtonUp u => [TypeButtonUp, (byte)u.Button],
+            Scroll s => [TypeScroll, .. Int16(s.Dx), .. Int16(s.Dy)],
+            Zoom z => [TypeZoom, .. Int16(z.Delta)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
         var frame = new byte[body.Length + 2];
@@ -64,6 +68,9 @@ public static class ProtocolCodec
                 BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
             TypeButtonDown when payload.Length == 1 => new ButtonDown(Button(payload[0])),
             TypeButtonUp when payload.Length == 1 => new ButtonUp(Button(payload[0])),
+            TypeScroll when payload.Length == 4 => new Scroll(
+                BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
+            TypeZoom when payload.Length == 2 => new Zoom(BinaryPrimitives.ReadInt16BigEndian(payload)),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }

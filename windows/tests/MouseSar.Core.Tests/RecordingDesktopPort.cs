@@ -11,9 +11,13 @@ public sealed class RecordingDesktopPort : IDesktopPort
     public void MoveCursorBy(int dx, int dy) => Actions.Add(new CursorMovedBy(dx, dy));
     public void PressButton(MouseButton button) => Actions.Add(new ButtonPressed(button));
     public void ReleaseButton(MouseButton button) => Actions.Add(new ButtonReleased(button));
+    public void ScrollWheel(int dx, int dy) => Actions.Add(new WheelScrolled(dx, dy));
+    public void CtrlScrollWheel(int delta) => Actions.Add(new CtrlWheelScrolled(delta));
 }
 
 public abstract record DesktopAction;
 public sealed record CursorMovedBy(int Dx, int Dy) : DesktopAction;
 public sealed record ButtonPressed(MouseButton Button) : DesktopAction;
 public sealed record ButtonReleased(MouseButton Button) : DesktopAction;
+public sealed record WheelScrolled(int Dx, int Dy) : DesktopAction;
+public sealed record CtrlWheelScrolled(int Delta) : DesktopAction;
