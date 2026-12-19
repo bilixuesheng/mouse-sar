@@ -1,0 +1,36 @@
+using System.Text.Json;
+using MouseSar.Core.Protocol;
+
+namespace MouseSar.Core.Settings;
+
+/// <summary>电脑端 settings persisted as JSON. A missing or broken file means defaults.</summary>
+public sealed record PcSettings
+{
+    public int Port { get; init; } = ProtocolCodec.DefaultPort;
+
+    public PcSettings WithPort(int port)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
+        return this with { Port = port };
+    }
+
+    public static PcSettings Load(string path)
+    {
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<PcSettings>(File.ReadAllText(path)) ?? new();
+            return loaded.WithPort(loaded.Port); // validates
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentOutOfRangeException)
+        {
+            return new();
+        }
+    }
+
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    }
+}
