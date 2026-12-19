@@ -4,6 +4,8 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 /**
  * Encodes and decodes protocol frames: u16 length (big-endian, excluding itself) | u8 type | payload.
@@ -17,6 +19,9 @@ object ProtocolCodec {
     private const val TYPE_RELATIVE_MOVE: Byte = 0x02
     private const val TYPE_BUTTON_DOWN: Byte = 0x03
     private const val TYPE_BUTTON_UP: Byte = 0x04
+    private const val TYPE_TEXT_INPUT: Byte = 0x10
+    private const val TYPE_KEY_DOWN: Byte = 0x11
+    private const val TYPE_KEY_UP: Byte = 0x12
     private const val TYPE_POPUP_MESSAGE: Byte = 0x50
     private const val TYPE_POPUP_REJECTED: Byte = 0x51
     private const val POPUP_FLAG_FULL_SCREEN = 0x01
@@ -32,6 +37,9 @@ object ProtocolCodec {
                 .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
             is ButtonDown -> byteArrayOf(TYPE_BUTTON_DOWN, message.button.code.toByte())
             is ButtonUp -> byteArrayOf(TYPE_BUTTON_UP, message.button.code.toByte())
+            is TextInput -> byteArrayOf(TYPE_TEXT_INPUT) + message.text.toByteArray(Charsets.UTF_8)
+            is KeyDown -> byteArrayOf(TYPE_KEY_DOWN, message.key.toUByteChecked())
+            is KeyUp -> byteArrayOf(TYPE_KEY_UP, message.key.toUByteChecked())
             is PopupMessage -> encodePopup(message)
             PopupRejected -> byteArrayOf(TYPE_POPUP_REJECTED)
             is Scroll -> ByteBuffer.allocate(5).put(TYPE_SCROLL)
@@ -75,6 +83,9 @@ object ProtocolCodec {
                 RelativeMove(payload.getShort().toInt(), payload.getShort().toInt())
             body[0] == TYPE_BUTTON_DOWN && size == 1 -> ButtonDown(button(body[1]))
             body[0] == TYPE_BUTTON_UP && size == 1 -> ButtonUp(button(body[1]))
+            body[0] == TYPE_TEXT_INPUT -> TextInput(utf8(payload))
+            body[0] == TYPE_KEY_DOWN && size == 1 -> KeyDown(body[1].toInt() and 0xFF)
+            body[0] == TYPE_KEY_UP && size == 1 -> KeyUp(body[1].toInt() and 0xFF)
             body[0] == TYPE_POPUP_MESSAGE -> decodePopup(payload)
             body[0] == TYPE_POPUP_REJECTED && size == 0 -> PopupRejected
             body[0] == TYPE_SCROLL && size == 4 -> Scroll(payload.getShort().toInt(), payload.getShort().toInt())
@@ -123,6 +134,15 @@ object ProtocolCodec {
 
     private fun button(code: Byte) =
         MouseButton.entries.firstOrNull { it.code == code.toInt() } ?: throw ProtocolException("Unknown button $code")
+
+    private fun utf8(bytes: ByteBuffer): String = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(bytes).toString()
+    } catch (e: CharacterCodingException) {
+        throw ProtocolException("Text is not valid UTF-8")
+    }
 
     private fun Int.toShortChecked(): Short {
         require(this in Short.MIN_VALUE..Short.MAX_VALUE) { "$this does not fit in i16" }

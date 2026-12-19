@@ -6,7 +6,7 @@ using MouseSar.Core.Session;
 namespace MouseSar.App;
 
 /// <summary>Real desktop port adapter: injects mouse input with SendInput; shows windows on the UI thread.</summary>
-internal sealed class Win32DesktopPort(DispatcherQueue ui) : IDesktopPort
+internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPort
 {
     private const uint InputMouse = 0;
     private const uint InputKeyboard = 1;

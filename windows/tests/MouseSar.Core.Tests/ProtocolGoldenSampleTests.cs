@@ -42,6 +42,12 @@ public class ProtocolGoldenSampleTests
         Assert.Null(ProtocolCodec.ReadFrame(stream));
     }
 
+    [Fact]
+    public void Rejects_text_that_is_not_valid_utf8()
+    {
+        Assert.Throws<ProtocolException>(() => ProtocolCodec.Decode([0x00, 0x02, 0x10, 0xFF]));
+    }
+
     private static string ToHex(byte[] bytes) => string.Join(' ', bytes.Select(b => b.ToString("X2")));
 
     private static Message ParseMessage(string text)
@@ -54,6 +60,9 @@ public class ProtocolGoldenSampleTests
             "RelativeMove" => new RelativeMove(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
             "ButtonDown" => new ButtonDown(Enum.Parse<MouseButton>(fields["button"])),
             "ButtonUp" => new ButtonUp(Enum.Parse<MouseButton>(fields["button"])),
+            "TextInput" => new TextInput(fields["text"]),
+            "KeyDown" => new KeyDown(int.Parse(fields["key"])),
+            "KeyUp" => new KeyUp(int.Parse(fields["key"])),
             "PopupMessage" => new PopupMessage(
                 fields["title"], fields["content"], int.Parse(fields["fontSize"]),
                 fields["autoClose"] == "none" ? null : int.Parse(fields["autoClose"]), bool.Parse(fields["fullScreen"])),

@@ -12,6 +12,15 @@ public interface IDesktopPort
     void PressButton(MouseButton button);
     void ReleaseButton(MouseButton button);
 
+    /// <summary>Enters text as Unicode characters, bypassing the 电脑端 input method.</summary>
+    void TypeText(string text);
+
+    /// <summary>Presses a keyboard key; <paramref name="key"/> is a Windows virtual-key code (VK_*).</summary>
+    void PressKey(int key);
+
+    /// <summary>Releases a keyboard key; <paramref name="key"/> is a Windows virtual-key code (VK_*).</summary>
+    void ReleaseKey(int key);
+
     /// <summary>Shows a 弹窗消息 centered and topmost, labelled with the sending 手机端's name. Must not block.</summary>
     void ShowPopup(string deviceName, PopupMessage popup);
     /// <summary>Wheel scroll in wheel units (120 = one notch); <paramref name="dy"/> &gt; 0 up, <paramref name="dx"/> &gt; 0 right.</summary>

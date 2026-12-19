@@ -11,6 +11,15 @@ data class ButtonDown(val button: MouseButton) : Message
 
 data class ButtonUp(val button: MouseButton) : Message
 
+/** Text typed on the 手机端 input method; the 电脑端 enters it as Unicode characters. */
+data class TextInput(val text: String) : Message
+
+/** Keyboard key pressed; [key] is a Windows virtual-key code (VK_*). */
+data class KeyDown(val key: Int) : Message
+
+/** Keyboard key released; [key] is a Windows virtual-key code (VK_*). */
+data class KeyUp(val key: Int) : Message
+
 /** 弹窗消息 sent to the 电脑端. [autoCloseSeconds] null means it stays until dismissed. */
 data class PopupMessage(
     val title: String,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.core.protocol.PopupRejected
 import top.xueshg.mousesar.shell.ControlMode
 import top.xueshg.mousesar.shell.ControlShell
@@ -141,7 +143,10 @@ private fun ControlPage(connection: PcConnection) {
                 onMessages = connection::send,
                 modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 12.dp),
             )
-            ControlMode.Keyboard -> ModePlaceholder("键盘模式", contentPadding)
+            ControlMode.Keyboard -> KeyboardScreen(
+                onMessages = connection::send,
+                modifier = Modifier.fillMaxSize().padding(contentPadding).imePadding().padding(horizontal = 12.dp),
+            )
             ControlMode.Screen -> ModePlaceholder("投屏模式", contentPadding)
         }
     }

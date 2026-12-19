@@ -2,6 +2,7 @@ package top.xueshg.mousesar.core.protocol
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -34,6 +35,11 @@ class ProtocolGoldenSampleTest {
         assertNull(ProtocolCodec.readFrame(input))
     }
 
+    @Test
+    fun `rejects text that is not valid UTF-8`() {
+        assertThrows(ProtocolException::class.java) { ProtocolCodec.decode("00 02 10 FF".fromHex()) }
+    }
+
     private fun ByteArray.toHex() = joinToString(" ") { "%02X".format(it) }
 
     private fun String.fromHex() = split(" ").filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
@@ -46,6 +52,9 @@ class ProtocolGoldenSampleTest {
             "RelativeMove" -> RelativeMove(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
             "ButtonDown" -> ButtonDown(MouseButton.valueOf(fields.getValue("button")))
             "ButtonUp" -> ButtonUp(MouseButton.valueOf(fields.getValue("button")))
+            "TextInput" -> TextInput(fields.getValue("text"))
+            "KeyDown" -> KeyDown(fields.getValue("key").toInt())
+            "KeyUp" -> KeyUp(fields.getValue("key").toInt())
             "PopupMessage" -> PopupMessage(
                 title = fields.getValue("title"),
                 content = fields.getValue("content"),

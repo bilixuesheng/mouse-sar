@@ -60,6 +60,53 @@ public class SessionCoreTests
     }
 
     [Fact]
+    public void Text_input_types_unicode_text_without_the_pc_input_method()
+    {
+        var device = ConnectedDevice();
+
+        device.Receive(new TextInput("你好，Mouse SAR 😀"));
+
+        Assert.Equal([new TextTyped("你好，Mouse SAR 😀")], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Modifier_combo_presses_keys_in_order_and_releases_in_reverse()
+    {
+        const int ctrl = 0x11, shift = 0x10, esc = 0x1B;
+        var device = ConnectedDevice();
+
+        device.Receive(new KeyDown(ctrl));
+        device.Receive(new KeyDown(shift));
+        device.Receive(new KeyDown(esc));
+        device.Receive(new KeyUp(esc));
+        device.Receive(new KeyUp(shift));
+        device.Receive(new KeyUp(ctrl));
+
+        Assert.Equal(
+            [
+                new KeyPressed(ctrl), new KeyPressed(shift), new KeyPressed(esc),
+                new KeyReleased(esc), new KeyReleased(shift), new KeyReleased(ctrl),
+            ],
+            _desktop.Actions);
+    }
+
+    [Fact]
+    public void Keys_still_held_when_a_device_disconnects_are_released()
+    {
+        const int ctrl = 0x11, alt = 0x12, a = 0x41;
+        var device = ConnectedDevice();
+        device.Receive(new KeyDown(ctrl));
+        device.Receive(new KeyDown(alt));
+        device.Receive(new KeyDown(a));
+        device.Receive(new KeyUp(a));
+        _desktop.Actions.Clear();
+
+        device.Close();
+
+        Assert.Equal([new KeyReleased(alt), new KeyReleased(ctrl)], _desktop.Actions);
+    }
+
+    [Fact]
     public void Device_counts_as_connected_from_handshake_until_closed()
     {
         var device = _session.Accept();

@@ -6,6 +6,9 @@
 #   0x02 相对移动    负载 = i16 dx + i16 dy
 #   0x03 按键按下    负载 = u8 按键（0 左键、1 右键、2 中键）
 #   0x04 按键抬起    负载同上
+#   0x10 文字输入    负载 = UTF-8 文字（长度由帧长决定），电脑端按 Unicode 字符输入，不经过电脑上的输入法
+#   0x11 键盘键按下  负载 = u8 Windows 虚拟键码（VK_*，例如 0x11 Ctrl、0x12 Alt、0x5B Win）
+#   0x12 键盘键抬起  负载同上
 #   0x50 弹窗消息    手机端 → 电脑端。负载 = u8 标志（bit0 全屏，其余位必须为 0）+ u16 字号（≥1）
 #                    + u16 自动关闭秒数（0 = 不自动关闭，样例里写 none）
 #                    + u16 标题字节数 + UTF-8 标题 + u16 内容字节数 + UTF-8 内容
@@ -22,6 +25,12 @@ ButtonDown button=Left | 00 02 03 00
 ButtonUp button=Left | 00 02 04 00
 ButtonDown button=Right | 00 02 03 01
 ButtonUp button=Middle | 00 02 04 02
+TextInput text=A | 00 02 10 41
+TextInput text=你好😀 | 00 0B 10 E4 BD A0 E5 A5 BD F0 9F 98 80
+KeyDown key=17 | 00 02 11 11
+KeyUp key=17 | 00 02 12 11
+KeyDown key=91 | 00 02 11 5B
+KeyUp key=115 | 00 02 12 73
 PopupMessage title=提醒 content=开会了 fontSize=32 autoClose=10 fullScreen=false | 00 19 50 00 00 20 00 0A 00 06 E6 8F 90 E9 86 92 00 09 E5 BC 80 E4 BC 9A E4 BA 86
 PopupMessage title= content=下班 fontSize=200 autoClose=none fullScreen=true | 00 10 50 01 00 C8 00 00 00 00 00 06 E4 B8 8B E7 8F AD
 PopupRejected | 00 01 51
