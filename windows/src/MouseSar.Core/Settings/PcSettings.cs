@@ -8,6 +8,9 @@ public sealed record PcSettings
 {
     public int Port { get; init; } = ProtocolCodec.DefaultPort;
 
+    /// <summary>更新器 mirror URL prefixes set by the user; null = the built-in list.</summary>
+    public IReadOnlyList<string>? UpdateMirrors { get; init; }
+
     public PcSettings WithPort(int port)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);

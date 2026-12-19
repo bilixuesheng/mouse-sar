@@ -23,7 +23,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 560));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 860));
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
         PortBox.Value = _settings.Port;
@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         };
 
         _ = LoadAutostartAsync();
+        InitUpdate();
     }
 
     private void ShowMainWindow()

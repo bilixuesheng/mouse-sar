@@ -16,5 +16,11 @@
             <Button Content="保存" VerticalAlignment="Bottom" Click="OnSavePortClicked" />
         </StackPanel>
         <TextBlock x:Name="SettingsHint" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+
+        <TextBlock Text="更新" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+        <Button x:Name="UpdateButton" Content="检查更新" Click="OnUpdateClicked" />
+        <TextBlock x:Name="UpdateText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" />
+        <TextBox x:Name="MirrorsBox" Header="更新镜像（每行一个地址前缀，留空保存即恢复内置列表）" AcceptsReturn="True" TextWrapping="Wrap" Height="96" />
+        <Button Content="保存镜像" Click="OnSaveMirrorsClicked" />
     </StackPanel>
 </Window>

@@ -50,6 +50,7 @@ import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.shell.ControlMode
 import top.xueshg.mousesar.shell.ControlShell
 import top.xueshg.mousesar.shell.CursorMode
+import top.xueshg.mousesar.update.UpdateSection
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
@@ -120,6 +121,7 @@ private fun MouseSarApp() {
             )
             Button(onClick = ::connect, enabled = !connecting && host.isNotBlank()) { Text("连接") }
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
+            UpdateSection()
         }
     }
 }

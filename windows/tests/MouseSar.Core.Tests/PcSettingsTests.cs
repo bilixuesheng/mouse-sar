@@ -45,4 +45,14 @@ public sealed class PcSettingsTests : IDisposable
 
         Assert.Equal(47800, PcSettings.Load(SettingsPath).Port);
     }
+
+    [Fact]
+    public void Update_mirrors_default_to_the_built_in_list_until_the_user_sets_their_own()
+    {
+        Assert.Null(PcSettings.Load(SettingsPath).UpdateMirrors);
+
+        (PcSettings.Load(SettingsPath) with { UpdateMirrors = ["https://my.mirror/"] }).Save(SettingsPath);
+
+        Assert.Equal(["https://my.mirror/"], PcSettings.Load(SettingsPath).UpdateMirrors);
+    }
 }
