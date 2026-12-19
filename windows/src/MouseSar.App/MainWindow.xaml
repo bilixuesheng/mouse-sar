@@ -8,5 +8,6 @@
         <TextBlock Text="Mouse SAR" Style="{StaticResource TitleTextBlockStyle}" />
         <TextBlock x:Name="AddressText" Style="{StaticResource BodyTextBlockStyle}" IsTextSelectionEnabled="True" />
         <TextBlock x:Name="StatusText" Style="{StaticResource SubtitleTextBlockStyle}" />
+        <ToggleSwitch x:Name="PopupsToggle" Header="接收弹窗消息" IsOn="True" />
     </StackPanel>
 </Window>

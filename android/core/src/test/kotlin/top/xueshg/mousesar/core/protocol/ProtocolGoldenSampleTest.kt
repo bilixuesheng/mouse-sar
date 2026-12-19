@@ -46,6 +46,14 @@ class ProtocolGoldenSampleTest {
             "RelativeMove" -> RelativeMove(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
             "ButtonDown" -> ButtonDown(MouseButton.valueOf(fields.getValue("button")))
             "ButtonUp" -> ButtonUp(MouseButton.valueOf(fields.getValue("button")))
+            "PopupMessage" -> PopupMessage(
+                title = fields.getValue("title"),
+                content = fields.getValue("content"),
+                fontSize = fields.getValue("fontSize").toInt(),
+                autoCloseSeconds = fields.getValue("autoClose").takeUnless { it == "none" }?.toInt(),
+                fullScreen = fields.getValue("fullScreen").toBooleanStrict(),
+            )
+            "PopupRejected" -> PopupRejected
             else -> error("Unknown message in golden sample: $text")
         }
     }

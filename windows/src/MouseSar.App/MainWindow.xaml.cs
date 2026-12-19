@@ -8,13 +8,15 @@ namespace MouseSar.App;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly SessionCore _session = new(new Win32DesktopPort());
+    private readonly SessionCore _session;
     private readonly ControlServer _server;
 
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 320));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 400));
+        _session = new SessionCore(new Win32DesktopPort(DispatcherQueue));
+        PopupsToggle.Toggled += (_, _) => _session.PopupsEnabled = PopupsToggle.IsOn;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{ProtocolCodec.DefaultPort}";
         _session.ConnectionsChanged += () => DispatcherQueue.TryEnqueue(ShowStatus);

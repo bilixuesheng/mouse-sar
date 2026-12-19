@@ -10,6 +10,7 @@ public sealed class SessionCore(IDesktopPort desktop)
 {
     private readonly Lock _lock = new();
     private int _connectedDeviceCount;
+    private volatile bool _popupsEnabled = true;
 
     /// <summary>Raised (on the calling thread) whenever <see cref="ConnectedDeviceCount"/> changes.</summary>
     public event Action? ConnectionsChanged;
@@ -19,12 +20,23 @@ public sealed class SessionCore(IDesktopPort desktop)
         get { lock (_lock) return _connectedDeviceCount; }
     }
 
+    /// <summary>电脑端 setting: when off, 弹窗消息 are not shown and the sender gets <see cref="PopupRejected"/>.</summary>
+    public bool PopupsEnabled
+    {
+        get => _popupsEnabled;
+        set => _popupsEnabled = value;
+    }
+
     /// <summary>Starts tracking a new transport connection; it counts as connected after a valid handshake.</summary>
-    public DeviceConnection Accept() => new(this);
+    /// <param name="deviceName">How the 手机端 is shown to the user, e.g. on 弹窗消息.</param>
+    /// <param name="send">Delivers a message back to this 手机端; must not block.</param>
+    public DeviceConnection Accept(string deviceName = "手机端", Action<Message>? send = null) =>
+        new(this, deviceName, send ?? (_ => { }));
 
     internal void Handle(DeviceConnection device, Message message)
     {
         var countChanged = false;
+        Message? reply = null;
         lock (_lock)
         {
             switch (message)
@@ -47,10 +59,17 @@ public sealed class SessionCore(IDesktopPort desktop)
                 case ButtonUp u:
                     desktop.ReleaseButton(u.Button);
                     break;
+                case PopupMessage p when _popupsEnabled:
+                    desktop.ShowPopup(device.Name, p);
+                    break;
+                case PopupMessage:
+                    reply = new PopupRejected();
+                    break;
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }
         }
+        if (reply is not null) device.Send(reply);
         if (countChanged) ConnectionsChanged?.Invoke();
     }
 
@@ -71,7 +90,16 @@ public sealed class DeviceConnection
 {
     private readonly SessionCore _session;
 
-    internal DeviceConnection(SessionCore session) => _session = session;
+    internal DeviceConnection(SessionCore session, string name, Action<Message> send)
+    {
+        _session = session;
+        Name = name;
+        Send = send;
+    }
+
+    public string Name { get; }
+
+    internal Action<Message> Send { get; }
 
     internal bool HandshakeDone { get; set; }
 

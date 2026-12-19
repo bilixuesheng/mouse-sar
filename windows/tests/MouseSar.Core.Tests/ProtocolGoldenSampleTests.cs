@@ -54,6 +54,10 @@ public class ProtocolGoldenSampleTests
             "RelativeMove" => new RelativeMove(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
             "ButtonDown" => new ButtonDown(Enum.Parse<MouseButton>(fields["button"])),
             "ButtonUp" => new ButtonUp(Enum.Parse<MouseButton>(fields["button"])),
+            "PopupMessage" => new PopupMessage(
+                fields["title"], fields["content"], int.Parse(fields["fontSize"]),
+                fields["autoClose"] == "none" ? null : int.Parse(fields["autoClose"]), bool.Parse(fields["fullScreen"])),
+            "PopupRejected" => new PopupRejected(),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

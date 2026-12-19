@@ -11,6 +11,12 @@ public sealed record ButtonDown(MouseButton Button) : Message;
 
 public sealed record ButtonUp(MouseButton Button) : Message;
 
+/// <summary>弹窗消息 from a 手机端. <paramref name="AutoCloseSeconds"/> null means it stays until dismissed.</summary>
+public sealed record PopupMessage(string Title, string Content, int FontSize, int? AutoCloseSeconds, bool FullScreen) : Message;
+
+/// <summary>Sent to the 手机端 when the 电脑端 has turned off receiving 弹窗消息.</summary>
+public sealed record PopupRejected : Message;
+
 public enum MouseButton : byte
 {
     Left = 0,

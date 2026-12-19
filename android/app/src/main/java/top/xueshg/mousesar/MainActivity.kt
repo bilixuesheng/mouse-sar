@@ -2,6 +2,7 @@ package top.xueshg.mousesar
 
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,6 +47,7 @@ import top.xueshg.mousesar.core.gesture.GestureRecognizer
 import top.xueshg.mousesar.core.gesture.TouchAction
 import top.xueshg.mousesar.core.gesture.TouchEvent
 import top.xueshg.mousesar.core.protocol.Message
+import top.xueshg.mousesar.core.protocol.PopupRejected
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
@@ -74,12 +76,22 @@ private fun MouseSarApp() {
     var status by remember { mutableStateOf("") }
     var connection by remember { mutableStateOf<PcConnection?>(null) }
     var connecting by remember { mutableStateOf(false) }
+    var composingPopup by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     fun connect() {
         connecting = true
         status = "正在连接…"
-        val pending = PcConnection(scope) {
+        val pending = PcConnection(
+            scope,
+            onMessage = { message ->
+                if (message is PopupRejected) {
+                    scope.launch { Toast.makeText(context, "对方已关闭弹窗", Toast.LENGTH_LONG).show() }
+                }
+            },
+        ) {
             connection = null
+            composingPopup = false
             status = "连接已断开"
         }
         scope.launch {
@@ -114,6 +126,11 @@ private fun MouseSarApp() {
                 Button(onClick = ::connect, enabled = !connecting && host.isNotBlank()) { Text("连接") }
             } else {
                 OutlinedButton(onClick = current::close) { Text("断开") }
+                // Temporary entry until the control page's top-right 弹窗消息 entry exists.
+                OutlinedButton(onClick = { composingPopup = true }) { Text("弹窗消息") }
+                if (composingPopup) {
+                    PopupComposeDialog(onSend = { current.send(listOf(it)) }, onDismiss = { composingPopup = false })
+                }
             }
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
             if (current != null) {

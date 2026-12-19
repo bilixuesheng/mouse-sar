@@ -68,4 +68,30 @@ public class SessionCoreTests
         Assert.Throws<ProtocolException>(() => device.Receive(new Handshake(ProtocolCodec.CurrentVersion + 1)));
         Assert.Equal(0, _session.ConnectedDeviceCount);
     }
+
+    [Fact]
+    public void Popup_message_is_shown_with_its_parameters_and_the_sending_device_name()
+    {
+        var device = _session.Accept("小米 14");
+        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        var popup = new PopupMessage("提醒", "该开会了", 48, 10, FullScreen: true);
+
+        device.Receive(popup);
+
+        Assert.Equal([new PopupShown("小米 14", popup)], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Popup_is_rejected_back_to_the_device_when_receiving_popups_is_turned_off()
+    {
+        var replies = new List<Message>();
+        var device = _session.Accept("小米 14", replies.Add);
+        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        _session.PopupsEnabled = false;
+
+        device.Receive(new PopupMessage("提醒", "该开会了", 24, null, FullScreen: false));
+
+        Assert.Empty(_desktop.Actions);
+        Assert.Equal([new PopupRejected()], replies);
+    }
 }
