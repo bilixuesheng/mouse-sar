@@ -1,0 +1,52 @@
+package top.xueshg.mousesar.core.protocol
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import java.io.ByteArrayInputStream
+import java.io.File
+
+/** Every line of protocol/golden-samples.txt must encode to its bytes and decode back. */
+class ProtocolGoldenSampleTest {
+    private val samples: List<Pair<String, String>> =
+        File(System.getProperty("mousesar.goldenSamples")).readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { line -> line.split("|").let { it[0].trim() to it[1].trim() } }
+
+    @TestFactory
+    fun `encodes message to golden bytes`() = samples.map { (message, hex) ->
+        DynamicTest.dynamicTest(message) { assertEquals(hex, ProtocolCodec.encode(parseMessage(message)).toHex()) }
+    }
+
+    @TestFactory
+    fun `decodes golden bytes to message`() = samples.map { (message, hex) ->
+        DynamicTest.dynamicTest(message) { assertEquals(parseMessage(message), ProtocolCodec.decode(hex.fromHex())) }
+    }
+
+    @Test
+    fun `reads consecutive frames from a stream`() {
+        val input = ByteArrayInputStream("00 05 02 00 03 FF FE 00 02 03 00".fromHex())
+
+        assertEquals(RelativeMove(3, -2), ProtocolCodec.readFrame(input))
+        assertEquals(ButtonDown(MouseButton.Left), ProtocolCodec.readFrame(input))
+        assertNull(ProtocolCodec.readFrame(input))
+    }
+
+    private fun ByteArray.toHex() = joinToString(" ") { "%02X".format(it) }
+
+    private fun String.fromHex() = split(" ").filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun parseMessage(text: String): Message {
+        val tokens = text.split(" ").filter { it.isNotEmpty() }
+        val fields = tokens.drop(1).associate { it.substringBefore("=") to it.substringAfter("=") }
+        return when (tokens[0]) {
+            "Handshake" -> Handshake(fields.getValue("version").toInt())
+            "RelativeMove" -> RelativeMove(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
+            "ButtonDown" -> ButtonDown(MouseButton.valueOf(fields.getValue("button")))
+            "ButtonUp" -> ButtonUp(MouseButton.valueOf(fields.getValue("button")))
+            else -> error("Unknown message in golden sample: $text")
+        }
+    }
+}

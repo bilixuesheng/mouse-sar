@@ -1,0 +1,60 @@
+using MouseSar.Core.Protocol;
+
+namespace MouseSar.Core.Tests;
+
+/// <summary>Every line of protocol/golden-samples.txt must encode to its bytes and decode back.</summary>
+public class ProtocolGoldenSampleTests
+{
+    public static TheoryData<string, string> Samples()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var line in File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "golden-samples.txt")))
+        {
+            if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#')) continue;
+            var parts = line.Split('|');
+            data.Add(parts[0].Trim(), parts[1].Trim());
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Samples))]
+    public void Encodes_message_to_golden_bytes(string message, string hex)
+    {
+        Assert.Equal(hex, ToHex(ProtocolCodec.Encode(ParseMessage(message))));
+    }
+
+    [Theory]
+    [MemberData(nameof(Samples))]
+    public void Decodes_golden_bytes_to_message(string message, string hex)
+    {
+        Assert.Equal(ParseMessage(message), ProtocolCodec.Decode(Convert.FromHexString(hex.Replace(" ", ""))));
+    }
+
+    [Fact]
+    public void Reads_consecutive_frames_from_a_stream()
+    {
+        var bytes = Convert.FromHexString("00050200 03FFFE 00020300".Replace(" ", ""));
+        using var stream = new MemoryStream(bytes);
+
+        Assert.Equal(new RelativeMove(3, -2), ProtocolCodec.ReadFrame(stream));
+        Assert.Equal(new ButtonDown(MouseButton.Left), ProtocolCodec.ReadFrame(stream));
+        Assert.Null(ProtocolCodec.ReadFrame(stream));
+    }
+
+    private static string ToHex(byte[] bytes) => string.Join(' ', bytes.Select(b => b.ToString("X2")));
+
+    private static Message ParseMessage(string text)
+    {
+        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var fields = tokens.Skip(1).Select(t => t.Split('=')).ToDictionary(kv => kv[0], kv => kv[1]);
+        return tokens[0] switch
+        {
+            "Handshake" => new Handshake(int.Parse(fields["version"])),
+            "RelativeMove" => new RelativeMove(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
+            "ButtonDown" => new ButtonDown(Enum.Parse<MouseButton>(fields["button"])),
+            "ButtonUp" => new ButtonUp(Enum.Parse<MouseButton>(fields["button"])),
+            _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
+        };
+    }
+}

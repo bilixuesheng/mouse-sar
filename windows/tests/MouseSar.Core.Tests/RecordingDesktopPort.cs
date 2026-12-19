@@ -1,0 +1,19 @@
+using MouseSar.Core.Protocol;
+using MouseSar.Core.Session;
+
+namespace MouseSar.Core.Tests;
+
+/// <summary>Recorder adapter for the desktop port: records system actions instead of touching Windows.</summary>
+public sealed class RecordingDesktopPort : IDesktopPort
+{
+    public List<DesktopAction> Actions { get; } = [];
+
+    public void MoveCursorBy(int dx, int dy) => Actions.Add(new CursorMovedBy(dx, dy));
+    public void PressButton(MouseButton button) => Actions.Add(new ButtonPressed(button));
+    public void ReleaseButton(MouseButton button) => Actions.Add(new ButtonReleased(button));
+}
+
+public abstract record DesktopAction;
+public sealed record CursorMovedBy(int Dx, int Dy) : DesktopAction;
+public sealed record ButtonPressed(MouseButton Button) : DesktopAction;
+public sealed record ButtonReleased(MouseButton Button) : DesktopAction;

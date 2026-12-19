@@ -1,0 +1,80 @@
+using System.Buffers.Binary;
+
+namespace MouseSar.Core.Protocol;
+
+/// <summary>
+/// Encodes and decodes protocol frames: u16 length (big-endian, excluding itself) | u8 type | payload.
+/// The byte-level source of truth is protocol/golden-samples.txt.
+/// </summary>
+public static class ProtocolCodec
+{
+    public const int CurrentVersion = 0;
+    public const int DefaultPort = 47800;
+
+    private const byte TypeHandshake = 0x01;
+    private const byte TypeRelativeMove = 0x02;
+    private const byte TypeButtonDown = 0x03;
+    private const byte TypeButtonUp = 0x04;
+    private static readonly byte[] Magic = "MSAR"u8.ToArray();
+
+    public static byte[] Encode(Message message)
+    {
+        byte[] body = message switch
+        {
+            Handshake h => [TypeHandshake, .. Magic, checked((byte)h.Version)],
+            RelativeMove m => [TypeRelativeMove, .. Int16(m.Dx), .. Int16(m.Dy)],
+            ButtonDown d => [TypeButtonDown, (byte)d.Button],
+            ButtonUp u => [TypeButtonUp, (byte)u.Button],
+            _ => throw new ArgumentException($"Unsupported message {message}"),
+        };
+        var frame = new byte[body.Length + 2];
+        BinaryPrimitives.WriteUInt16BigEndian(frame, (ushort)body.Length);
+        body.CopyTo(frame, 2);
+        return frame;
+    }
+
+    /// <summary>Decodes one complete frame, including its length prefix.</summary>
+    public static Message Decode(ReadOnlySpan<byte> frame)
+    {
+        if (frame.Length < 3 || BinaryPrimitives.ReadUInt16BigEndian(frame) != frame.Length - 2)
+            throw new ProtocolException("Frame length does not match its prefix");
+        return DecodeBody(frame[2..]);
+    }
+
+    /// <summary>Reads the next frame from a stream; returns null when the stream ends cleanly between frames.</summary>
+    public static Message? ReadFrame(Stream stream)
+    {
+        Span<byte> prefix = stackalloc byte[2];
+        var first = stream.ReadAtLeast(prefix, 2, throwOnEndOfStream: false);
+        if (first == 0) return null;
+        if (first < 2) throw new ProtocolException("Stream ended inside a frame");
+        var body = new byte[BinaryPrimitives.ReadUInt16BigEndian(prefix)];
+        stream.ReadExactly(body);
+        return DecodeBody(body);
+    }
+
+    private static Message DecodeBody(ReadOnlySpan<byte> body)
+    {
+        if (body.IsEmpty) throw new ProtocolException("Empty frame");
+        var payload = body[1..];
+        return body[0] switch
+        {
+            TypeHandshake when payload.Length == 5 && payload[..4].SequenceEqual(Magic) => new Handshake(payload[4]),
+            TypeRelativeMove when payload.Length == 4 => new RelativeMove(
+                BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
+            TypeButtonDown when payload.Length == 1 => new ButtonDown(Button(payload[0])),
+            TypeButtonUp when payload.Length == 1 => new ButtonUp(Button(payload[0])),
+            _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
+        };
+    }
+
+    private static MouseButton Button(byte value) =>
+        Enum.IsDefined((MouseButton)value) ? (MouseButton)value : throw new ProtocolException($"Unknown button {value}");
+
+    private static byte[] Int16(int value)
+    {
+        var bytes = new byte[2];
+        BinaryPrimitives.WriteInt16BigEndian(bytes, checked((short)value));
+        return bytes;
+    }
+}
