@@ -2,19 +2,19 @@ package top.xueshg.mousesar
 
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -34,19 +34,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import top.xueshg.mousesar.core.gesture.GestureRecognizer
-import top.xueshg.mousesar.core.gesture.TouchAction
-import top.xueshg.mousesar.core.gesture.TouchEvent
-import top.xueshg.mousesar.core.protocol.Message
+import top.xueshg.mousesar.keyboard.KeyboardScreen
+import top.xueshg.mousesar.core.protocol.PopupRejected
 import top.xueshg.mousesar.shell.ControlMode
 import top.xueshg.mousesar.shell.ControlShell
 import top.xueshg.mousesar.shell.CursorMode
@@ -79,11 +72,19 @@ private fun MouseSarApp() {
     var status by remember { mutableStateOf("") }
     var connection by remember { mutableStateOf<PcConnection?>(null) }
     var connecting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     fun connect() {
         connecting = true
         status = "正在连接…"
-        val pending = PcConnection(scope) {
+        val pending = PcConnection(
+            scope,
+            onMessage = { message ->
+                if (message is PopupRejected) {
+                    scope.launch { Toast.makeText(context, "对方已关闭弹窗", Toast.LENGTH_LONG).show() }
+                }
+            },
+        ) {
             connection = null
             status = "连接已断开"
         }
@@ -137,13 +138,17 @@ private fun ControlPage(connection: PcConnection) {
         cursorMode = cursorMode,
         onCursorModeChange = { cursorMode = it },
         onDisconnect = connection::close,
+        onSendPopup = { connection.send(listOf(it)) },
     ) { current, contentPadding ->
         when (current) {
-            ControlMode.Touchpad -> TouchArea(
+            ControlMode.Touchpad -> TouchpadScreen(
                 onMessages = connection::send,
                 modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 12.dp),
             )
-            ControlMode.Keyboard -> ModePlaceholder("键盘模式", contentPadding)
+            ControlMode.Keyboard -> KeyboardScreen(
+                onMessages = connection::send,
+                modifier = Modifier.fillMaxSize().padding(contentPadding).imePadding().padding(horizontal = 12.dp),
+            )
             ControlMode.Screen -> ModePlaceholder("投屏模式", contentPadding)
         }
     }
@@ -153,39 +158,5 @@ private fun ControlPage(connection: PcConnection) {
 private fun ModePlaceholder(title: String, contentPadding: PaddingValues) {
     Box(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.Center) {
         Text("$title 即将推出", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** 触控板 area: feeds raw pointer events into the 手势识别器 and forwards the resulting messages. */
-@Composable
-private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier) {
-    val recognizer = remember { GestureRecognizer() }
-    Box(
-        modifier
-            .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        for (change in awaitPointerEvent().changes) {
-                            val action = when {
-                                change.changedToDownIgnoreConsumed() -> TouchAction.Down
-                                change.changedToUpIgnoreConsumed() -> TouchAction.Up
-                                change.positionChanged() -> TouchAction.Move
-                                else -> continue
-                            }
-                            val event = TouchEvent(
-                                change.id.value.toInt(), action, change.position.x, change.position.y, change.uptimeMillis,
-                            )
-                            val messages = recognizer.onTouch(event)
-                            if (messages.isNotEmpty()) onMessages(messages)
-                            change.consume()
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("触控区", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

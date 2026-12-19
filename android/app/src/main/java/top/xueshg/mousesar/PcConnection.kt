@@ -8,13 +8,21 @@ import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.core.protocol.Handshake
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.ProtocolCodec
+import top.xueshg.mousesar.core.protocol.ProtocolException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Plaintext TCP control connection to the 电脑端 (protocol v0). Single use: create a new one to reconnect. */
-class PcConnection(private val scope: CoroutineScope, private val onClosed: () -> Unit) {
+/**
+ * Plaintext TCP control connection to the 电脑端 (protocol v0). Single use: create a new one to reconnect.
+ * [onMessage] receives messages from the 电脑端 on a background thread.
+ */
+class PcConnection(
+    private val scope: CoroutineScope,
+    private val onMessage: (Message) -> Unit = {},
+    private val onClosed: () -> Unit,
+) {
     private val socket = Socket()
     private val outgoing = Channel<Message>(Channel.UNLIMITED)
     private val closed = AtomicBoolean(false)
@@ -34,10 +42,11 @@ class PcConnection(private val scope: CoroutineScope, private val onClosed: () -
             }
         }
         scope.launch(Dispatchers.IO) {
-            // v0 电脑端 never sends; a read returning -1 or failing means the connection is gone.
             try {
-                while (socket.getInputStream().read() >= 0) Unit
+                val input = socket.getInputStream()
+                while (true) onMessage(ProtocolCodec.readFrame(input) ?: break)
             } catch (_: IOException) {
+            } catch (_: ProtocolException) {
             } finally {
                 close()
             }

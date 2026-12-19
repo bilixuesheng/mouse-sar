@@ -12,7 +12,7 @@ public sealed partial class MainWindow : Window
     private static readonly string SettingsPath =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar", "settings.json");
 
-    private readonly SessionCore _session = new(new Win32DesktopPort());
+    private readonly SessionCore _session;
     private readonly ControlServer _server;
     private readonly TrayIcon _tray;
     private readonly Autostart _autostart =
@@ -23,7 +23,9 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 860));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 920));
+        _session = new SessionCore(new Win32DesktopPort(DispatcherQueue)) { PopupsEnabled = _settings.ReceivePopups };
+        PopupsSwitch.IsOn = _settings.ReceivePopups;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
         PortBox.Value = _settings.Port;
@@ -102,6 +104,14 @@ public sealed partial class MainWindow : Window
         {
             AutostartSwitch.IsEnabled = true;
         }
+    }
+
+    private void OnPopupsToggled(object sender, RoutedEventArgs e)
+    {
+        if (PopupsSwitch.IsOn == _settings.ReceivePopups) return; // initial load, not a user change
+        _session.PopupsEnabled = PopupsSwitch.IsOn;
+        _settings = _settings with { ReceivePopups = PopupsSwitch.IsOn };
+        _settings.Save(SettingsPath);
     }
 
     private void OnSavePortClicked(object sender, RoutedEventArgs e)

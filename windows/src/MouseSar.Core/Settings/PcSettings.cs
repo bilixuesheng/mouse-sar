@@ -8,6 +8,9 @@ public sealed record PcSettings
 {
     public int Port { get; init; } = ProtocolCodec.DefaultPort;
 
+    /// <summary>接收弹窗消息; when off, 手机端 are told the popup was rejected.</summary>
+    public bool ReceivePopups { get; init; } = true;
+
     /// <summary>更新器 mirror URL prefixes set by the user; null = the built-in list.</summary>
     public IReadOnlyList<string>? UpdateMirrors { get; init; }
 

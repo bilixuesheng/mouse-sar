@@ -4,6 +4,8 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 /**
  * Encodes and decodes protocol frames: u16 length (big-endian, excluding itself) | u8 type | payload.
@@ -17,6 +19,15 @@ object ProtocolCodec {
     private const val TYPE_RELATIVE_MOVE: Byte = 0x02
     private const val TYPE_BUTTON_DOWN: Byte = 0x03
     private const val TYPE_BUTTON_UP: Byte = 0x04
+    private const val TYPE_TEXT_INPUT: Byte = 0x10
+    private const val TYPE_KEY_DOWN: Byte = 0x11
+    private const val TYPE_KEY_UP: Byte = 0x12
+    private const val TYPE_POPUP_MESSAGE: Byte = 0x50
+    private const val TYPE_POPUP_REJECTED: Byte = 0x51
+    private const val POPUP_FLAG_FULL_SCREEN = 0x01
+    private const val MAX_BODY_SIZE = 0xFFFF
+    private const val TYPE_SCROLL: Byte = 0x05
+    private const val TYPE_ZOOM: Byte = 0x06
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
     fun encode(message: Message): ByteArray {
@@ -26,7 +37,16 @@ object ProtocolCodec {
                 .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
             is ButtonDown -> byteArrayOf(TYPE_BUTTON_DOWN, message.button.code.toByte())
             is ButtonUp -> byteArrayOf(TYPE_BUTTON_UP, message.button.code.toByte())
+            is TextInput -> byteArrayOf(TYPE_TEXT_INPUT) + message.text.toByteArray(Charsets.UTF_8)
+            is KeyDown -> byteArrayOf(TYPE_KEY_DOWN, message.key.toUByteChecked())
+            is KeyUp -> byteArrayOf(TYPE_KEY_UP, message.key.toUByteChecked())
+            is PopupMessage -> encodePopup(message)
+            PopupRejected -> byteArrayOf(TYPE_POPUP_REJECTED)
+            is Scroll -> ByteBuffer.allocate(5).put(TYPE_SCROLL)
+                .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
+            is Zoom -> ByteBuffer.allocate(3).put(TYPE_ZOOM).putShort(message.delta.toShortChecked()).array()
         }
+        require(body.size <= MAX_BODY_SIZE) { "Message too large for one frame" }
         return ByteBuffer.allocate(body.size + 2).putShort(body.size.toShort()).put(body).array()
     }
 
@@ -63,15 +83,74 @@ object ProtocolCodec {
                 RelativeMove(payload.getShort().toInt(), payload.getShort().toInt())
             body[0] == TYPE_BUTTON_DOWN && size == 1 -> ButtonDown(button(body[1]))
             body[0] == TYPE_BUTTON_UP && size == 1 -> ButtonUp(button(body[1]))
+            body[0] == TYPE_TEXT_INPUT -> TextInput(utf8(payload))
+            body[0] == TYPE_KEY_DOWN && size == 1 -> KeyDown(body[1].toInt() and 0xFF)
+            body[0] == TYPE_KEY_UP && size == 1 -> KeyUp(body[1].toInt() and 0xFF)
+            body[0] == TYPE_POPUP_MESSAGE -> decodePopup(payload)
+            body[0] == TYPE_POPUP_REJECTED && size == 0 -> PopupRejected
+            body[0] == TYPE_SCROLL && size == 4 -> Scroll(payload.getShort().toInt(), payload.getShort().toInt())
+            body[0] == TYPE_ZOOM && size == 2 -> Zoom(payload.getShort().toInt())
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
+    }
+
+    /** Upper bound of UTF-8 bytes a 弹窗消息's title plus content may take so it fits in one frame. */
+    const val MAX_POPUP_TEXT_BYTES = MAX_BODY_SIZE - 10
+
+    private fun encodePopup(popup: PopupMessage): ByteArray {
+        val title = popup.title.toByteArray(Charsets.UTF_8)
+        val content = popup.content.toByteArray(Charsets.UTF_8)
+        return ByteBuffer.allocate(10 + title.size + content.size)
+            .put(TYPE_POPUP_MESSAGE)
+            .put(if (popup.fullScreen) POPUP_FLAG_FULL_SCREEN.toByte() else 0)
+            .putShort(popup.fontSize.toU16Checked())
+            .putShort((popup.autoCloseSeconds ?: 0).toU16Checked())
+            .putShort(title.size.toU16Checked()).put(title)
+            .putShort(content.size.toU16Checked()).put(content)
+            .array()
+    }
+
+    private fun decodePopup(payload: ByteBuffer): PopupMessage {
+        try {
+            val flags = payload.get().toInt() and 0xFF
+            val fontSize = payload.getShort().toInt() and 0xFFFF
+            val autoClose = payload.getShort().toInt() and 0xFFFF
+            val title = payload.readUtf8WithLength()
+            val content = payload.readUtf8WithLength()
+            if (flags and POPUP_FLAG_FULL_SCREEN.inv() != 0 || fontSize == 0 || payload.hasRemaining()) {
+                throw ProtocolException("Malformed popup message")
+            }
+            return PopupMessage(title, content, fontSize, autoClose.takeIf { it != 0 }, flags == POPUP_FLAG_FULL_SCREEN)
+        } catch (e: java.nio.BufferUnderflowException) {
+            throw ProtocolException("Malformed popup message")
+        }
+    }
+
+    private fun ByteBuffer.readUtf8WithLength(): String {
+        val bytes = ByteArray(getShort().toInt() and 0xFFFF)
+        get(bytes)
+        return String(bytes, Charsets.UTF_8)
     }
 
     private fun button(code: Byte) =
         MouseButton.entries.firstOrNull { it.code == code.toInt() } ?: throw ProtocolException("Unknown button $code")
 
+    private fun utf8(bytes: ByteBuffer): String = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(bytes).toString()
+    } catch (e: CharacterCodingException) {
+        throw ProtocolException("Text is not valid UTF-8")
+    }
+
     private fun Int.toShortChecked(): Short {
         require(this in Short.MIN_VALUE..Short.MAX_VALUE) { "$this does not fit in i16" }
+        return toShort()
+    }
+
+    private fun Int.toU16Checked(): Short {
+        require(this in 0..0xFFFF) { "$this does not fit in u16" }
         return toShort()
     }
 

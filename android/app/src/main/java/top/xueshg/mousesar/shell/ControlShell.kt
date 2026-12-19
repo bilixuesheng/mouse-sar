@@ -50,6 +50,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.PopupComposeDialog
+import top.xueshg.mousesar.core.protocol.PopupMessage
 
 /** Space reserved for the nav bar (thickness + margin) and the top-right entries, so mode screens can keep controls clear. */
 private val NavBarReserve = 88.dp
@@ -69,6 +71,7 @@ fun ControlShell(
     cursorMode: CursorMode,
     onCursorModeChange: (CursorMode) -> Unit,
     onDisconnect: () -> Unit,
+    onSendPopup: (PopupMessage) -> Unit,
     content: @Composable (mode: ControlMode, contentPadding: PaddingValues) -> Unit,
 ) {
     var dialog by rememberSaveable { mutableStateOf<ShellDialog?>(null) }
@@ -127,7 +130,7 @@ fun ControlShell(
     }
 
     when (dialog) {
-        ShellDialog.PopupMessage -> PlaceholderDialog("弹窗消息", "向电脑端发送弹窗消息的功能即将推出。") { dialog = null }
+        ShellDialog.PopupMessage -> PopupComposeDialog(onSend = onSendPopup, onDismiss = { dialog = null })
         ShellDialog.Settings -> PlaceholderDialog(
             "设置", "更多设置即将推出。",
             extraAction = { TextButton(onClick = { dialog = null; onDisconnect() }) { Text("断开连接") } },

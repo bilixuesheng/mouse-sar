@@ -26,6 +26,16 @@ public sealed class PcSettingsTests : IDisposable
         Assert.Equal(50123, PcSettings.Load(SettingsPath).Port);
     }
 
+    [Fact]
+    public void Receiving_popups_is_on_by_default_and_turning_it_off_is_remembered()
+    {
+        Assert.True(PcSettings.Load(SettingsPath).ReceivePopups);
+
+        (PcSettings.Load(SettingsPath) with { ReceivePopups = false }).Save(SettingsPath);
+
+        Assert.False(PcSettings.Load(SettingsPath).ReceivePopups);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

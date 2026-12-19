@@ -1,0 +1,134 @@
+package top.xueshg.mousesar
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.core.gesture.GestureRecognizer
+import top.xueshg.mousesar.core.gesture.TouchAction
+import top.xueshg.mousesar.core.gesture.TouchEvent
+import top.xueshg.mousesar.core.protocol.ButtonDown
+import top.xueshg.mousesar.core.protocol.ButtonUp
+import top.xueshg.mousesar.core.protocol.Message
+import top.xueshg.mousesar.core.protocol.MouseButton
+
+/**
+ * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it.
+ * Every outgoing message goes to [onMessages]; the phone vibrates on every click (any [ButtonDown]).
+ */
+@Composable
+fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Modifier) {
+    val view = LocalView.current
+    val currentOnMessages by rememberUpdatedState(onMessages)
+    val send: (List<Message>) -> Unit = remember(view) {
+        { messages ->
+            if (messages.any { it is ButtonDown }) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            currentOnMessages(messages)
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TouchArea(send, Modifier.weight(1f).fillMaxWidth())
+        Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MouseKey("左键", MouseButton.Left, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, 28.dp))
+            MouseKey("中键", MouseButton.Middle, send, Modifier.weight(0.6f), RoundedCornerShape(8.dp))
+            MouseKey("右键", MouseButton.Right, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 28.dp, 8.dp))
+        }
+    }
+}
+
+/** 触控区: feeds raw pointer events into the 手势识别器 and forwards the resulting messages. */
+@Composable
+private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier) {
+    val recognizer = remember { GestureRecognizer() }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val messages = awaitPointerEvent().changes.flatMap { change ->
+                            val action = when {
+                                change.changedToDownIgnoreConsumed() -> TouchAction.Down
+                                change.changedToUpIgnoreConsumed() -> TouchAction.Up
+                                change.positionChanged() -> TouchAction.Move
+                                else -> return@flatMap emptyList()
+                            }
+                            change.consume()
+                            recognizer.onTouch(
+                                TouchEvent(change.id.value.toInt(), action, change.position.x, change.position.y, change.uptimeMillis),
+                            )
+                        }
+                        if (messages.isNotEmpty()) onMessages(messages)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("触控区", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * One physical-style mouse button: pressed while any finger that started on it stays down, so it can be held
+ * while another finger drags on the touch area.
+ */
+@Composable
+private fun MouseKey(
+    label: String,
+    button: MouseButton,
+    onMessages: (List<Message>) -> Unit,
+    modifier: Modifier,
+    shape: RoundedCornerShape,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest)
+            .pointerInput(button) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    pressed = true
+                    onMessages(listOf(ButtonDown(button)))
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        pressed = false
+                        onMessages(listOf(ButtonUp(button)))
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (pressed) colors.onPrimaryContainer else colors.onSurfaceVariant)
+    }
+}
