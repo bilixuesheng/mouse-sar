@@ -1,0 +1,120 @@
+# Push a tag like v1.2.3 to build and publish a GitHub Release with:
+#   MouseSar-<version>-win-x64-setup.exe, MouseSar-<version>-win-x64-portable.zip,
+#   MouseSar-<version>-android.apk and SHA256SUMS.txt.
+# Required secrets and the local equivalent of every step: docs/release.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test release scripts
+        run: python3 -m unittest discover -s scripts/release
+      - id: version
+        name: Version from tag
+        run: python3 scripts/release/release.py version "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        working-directory: windows
+        run: dotnet test
+      - name: Install Inno Setup if missing
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Build installer and portable zip
+        shell: pwsh
+        run: ./scripts/release/build-windows.ps1 -Version "${{ needs.version.outputs.name }}" -OutDir dist
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Restore signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 is not set (see docs/release.md)"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Test and build signed release APK
+        working-directory: android
+        env:
+          MOUSESAR_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          MOUSESAR_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MOUSESAR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MOUSESAR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: >-
+          ./gradlew test assembleRelease
+          -Pmousesar.versionName=${{ needs.version.outputs.name }}
+          -Pmousesar.versionCode=${{ needs.version.outputs.code }}
+      - name: Verify signature and collect APK
+        run: |
+          apksigner="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+          mkdir dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/MouseSar-${{ needs.version.outputs.name }}-android.apk"
+          "$apksigner" verify --print-certs dist/*.apk
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS.txt
+        run: |
+          {
+            echo "SHA256:"
+            echo '```'
+            python3 scripts/release/release.py checksums dist
+            echo '```'
+          } > notes.md
+          cat notes.md
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Mouse SAR ${{ needs.version.outputs.name }}" --notes-file notes.md

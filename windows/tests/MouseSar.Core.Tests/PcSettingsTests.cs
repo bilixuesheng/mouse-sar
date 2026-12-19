@@ -1,0 +1,48 @@
+using MouseSar.Core.Settings;
+
+namespace MouseSar.Core.Tests;
+
+public sealed class PcSettingsTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "MouseSarTests", Guid.NewGuid().ToString("N"));
+    private string SettingsPath => Path.Combine(_dir, "settings.json");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
+    }
+
+    [Fact]
+    public void First_run_listens_on_the_default_port()
+    {
+        Assert.Equal(47800, PcSettings.Load(SettingsPath).Port);
+    }
+
+    [Fact]
+    public void A_saved_port_is_used_on_the_next_start()
+    {
+        PcSettings.Load(SettingsPath).WithPort(50123).Save(SettingsPath);
+
+        Assert.Equal(50123, PcSettings.Load(SettingsPath).Port);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(65536)]
+    public void Ports_outside_the_tcp_range_are_rejected(int port)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => PcSettings.Load(SettingsPath).WithPort(port));
+    }
+
+    [Theory]
+    [InlineData("not json {")]
+    [InlineData("{\"Port\": 70000}")]
+    public void A_broken_settings_file_falls_back_to_defaults(string content)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SettingsPath, content);
+
+        Assert.Equal(47800, PcSettings.Load(SettingsPath).Port);
+    }
+}
