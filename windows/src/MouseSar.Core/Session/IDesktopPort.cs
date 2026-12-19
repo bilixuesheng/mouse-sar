@@ -11,4 +11,13 @@ public interface IDesktopPort
     void MoveCursorBy(int dx, int dy);
     void PressButton(MouseButton button);
     void ReleaseButton(MouseButton button);
+
+    /// <summary>Enters text as Unicode characters, bypassing the 电脑端 input method.</summary>
+    void TypeText(string text);
+
+    /// <summary>Presses a keyboard key; <paramref name="key"/> is a Windows virtual-key code (VK_*).</summary>
+    void PressKey(int key);
+
+    /// <summary>Releases a keyboard key; <paramref name="key"/> is a Windows virtual-key code (VK_*).</summary>
+    void ReleaseKey(int key);
 }

@@ -47,6 +47,17 @@ public sealed class SessionCore(IDesktopPort desktop)
                 case ButtonUp u:
                     desktop.ReleaseButton(u.Button);
                     break;
+                case TextInput t:
+                    desktop.TypeText(t.Text);
+                    break;
+                case KeyDown k:
+                    desktop.PressKey(k.Key);
+                    if (!device.HeldKeys.Contains(k.Key)) device.HeldKeys.Add(k.Key);
+                    break;
+                case KeyUp k:
+                    desktop.ReleaseKey(k.Key);
+                    device.HeldKeys.Remove(k.Key);
+                    break;
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }
@@ -61,6 +72,9 @@ public sealed class SessionCore(IDesktopPort desktop)
             if (!device.HandshakeDone) return;
             device.HandshakeDone = false;
             _connectedDeviceCount--;
+            // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) stuck down on the 电脑端.
+            for (var i = device.HeldKeys.Count - 1; i >= 0; i--) desktop.ReleaseKey(device.HeldKeys[i]);
+            device.HeldKeys.Clear();
         }
         ConnectionsChanged?.Invoke();
     }
@@ -74,6 +88,9 @@ public sealed class DeviceConnection
     internal DeviceConnection(SessionCore session) => _session = session;
 
     internal bool HandshakeDone { get; set; }
+
+    /// <summary>Keys this device pressed and has not released yet, in press order.</summary>
+    internal List<int> HeldKeys { get; } = [];
 
     /// <summary>Handles one message; throws <see cref="ProtocolException"/> when the connection should be dropped.</summary>
     public void Receive(Message message) => _session.Handle(this, message);

@@ -5,7 +5,7 @@ using MouseSar.Core.Session;
 namespace MouseSar.App;
 
 /// <summary>Real desktop port adapter: injects mouse input with SendInput.</summary>
-internal sealed class Win32DesktopPort : IDesktopPort
+internal sealed partial class Win32DesktopPort : IDesktopPort
 {
     private const uint InputMouse = 0;
     private const uint MouseEventMove = 0x0001;

@@ -11,6 +11,15 @@ public sealed record ButtonDown(MouseButton Button) : Message;
 
 public sealed record ButtonUp(MouseButton Button) : Message;
 
+/// <summary>Text typed on the 手机端 input method; the 电脑端 enters it as Unicode characters.</summary>
+public sealed record TextInput(string Text) : Message;
+
+/// <summary>Keyboard key pressed; <see cref="Key"/> is a Windows virtual-key code (VK_*).</summary>
+public sealed record KeyDown(int Key) : Message;
+
+/// <summary>Keyboard key released; <see cref="Key"/> is a Windows virtual-key code (VK_*).</summary>
+public sealed record KeyUp(int Key) : Message;
+
 public enum MouseButton : byte
 {
     Left = 0,
