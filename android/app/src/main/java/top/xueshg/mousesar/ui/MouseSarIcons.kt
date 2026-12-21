@@ -39,12 +39,16 @@ object MouseSarIcons {
     val Floating = icon { roundRect(3.5f, 3.5f, 13f, 10f, 2f); roundRect(9f, 10f, 11.5f, 10f, 2f) }
     val Power = icon { moveTo(12f, 3.5f); lineTo(12f, 11f); moveTo(7f, 6.5f); quadTo(4f, 9f, 4.5f, 13f); quadTo(5.5f, 20f, 12f, 20.5f); quadTo(18.5f, 20f, 19.5f, 13f); quadTo(20f, 9f, 17f, 6.5f) }
     val Pc = Cast
+    /** 透明度: a drop of water, half full. */
+    val Opacity = icon { moveTo(12f, 3.5f); quadTo(5.5f, 10.5f, 5.5f, 14f); quadTo(5.5f, 20.5f, 12f, 20.5f); quadTo(18.5f, 20.5f, 18.5f, 14f); quadTo(18.5f, 10.5f, 12f, 3.5f); close(); moveTo(6.5f, 14f); lineTo(17.5f, 14f) }
+    val Minimize = icon { moveTo(6f, 12f); lineTo(18f, 12f) }
+    val Close = icon { moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f) }
+    val Phone = icon { roundRect(6.5f, 2.5f, 11f, 19f, 2.5f); moveTo(10.5f, 18f); lineTo(13.5f, 18f) }
 
     /** The 独立光标 dart, filled. */
     val Cursor = ImageVector.Builder("cursor", 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = SolidColor(Color.Black)) {
-            moveTo(5.9f, 3.4f); quadTo(5f, 2.7f, 5.1f, 3.8f); lineTo(5.8f, 17.4f); quadTo(5.9f, 19.2f, 6.8f, 17.6f)
-            lineTo(9.2f, 12.9f); quadTo(9.8f, 11.7f, 11.1f, 11.9f); lineTo(16.4f, 12.4f); quadTo(18.2f, 12.6f, 16.7f, 11.5f); close()
+            moveTo(3.72f, 7.53f); quadTo(1.40f, 1.14f, 7.86f, 3.81f); lineTo(16.94f, 7.57f); quadTo(23.77f, 10.40f, 18.79f, 12.23f); lineTo(14.75f, 13.72f); quadTo(13.81f, 14.07f, 13.36f, 15.12f); lineTo(11.72f, 18.93f); quadTo(9.62f, 23.78f, 7.20f, 17.11f); close()
         }
     }.build()
 

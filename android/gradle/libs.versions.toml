@@ -7,8 +7,7 @@ activityCompose = "1.12.1"
 coreKtx = "1.17.0"
 junitJupiter = "5.13.4"
 zxingEmbedded = "4.3.0"
-backdrop = "1.0.6"
-kyantShapes = "1.2.0"
+backdrop = "2.0.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -19,7 +18,6 @@ androidx-compose-material3 = { module = "androidx.compose.material3:material3", 
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junitJupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version = "1.13.4" }
 
-kyant-shapes = { module = "io.github.kyant0:shapes", version.ref = "kyantShapes" }
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
 zxing-android-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 

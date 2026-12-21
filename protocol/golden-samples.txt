@@ -21,6 +21,8 @@
 #   0x21 配对结果    电脑端 → 手机端。负载 = u8 结果（0 已允许、1 电脑端拒绝、2 配对码错误）
 #   0x22 欢迎        电脑端 → 手机端，回应握手。负载 = u8 标志（bit0 已配对，其余位必须为 0）+ u16 电脑名字节数 + UTF-8 电脑名
 #                    未配对的手机端只能发配对请求；发任何输入，电脑端都会断开连接
+#   0x24 设备名      手机端 → 电脑端，已配对的手机端在握手后和每次改名后发送；电脑端用它显示这台手机（光标标签、设备列表）。
+#                    负载 = UTF-8 设备名（长度由帧长决定）
 #   0x23 断开通知    电脑端 → 手机端，电脑端主动断开前发送，手机端收到后不自动重连。负载 = u8 原因
 #                    （0 电脑端断开了这台、1 一键断开、2 移除了配对，手机端应忘记这台电脑）
 #   0x30 广播        电脑端 → 局域网，UDP 端口 47801，一个数据报就是一帧。负载 = u16 控制端口 + 32 字节证书指纹
@@ -75,6 +77,8 @@ PairResult result=Rejected | 00 02 21 01
 PairResult result=WrongCode | 00 02 21 02
 Welcome paired=true pcName=DESKTOP-1 | 00 0D 22 01 00 09 44 45 53 4B 54 4F 50 2D 31
 Welcome paired=false pcName=书房电脑 | 00 10 22 00 00 0C E4 B9 A6 E6 88 BF E7 94 B5 E8 84 91
+SetDeviceName name=Pixel8 | 00 07 24 50 69 78 65 6C 38
+SetDeviceName name=我的手机 | 00 0D 24 E6 88 91 E7 9A 84 E6 89 8B E6 9C BA
 Announce port=47800 fingerprint=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf pcName=书房电脑 | 00 31 30 BA B8 A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC AD AE AF B0 B1 B2 B3 B4 B5 B6 B7 B8 B9 BA BB BC BD BE BF 00 0C E4 B9 A6 E6 88 BF E7 94 B5 E8 84 91
 Heartbeat | 00 01 07
 Disconnected reason=ByUser | 00 02 23 00

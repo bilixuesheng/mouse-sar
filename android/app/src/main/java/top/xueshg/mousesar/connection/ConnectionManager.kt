@@ -25,6 +25,7 @@ import top.xueshg.mousesar.core.protocol.Heartbeat
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.PairMethod
 import top.xueshg.mousesar.core.protocol.PairOutcome
+import top.xueshg.mousesar.core.protocol.SetDeviceName
 import top.xueshg.mousesar.settings.AppSettings
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
@@ -171,8 +172,9 @@ object ConnectionManager {
                 }
             },
         )
-        // The 电脑端 forgets a phone's 光标模式 and cursor look when it disconnects: tell it again every time.
-        connection.send(AppSettings.get(context).cursorMessages())
+        // The 电脑端 forgets a phone's 光标模式 and cursor look when it disconnects, and the name may have changed
+        // since pairing: tell it again every time.
+        connection.send(listOf(SetDeviceName(deviceName(context))) + AppSettings.get(context).cursorMessages())
     }
 
     /** 自动重连: retries with growing pauses, using the 电脑端's current address when it is heard on the LAN. */
@@ -233,8 +235,12 @@ object ConnectionManager {
         }
     }
 
-    /** How the 电脑端 will show this 手机端: the name set in system settings, else the model. */
+    /** How the 电脑端 will show this 手机端: the 设备名称 chosen in 设置, else [systemDeviceName]. */
     fun deviceName(context: Context): String =
+        AppSettings.get(context).deviceName.trim().ifEmpty { systemDeviceName(context) }
+
+    /** The name set in system settings, else the model. */
+    fun systemDeviceName(context: Context): String =
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
             ?: "${Build.MANUFACTURER} ${Build.MODEL}"
 }

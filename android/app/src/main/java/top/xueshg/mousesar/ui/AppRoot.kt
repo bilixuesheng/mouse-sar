@@ -2,7 +2,6 @@ package top.xueshg.mousesar.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -34,17 +33,15 @@ import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.shell.AppTab
-import top.xueshg.mousesar.shell.NavBarPlacement
-import top.xueshg.mousesar.shell.navBarPlacement
 import top.xueshg.mousesar.shell.visibleTabs
+import top.xueshg.mousesar.ui.liquid.liquidBottomBarHeight
 
-/** Room the floating bar takes (its thickness plus margins), so pages keep their content clear of it. */
-private val BarReserve = 92.dp
+/** Space between the bar and the window's bottom edge (above the system navigation). */
+private val BarMargin = 10.dp
 
 /**
- * The app frame: the current tab's page fills the window and a glass capsule bar floats over it (bottom in portrait,
- * left in landscape). Connected, the bar offers 主页 / 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置. Connecting
- * from 主页 jumps to 触控板.
+ * The app frame: the current tab's page fills the window and the liquid glass tab bar floats over its bottom.
+ * Connected, the bar offers 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置. Connecting from 主页 jumps to 触控板.
  */
 @Composable
 fun AppRoot(openFloating: () -> Unit) {
@@ -52,16 +49,13 @@ fun AppRoot(openFloating: () -> Unit) {
     val connected = state is ConnectionManager.State.Connected || state is ConnectionManager.State.Reconnecting
     val tabs = visibleTabs(connected)
     var tab by rememberSaveable { mutableStateOf(AppTab.Home) }
-    var wasConnected by rememberSaveable { mutableStateOf(connected) }
     LaunchedEffect(connected) {
-        if (connected && !wasConnected && tab == AppTab.Home) tab = AppTab.Touchpad
+        if (connected && tab !in visibleTabs(true)) tab = AppTab.Touchpad
         if (!connected && tab !in visibleTabs(false)) tab = AppTab.Home
-        wasConnected = connected
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        val placement = navBarPlacement(constraints.maxWidth, constraints.maxHeight)
-        val padding = pagePadding(placement)
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        val padding = pagePadding()
         val backdrop = rememberLayerBackdrop()
 
         if (tab == AppTab.Cast) {
@@ -85,30 +79,29 @@ fun AppRoot(openFloating: () -> Unit) {
             }
         }
 
-        val bottom = placement == NavBarPlacement.Bottom
-        GlassNavBar(
+        LiquidNavBar(
             backdrop = backdrop,
             tabs = tabs,
             selected = tab,
             onSelect = { tab = it },
-            vertical = !bottom,
             modifier = Modifier
-                .align(if (bottom) Alignment.BottomCenter else Alignment.CenterStart)
+                .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(if (bottom) 14.dp else 12.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = BarMargin),
         )
     }
 }
 
-/** Safe-drawing insets plus room for the bar on its side. */
+/** Safe-drawing insets plus room for the bar (its height, its margin and a little air above it). */
 @Composable
-private fun pagePadding(placement: NavBarPlacement): PaddingValues {
+private fun pagePadding(): PaddingValues {
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
     return PaddingValues(
-        start = insets.calculateStartPadding(direction) + if (placement == NavBarPlacement.Start) BarReserve else 0.dp,
+        start = insets.calculateStartPadding(direction),
         top = insets.calculateTopPadding(),
         end = insets.calculateEndPadding(direction),
-        bottom = insets.calculateBottomPadding() + if (placement == NavBarPlacement.Bottom) BarReserve else 0.dp,
+        bottom = insets.calculateBottomPadding() + liquidBottomBarHeight() + BarMargin + 14.dp,
     )
 }

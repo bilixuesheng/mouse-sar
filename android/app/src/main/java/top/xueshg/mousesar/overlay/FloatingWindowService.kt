@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
@@ -108,12 +109,25 @@ class FloatingWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner
         return metrics.widthPixels to metrics.heightPixels
     }
 
+    /**
+     * Moves or resizes the window. Touch moves arrive faster than the screen refreshes, and each window update is a
+     * round trip to the system plus a relayout: the new place is kept at once (later moves build on it) but sent to
+     * the window manager at most once per frame.
+     */
     private fun applyRect(new: WindowRect) {
         rect.value = new
         params.x = new.x
         params.y = new.y
         params.width = new.width
         params.height = new.height
+        if (layoutPending) return
+        layoutPending = true
+        Choreographer.getInstance().postFrameCallback(applyLayout)
+    }
+
+    private var layoutPending = false
+    private val applyLayout = Choreographer.FrameCallback {
+        layoutPending = false
         if (view.isAttachedToWindow) windowManager.updateViewLayout(view, params)
     }
 

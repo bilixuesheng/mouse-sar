@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -35,10 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.MainActivity
@@ -46,6 +50,7 @@ import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.ui.MouseSarIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -123,6 +128,9 @@ fun FloatingWindow(
     }
 
     var showAlpha by remember { mutableStateOf(false) }
+    // While an edge is dragged the mode screen steps aside for a plain panel: relaying out the keys or the
+    // touchpad on every frame of the resize is what makes it stutter.
+    var resizing by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -132,26 +140,31 @@ fun FloatingWindow(
                 .background(colors.surfaceContainer)
                 .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(TitleBarHeight)
-                    .windowDrag(onDrag = { dx, dy -> onRect(geometry.move(rect(), dx, dy)) }, onEnd = { saveExpanded(rect()) })
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Tab("触控板", selected = !keyboard) { settings.floatingKeyboard = false }
-                Tab("键盘", selected = keyboard) { settings.floatingKeyboard = true }
-                Box(Modifier.weight(1f))
-                TitleButton("◐", "透明度") { showAlpha = !showAlpha }
-                TitleButton("–", "收起") {
-                    val r = rect()
-                    val (x, y) = geometry.parkBall(r.x + r.width / 2, r.y + r.height / 2, ballPx)
-                    settings.floatingBallX = x; settings.floatingBallY = y
-                    settings.floatingCollapsed = true
+            // The drag handle lies under the title bar's buttons, not around them: a handle that wraps the buttons
+            // takes over every touch at the first finger-down, and the buttons never see their tap finish.
+            Box(Modifier.fillMaxWidth().height(TitleBarHeight)) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .windowDrag(onDrag = { dx, dy -> onRect(geometry.move(rect(), dx, dy)) }, onEnd = { saveExpanded(rect()) }),
+                )
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Tab("触控板", selected = !keyboard) { settings.floatingKeyboard = false }
+                    Tab("键盘", selected = keyboard) { settings.floatingKeyboard = true }
+                    Box(Modifier.weight(1f))
+                    TitleButton(MouseSarIcons.Opacity, "透明度") { showAlpha = !showAlpha }
+                    TitleButton(MouseSarIcons.Minimize, "收起") {
+                        val r = rect()
+                        val (x, y) = geometry.parkBall(r.x + r.width / 2, r.y + r.height / 2, ballPx)
+                        settings.floatingBallX = x; settings.floatingBallY = y
+                        settings.floatingCollapsed = true
+                    }
+                    TitleButton(MouseSarIcons.Close, "关闭", onClose)
                 }
-                TitleButton("✕", "关闭", onClose)
             }
             if (showAlpha) {
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -165,15 +178,40 @@ fun FloatingWindow(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
-                if (keyboard) {
-                    KeyboardScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), fitHeight = true)
-                } else {
-                    TouchpadScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), compact = true)
+                when {
+                    resizing -> ResizePlaceholder(rect())
+                    keyboard -> KeyboardScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), fitHeight = true)
+                    else -> TouchpadScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), compact = true)
                 }
-                ConnectionCover()
+                if (!resizing) ConnectionCover()
             }
         }
-        ResizeGrips(onResize = { edge, dx, dy -> onRect(geometry.resize(rect(), edge, dx, dy)) }, onEnd = { saveExpanded(rect()) })
+        ResizeGrips(
+            onResize = { edge, dx, dy ->
+                resizing = true
+                onRect(geometry.resize(rect(), edge, dx, dy))
+            },
+            onEnd = {
+                resizing = false
+                saveExpanded(rect())
+            },
+        )
+    }
+}
+
+/** Stands in for the mode screen while the window is being resized: cheap to lay out, and shows the size. */
+@Composable
+private fun ResizePlaceholder(rect: WindowRect) {
+    val density = LocalDensity.current
+    val (width, height) = with(density) { rect.width.toDp().value.roundToInt() to rect.height.toDp().value.roundToInt() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("$width × $height", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -218,10 +256,15 @@ private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TitleButton(glyph: String, description: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            Text(glyph, style = MaterialTheme.typography.titleMedium)
+private fun TitleButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.semantics { contentDescription = description },
+    ) {
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

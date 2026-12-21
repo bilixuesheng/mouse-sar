@@ -36,6 +36,7 @@ object ProtocolCodec {
     private const val TYPE_PAIR_REQUEST: Byte = 0x20
     private const val TYPE_PAIR_RESULT: Byte = 0x21
     private const val TYPE_WELCOME: Byte = 0x22
+    private const val TYPE_SET_DEVICE_NAME: Byte = 0x24
     private const val TYPE_DISCONNECTED: Byte = 0x23
     private const val TYPE_HEARTBEAT: Byte = 0x07
     private const val TYPE_ANNOUNCE: Byte = 0x30
@@ -62,6 +63,7 @@ object ProtocolCodec {
             is ButtonDown -> byteArrayOf(TYPE_BUTTON_DOWN, message.button.code.toByte())
             is ButtonUp -> byteArrayOf(TYPE_BUTTON_UP, message.button.code.toByte())
             is TextInput -> byteArrayOf(TYPE_TEXT_INPUT) + message.text.toByteArray(Charsets.UTF_8)
+            is SetDeviceName -> byteArrayOf(TYPE_SET_DEVICE_NAME) + message.name.toByteArray(Charsets.UTF_8)
             is KeyDown -> byteArrayOf(TYPE_KEY_DOWN, message.key.toUByteChecked())
             is KeyUp -> byteArrayOf(TYPE_KEY_UP, message.key.toUByteChecked())
             is PopupMessage -> encodePopup(message)
@@ -153,6 +155,7 @@ object ProtocolCodec {
             body[0] == TYPE_PAIR_RESULT && size == 1 ->
                 PairResult(PairOutcome.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown pair result"))
             body[0] == TYPE_WELCOME -> decodeWelcome(payload)
+            body[0] == TYPE_SET_DEVICE_NAME -> SetDeviceName(utf8(payload))
             body[0] == TYPE_HEARTBEAT && size == 0 -> Heartbeat
             body[0] == TYPE_DISCONNECTED && size == 1 -> Disconnected(
                 DisconnectReason.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown disconnect reason"),

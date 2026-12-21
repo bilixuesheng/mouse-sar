@@ -13,8 +13,8 @@ namespace MouseSar.Platform.Cursors;
 /// <item>the cursor itself (black body, edge colour), scaled by the click animation and tilted around its tip;</item>
 /// <item>motion blur: the cursor averaged along the distance it travelled during the exposure, so movement reads as
 /// one smooth streak, with the newest position kept the strongest;</item>
-/// <item>a soft drop shadow (a real blur of the cursor's alpha) and, like Codex, a wide round halo of the glow colour
-/// centred on the cursor;</item>
+/// <item>a soft drop shadow (a real blur of the cursor's alpha) and, like Codex, a wide soft (Gaussian) halo of the glow
+/// colour centred on the cursor;</item>
 /// <item>the device name label, upright and sharp.</item>
 /// </list>
 /// </summary>
@@ -47,7 +47,7 @@ internal sealed class CursorPainter
             using var shape = CursorArt.Shape(v.Style, seconds);
             using var badge = CursorArt.Badge(v.Style, seconds);
             using var body = new SolidBrush(Color.FromArgb(255, 12, 12, 16));
-            using var edge = new Pen(Rgb(v.EdgeRgb), 0.09f) { LineJoin = LineJoin.Round };
+            using var edge = new Pen(Rgb(v.EdgeRgb), CursorArt.EdgeWidth) { LineJoin = LineJoin.Round };
             g.FillPath(body, shape);
             g.DrawPath(edge, shape);
             if (badge is not null)
@@ -74,17 +74,15 @@ internal sealed class CursorPainter
         Blur(_alpha, _shadow, (int)(3 * dpi));
         var shadowDrop = (int)Math.Round(2 * dpi);
         var (sin, cos) = Math.SinCos(v.Angle * Math.PI / 180);
-        var centre = (X: CursorArt.DartCentre.X * unit * v.Scale, Y: CursorArt.DartCentre.Y * unit * v.Scale);
+        var centre = (X: CursorArt.GlowCentre.X * unit * v.Scale, Y: CursorArt.GlowCentre.Y * unit * v.Scale);
         var haloX = (float)(origin + centre.X * cos - centre.Y * sin);
         var haloY = (float)(origin + centre.X * sin + centre.Y * cos);
-        var haloRadius = 2.8f * unit;
         for (var y = 0; y < height; y++)
         {
             for (var x = 0; x < width; x++)
             {
-                var r = MathF.Sqrt((x - haloX) * (x - haloX) + (y - haloY) * (y - haloY)) / haloRadius;
-                // Bright near the arrow, fading smoothly to nothing at the rim.
-                _glow[y * width + x] = r >= 1 ? 0 : MathF.Pow(1 - r * r, 2.2f);
+                var r = MathF.Sqrt((x - haloX) * (x - haloX) + (y - haloY) * (y - haloY)) / unit;
+                _glow[y * width + x] = CursorArt.GlowFalloff(r);
             }
         }
         var glow = Rgb(v.GlowRgb);
@@ -96,7 +94,7 @@ internal sealed class CursorPainter
             {
                 var i = y * width + x;
                 var shadowAlpha = y >= shadowDrop ? _shadow[i - shadowDrop * width] * 0.34f : 0f;
-                var glowAlpha = _glow[i] * glowStrength * 0.62f;
+                var glowAlpha = _glow[i] * glowStrength * CursorArt.GlowPeak;
                 // Glow over shadow (premultiplied "over"), then the cursor over both.
                 float b = glow.B * glowAlpha, gr = glow.G * glowAlpha, r = glow.R * glowAlpha, a = glowAlpha * 255;
                 var keep = 1 - glowAlpha;

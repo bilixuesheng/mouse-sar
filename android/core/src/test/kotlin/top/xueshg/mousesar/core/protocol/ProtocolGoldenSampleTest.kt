@@ -69,6 +69,7 @@ class ProtocolGoldenSampleTest {
                 PairMethod.valueOf(fields.getValue("method")), fields.getValue("proof"), fields.getValue("deviceName"),
             )
             "PairResult" -> PairResult(PairOutcome.valueOf(fields.getValue("result")))
+            "SetDeviceName" -> SetDeviceName(fields.getValue("name"))
             "Heartbeat" -> Heartbeat
             "DisplayList" -> DisplayList(
                 fields.getValue("displays").takeIf { it.isNotEmpty() }?.split(";")?.map { d ->

@@ -50,6 +50,12 @@ public sealed record PairResult(PairOutcome Result) : Message;
 public sealed record Welcome(bool Paired, string PcName) : Message;
 
 /// <summary>
+/// The name a paired 手机端 wants the 电脑端 to show for it (cursor label, device lists). Sent after every handshake
+/// and whenever the user changes it on the phone.
+/// </summary>
+public sealed record SetDeviceName(string Name) : Message;
+
+/// <summary>
 /// UDP 广播 announcing a running 电脑端 on the LAN. <see cref="Fingerprint"/> is its certificate's SHA-256 as
 /// lowercase hex, so a 手机端 can recognise a paired 电脑端 whatever its current IP.
 /// </summary>
@@ -129,7 +135,7 @@ public enum CursorMode : byte
 public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength, bool ShowLabel) : Message
 {
     /// <summary>Codex-like: white edge, blue glow, name label on.</summary>
-    public static readonly CursorAppearance Default = new(0xFFFFFF, 0x3B82F6, 70, true);
+    public static readonly CursorAppearance Default = new(0xFFFFFF, 0x1C94FF, 70, true);
 }
 
 public enum DisconnectReason : byte

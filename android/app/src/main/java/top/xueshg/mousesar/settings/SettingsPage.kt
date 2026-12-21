@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.home.CurrentPcCard
 import top.xueshg.mousesar.ui.Hint
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.PageTitle
@@ -27,7 +28,7 @@ import top.xueshg.mousesar.ui.SwitchRow
 import top.xueshg.mousesar.update.UpdateSection
 import java.util.Locale
 
-/** 设置: 触控板 (two sensitivities, 自然滚动), 独立光标 (preview and colours), 悬浮窗, 更新. */
+/** 设置: the connected 电脑端 (connected, the bar has no 主页), 设备名称, 触控板 (two sensitivities, 自然滚动), 独立光标 (preview and colours), 悬浮窗, 更新. */
 @Composable
 fun SettingsPage(padding: PaddingValues, openFloating: () -> Unit) {
     val settings = AppSettings.get(LocalContext.current)
@@ -36,6 +37,8 @@ fun SettingsPage(padding: PaddingValues, openFloating: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         PageTitle("设置")
+        CurrentPcCard(openFloating)
+        SectionCard("这台手机") { DeviceNameSetting() }
         SectionCard("触控板") {
             SensitivitySlider("接管光标灵敏度", settings.sensitivityTakeover) { settings.sensitivityTakeover = it }
             SensitivitySlider("独立光标灵敏度", settings.sensitivityIndependent) { settings.sensitivityIndependent = it }

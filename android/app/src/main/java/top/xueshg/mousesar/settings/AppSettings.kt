@@ -22,6 +22,9 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 光标灵敏度 in 独立光标 (desktop pixels, with Mouse SAR's own acceleration). */
     var sensitivityIndependent by prefs.float("sensitivity_independent", 1.4f)
 
+    /** 设备名称 the user chose for this phone; blank means the system's device name. */
+    var deviceName by prefs.string("device_name", "")
+
     /** 自然滚动: the content follows the fingers. */
     var naturalScroll by prefs.boolean("natural_scroll", true)
 
