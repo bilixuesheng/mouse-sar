@@ -40,6 +40,32 @@ data object Heartbeat : Message
 /** Sent right before the 电脑端 drops this 手机端 on purpose: do not reconnect on its own. */
 data class Disconnected(val reason: DisconnectReason) : Message
 
+/** A display of the 电脑端 that can be cast. */
+data class DisplayInfo(val id: Int, val name: String, val width: Int, val height: Int, val primary: Boolean)
+
+/** The 电脑端's displays, answering [RequestDisplays]. */
+data class DisplayList(val displays: List<DisplayInfo>) : Message
+
+/** Asks for the [DisplayList]. */
+data object RequestDisplays : Message
+
+/**
+ * Starts 投屏 of a display, or switches an ongoing one to new settings. [maxHeight] 0 keeps the native resolution;
+ * [bitrateKbps] 0 lets the 电脑端 adapt bitrate and resolution to the network.
+ */
+data class StartCast(val displayId: Int, val maxHeight: Int, val bitrateKbps: Int, val fps: Int) : Message
+
+data object StopCast : Message
+
+/** The 投屏 is set up: open (or keep) the video connection. Width and height are the display's own. */
+data class CastStarted(val displayId: Int, val width: Int, val height: Int) : Message
+
+/** First frame on a video connection, instead of a handshake. */
+data object VideoHello : Message
+
+/** The 投屏 could not start or has ended on the 电脑端's side. */
+data class CastStopped(val reason: String) : Message
+
 enum class DisconnectReason(val code: Int) {
     /** The user disconnected this 手机端 from the 电脑端's main window. */
     ByUser(0),

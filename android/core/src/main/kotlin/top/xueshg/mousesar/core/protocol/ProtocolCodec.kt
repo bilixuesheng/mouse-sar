@@ -39,6 +39,13 @@ object ProtocolCodec {
     private const val TYPE_DISCONNECTED: Byte = 0x23
     private const val TYPE_HEARTBEAT: Byte = 0x07
     private const val TYPE_ANNOUNCE: Byte = 0x30
+    private const val TYPE_DISPLAY_LIST: Byte = 0x40
+    private const val TYPE_REQUEST_DISPLAYS: Byte = 0x41
+    private const val TYPE_START_CAST: Byte = 0x42
+    private const val TYPE_STOP_CAST: Byte = 0x43
+    private const val TYPE_CAST_STARTED: Byte = 0x44
+    private const val TYPE_VIDEO_HELLO: Byte = 0x45
+    private const val TYPE_CAST_STOPPED: Byte = 0x46
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
@@ -65,6 +72,20 @@ object ProtocolCodec {
             is Disconnected -> byteArrayOf(TYPE_DISCONNECTED, message.reason.code.toByte())
             is Welcome -> byteArrayOf(TYPE_WELCOME, if (message.paired) WELCOME_FLAG_PAIRED.toByte() else 0) +
                 utf8WithLength(message.pcName)
+            is DisplayList -> byteArrayOf(TYPE_DISPLAY_LIST, message.displays.size.toUByteChecked()) +
+                message.displays.fold(ByteArray(0)) { acc, d ->
+                    acc + ByteBuffer.allocate(6).put(d.id.toUByteChecked()).putShort(d.width.toU16Checked())
+                        .putShort(d.height.toU16Checked()).put(if (d.primary) 1 else 0).array() + utf8WithLength(d.name)
+                }
+            RequestDisplays -> byteArrayOf(TYPE_REQUEST_DISPLAYS)
+            is StartCast -> ByteBuffer.allocate(7).put(TYPE_START_CAST).put(message.displayId.toUByteChecked())
+                .putShort(message.maxHeight.toU16Checked()).putShort(message.bitrateKbps.toU16Checked())
+                .put(message.fps.toUByteChecked()).array()
+            StopCast -> byteArrayOf(TYPE_STOP_CAST)
+            is CastStarted -> ByteBuffer.allocate(6).put(TYPE_CAST_STARTED).put(message.displayId.toUByteChecked())
+                .putShort(message.width.toU16Checked()).putShort(message.height.toU16Checked()).array()
+            VideoHello -> byteArrayOf(TYPE_VIDEO_HELLO)
+            is CastStopped -> byteArrayOf(TYPE_CAST_STOPPED) + message.reason.toByteArray(Charsets.UTF_8)
             is Announce -> ByteBuffer.allocate(3).put(TYPE_ANNOUNCE).putShort(message.port.toU16Checked()).array() +
                 hash(message.fingerprint) + utf8WithLength(message.pcName)
         }
@@ -121,6 +142,18 @@ object ProtocolCodec {
                 DisconnectReason.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown disconnect reason"),
             )
             body[0] == TYPE_ANNOUNCE -> decodeAnnounce(payload)
+            body[0] == TYPE_DISPLAY_LIST -> decodeDisplayList(payload)
+            body[0] == TYPE_REQUEST_DISPLAYS && size == 0 -> RequestDisplays
+            body[0] == TYPE_START_CAST && size == 6 -> StartCast(
+                payload.get().toInt() and 0xFF, payload.getShort().toInt() and 0xFFFF,
+                payload.getShort().toInt() and 0xFFFF, payload.get().toInt() and 0xFF,
+            )
+            body[0] == TYPE_STOP_CAST && size == 0 -> StopCast
+            body[0] == TYPE_CAST_STARTED && size == 5 -> CastStarted(
+                payload.get().toInt() and 0xFF, payload.getShort().toInt() and 0xFFFF, payload.getShort().toInt() and 0xFFFF,
+            )
+            body[0] == TYPE_VIDEO_HELLO && size == 0 -> VideoHello
+            body[0] == TYPE_CAST_STOPPED -> CastStopped(utf8(payload))
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }
@@ -171,6 +204,20 @@ object ProtocolCodec {
         val name = payload.readUtf8WithLength()
         if (flags and WELCOME_FLAG_PAIRED.inv() != 0 || payload.hasRemaining()) throw ProtocolException("Malformed welcome")
         Welcome(flags == WELCOME_FLAG_PAIRED, name)
+    }
+
+    private fun decodeDisplayList(payload: ByteBuffer): DisplayList = malformedOnUnderflow("display list") {
+        val count = payload.get().toInt() and 0xFF
+        val displays = List(count) {
+            val id = payload.get().toInt() and 0xFF
+            val width = payload.getShort().toInt() and 0xFFFF
+            val height = payload.getShort().toInt() and 0xFFFF
+            val flags = payload.get().toInt() and 0xFF
+            if (flags and 1.inv() != 0) throw ProtocolException("Malformed display list")
+            DisplayInfo(id, payload.readUtf8WithLength(), width, height, flags == 1)
+        }
+        if (payload.hasRemaining()) throw ProtocolException("Malformed display list")
+        DisplayList(displays)
     }
 
     private fun decodeAnnounce(payload: ByteBuffer): Announce = malformedOnUnderflow("announce") {

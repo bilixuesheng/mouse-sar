@@ -125,6 +125,23 @@ class PcConnection private constructor(
          * ([PcIdentityMismatchException] otherwise); without it any certificate is accepted (PIN pairing).
          */
         suspend fun open(host: String, port: Int, expectedFingerprint: String?): PcConnection = withContext(Dispatchers.IO) {
+            val (socket, fingerprint) = openTls(host, port, expectedFingerprint)
+            try {
+                socket.outputStream.write(ProtocolCodec.encode(Handshake(ProtocolCodec.CURRENT_VERSION)))
+                val input = BufferedInputStream(socket.inputStream)
+                val welcome = readUntil<Welcome>(input)
+                PcConnection(socket, input, fingerprint, welcome)
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw if (e is ProtocolException) IOException("电脑端回应异常：${e.message}") else e
+            }
+        }
+
+        /**
+         * A TLS socket to the 电脑端, presenting this phone's certificate. Blocking: call on an IO thread. Returns the
+         * socket and the 电脑端 certificate's fingerprint; see [open] for [expectedFingerprint].
+         */
+        fun openTls(host: String, port: Int, expectedFingerprint: String?): Pair<SSLSocket, String> {
             val trust = PcTrustManager(expectedFingerprint)
             val tls = SSLContext.getInstance("TLS").apply { init(arrayOf(PhoneIdentity.keyManager()), arrayOf(trust), null) }
             val plain = Socket()
@@ -141,13 +158,10 @@ class PcConnection private constructor(
                     if (expectedFingerprint != null && seen != null && seen != expectedFingerprint) throw PcIdentityMismatchException()
                     throw e
                 }
-                socket.outputStream.write(ProtocolCodec.encode(Handshake(ProtocolCodec.CURRENT_VERSION)))
-                val input = BufferedInputStream(socket.inputStream)
-                val welcome = readUntil<Welcome>(input)
-                PcConnection(socket, input, trust.seenFingerprint ?: throw SSLException("No server certificate"), welcome)
+                return socket to (trust.seenFingerprint ?: throw SSLException("No server certificate"))
             } catch (e: Exception) {
                 runCatching { plain.close() }
-                throw if (e is ProtocolException) IOException("电脑端回应异常：${e.message}") else e
+                throw e
             }
         }
 

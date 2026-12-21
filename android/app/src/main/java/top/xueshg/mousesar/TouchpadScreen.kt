@@ -55,7 +55,12 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     val gap = if (compact) 4.dp else 8.dp
     val outer = if (compact) 16.dp else 28.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        TouchArea(send, Modifier.weight(1f).fillMaxWidth(), RoundedCornerShape(outer))
+        TouchpadArea(
+            send,
+            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(outer)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            Text("触控区", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Row(Modifier.fillMaxWidth().height(if (compact) 36.dp else 64.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
             MouseKey("左键", MouseButton.Left, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, outer))
             MouseKey("中键", MouseButton.Middle, send, Modifier.weight(0.6f), RoundedCornerShape(8.dp))
@@ -64,17 +69,18 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     }
 }
 
-/** 触控区: feeds raw pointer events into the 手势识别器 and forwards the resulting messages. */
+/**
+ * 触控区: feeds raw pointer events into the 手势识别器 (with the user's 灵敏度 and 自然滚动) and forwards the resulting
+ * messages. Draws nothing itself: callers give it a background, or none to lay it over the 投屏 picture.
+ */
 @Composable
-private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, shape: RoundedCornerShape) {
+fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, content: @Composable () -> Unit = {}) {
     val settings = AppSettings.get(LocalContext.current)
     val recognizer = remember(settings.sensitivity, settings.naturalScroll) {
         GestureRecognizer(sensitivity = settings.sensitivity, naturalScroll = settings.naturalScroll)
     }
     Box(
         modifier
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .pointerInput(recognizer) {
                 awaitPointerEventScope {
                     while (true) {
@@ -96,7 +102,7 @@ private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, s
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text("触控区", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        content()
     }
 }
 

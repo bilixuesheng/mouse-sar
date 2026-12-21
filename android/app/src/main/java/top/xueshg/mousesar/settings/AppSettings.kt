@@ -28,6 +28,11 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var floatingBallX by prefs.int("floating_ball_x", -1)
     var floatingBallY by prefs.int("floating_ball_y", -1)
 
+    // 投屏: the display (-1 = the primary one), resolution limit (0 = 原始) and bitrate (0 = 自动) last chosen.
+    var castDisplayId by prefs.int("cast_display", -1)
+    var castMaxHeight by prefs.int("cast_max_height", 0)
+    var castBitrateKbps by prefs.int("cast_bitrate", 0)
+
     /** 悬浮窗 mode: true for 键盘模式, false for 触控板模式. */
     var floatingKeyboard by prefs.boolean("floating_keyboard", false)
 

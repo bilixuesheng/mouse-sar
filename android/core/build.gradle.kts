@@ -18,4 +18,6 @@ tasks.test {
     inputs.file(rootDir.resolve("../protocol/golden-samples.txt"))
     systemProperty("mousesar.pairingSamples", rootDir.resolve("../protocol/pairing-samples.txt").absolutePath)
     inputs.file(rootDir.resolve("../protocol/pairing-samples.txt"))
+    systemProperty("mousesar.videoSamples", rootDir.resolve("../protocol/video-samples.txt").absolutePath)
+    inputs.file(rootDir.resolve("../protocol/video-samples.txt"))
 }

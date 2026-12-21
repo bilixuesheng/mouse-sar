@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.xueshg.mousesar.cast.CastScreen
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.overlay.rememberFloatingWindowOpener
 import top.xueshg.mousesar.keyboard.KeyboardScreen
@@ -131,14 +132,7 @@ private fun ControlPage(banner: String?, openFloating: () -> Unit) {
                 onMessages = ConnectionManager::send,
                 modifier = Modifier.fillMaxSize().padding(contentPadding).imePadding().padding(horizontal = 12.dp),
             )
-            ControlMode.Screen -> ModePlaceholder("投屏模式", contentPadding)
+            ControlMode.Screen -> CastScreen(contentPadding)
         }
-    }
-}
-
-@Composable
-private fun ModePlaceholder(title: String, contentPadding: PaddingValues) {
-    Box(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.Center) {
-        Text("$title 即将推出", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

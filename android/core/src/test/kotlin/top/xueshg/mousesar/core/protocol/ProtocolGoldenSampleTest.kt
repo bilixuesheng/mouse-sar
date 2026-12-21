@@ -70,6 +70,22 @@ class ProtocolGoldenSampleTest {
             )
             "PairResult" -> PairResult(PairOutcome.valueOf(fields.getValue("result")))
             "Heartbeat" -> Heartbeat
+            "DisplayList" -> DisplayList(
+                fields.getValue("displays").takeIf { it.isNotEmpty() }?.split(";")?.map { d ->
+                    val p = d.split(":")
+                    val (w, h) = p[1].split("x")
+                    DisplayInfo(p[0].toInt(), p[3], w.toInt(), h.toInt(), p[2] == "primary")
+                } ?: emptyList(),
+            )
+            "RequestDisplays" -> RequestDisplays
+            "StartCast" -> StartCast(
+                fields.getValue("displayId").toInt(), fields.getValue("maxHeight").toInt(),
+                fields.getValue("bitrateKbps").toInt(), fields.getValue("fps").toInt(),
+            )
+            "StopCast" -> StopCast
+            "CastStarted" -> CastStarted(fields.getValue("displayId").toInt(), fields.getValue("width").toInt(), fields.getValue("height").toInt())
+            "VideoHello" -> VideoHello
+            "CastStopped" -> CastStopped(fields.getValue("reason"))
             "Disconnected" -> Disconnected(DisconnectReason.valueOf(fields.getValue("reason")))
             "Welcome" -> Welcome(fields.getValue("paired").toBooleanStrict(), fields.getValue("pcName"))
             "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))
