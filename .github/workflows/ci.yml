@@ -23,10 +23,35 @@ jobs:
       - name: Build portable app (x64)
         shell: pwsh
         run: ./scripts/release/build-windows.ps1 -Version 0.1.0 -OutDir dist -SkipInstaller
+      - name: Smoke test (the portable app starts and keeps running)
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item dist/*.zip).FullName -DestinationPath smoke
+          if (-not (Test-Path smoke/MouseSar/MouseSar.pri)) { throw "MouseSar.pri (compiled XAML) is missing from the build" }
+          $log = Join-Path $env:LOCALAPPDATA "MouseSar\crash.log"
+          $app = Start-Process smoke/MouseSar/MouseSar.exe -PassThru
+          Start-Sleep -Seconds 20
+          $events = Get-WinEvent -LogName Application -MaxEvents 30 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' }
+          if (Test-Path $log) { Get-Content $log }
+          if ($app.HasExited -or (Test-Path $log)) {
+            $events | Format-List TimeCreated, Message
+            throw "MouseSar.exe did not stay up (exit code $($app.ExitCode))"
+          }
+          # A screenshot of the running app, kept with the build for a quick look.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Stop-Process -Id $app.Id -Force
+          Write-Host "MouseSar.exe ran for 20 s without crashing"
       - uses: actions/upload-artifact@v5
         with:
           name: MouseSar-windows-portable
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/screenshot.png
           if-no-files-found: error
 
   android:

@@ -46,7 +46,7 @@ internal sealed class TrayIcon : IDisposable
         var data = Data();
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = CallbackMessage;
-        data.hIcon = LoadIconW(0, 32512); // IDI_APPLICATION
+        data.hIcon = AppIcon.LoadSmall();
         data.szTip = _tooltip;
         Shell_NotifyIconW(NIM_ADD, ref data);
     }

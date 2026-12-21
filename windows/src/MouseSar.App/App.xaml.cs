@@ -8,7 +8,17 @@ public partial class App : Application
     private Window? _window;
     private Mutex? _singleInstance;
 
-    public App() => InitializeComponent();
+    public App()
+    {
+        CrashReport.Install();
+        UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            CrashReport.Fatal(e.Exception);
+            Exit();
+        };
+        InitializeComponent();
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -21,7 +31,16 @@ public partial class App : Application
             return;
         }
 
-        _window = new MainWindow();
+        try
+        {
+            _window = new MainWindow();
+        }
+        catch (Exception e)
+        {
+            CrashReport.Fatal(e);
+            Exit();
+            return;
+        }
         // 开机自启 starts quietly in the tray; a manual launch shows the window.
         if (!Environment.GetCommandLineArgs().Contains(Autostart.LaunchArgument))
             _window.Activate();

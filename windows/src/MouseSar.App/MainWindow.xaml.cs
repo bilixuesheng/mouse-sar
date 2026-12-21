@@ -44,6 +44,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 920));
+        AppIcon.Apply(AppWindow);
         _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
         {
             PcName = Environment.MachineName,

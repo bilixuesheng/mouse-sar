@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A phone whose cursor reaches out of it, in the 独立光标 look. Same shapes as assets/icon/mouse-sar.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="512" android:scaleX="0.72" android:scaleY="0.72" android:translateX="2" android:translateY="14">
+        <path android:pathData="M312,168h248a76,76 0,0 1,76 76v520a76,76 0,0 1,-76 76h-248a76,76 0,0 1,-76 -76v-520a76,76 0,0 1,76 -76z" android:fillColor="#24FFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="44" />
+        <path android:pathData="M397,222h78a11,11 0,0 1,0 22h-78a11,11 0,0 1,0 -22z" android:fillColor="#FFFFFFFF" />
+        <!-- Glow: soft wide strokes behind the cursor (vector drawables have no blur). -->
+        <path android:pathData="M480,360L480,760L584,667L654,822L719,793L650,640L782,640Z" android:fillColor="#337DD3FC" android:strokeColor="#337DD3FC" android:strokeWidth="110" android:strokeLineJoin="round" />
+        <path android:pathData="M480,360L480,760L584,667L654,822L719,793L650,640L782,640Z" android:fillColor="#667DD3FC" android:strokeColor="#667DD3FC" android:strokeWidth="70" android:strokeLineJoin="round" />
+        <path android:pathData="M480,360L480,760L584,667L654,822L719,793L650,640L782,640Z" android:fillColor="#FF0B0B0F" android:strokeColor="#FFFFFFFF" android:strokeWidth="30" android:strokeLineJoin="round" />
+    </group>
+</vector>

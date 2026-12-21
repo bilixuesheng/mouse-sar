@@ -30,6 +30,7 @@ internal sealed class PopupWindow : Window
         _popup = popup;
         Title = popup.Title.Length > 0 ? popup.Title : "弹窗消息";
         SystemBackdrop = new MicaBackdrop();
+        AppIcon.Apply(AppWindow);
         _display = DisplayUnderCursor();
 
         _root = new UserControl

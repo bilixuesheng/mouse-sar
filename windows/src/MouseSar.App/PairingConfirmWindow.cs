@@ -25,6 +25,7 @@ internal sealed class PairingConfirmWindow : Window
         _decide = decide;
         Title = "配对请求";
         SystemBackdrop = new MicaBackdrop();
+        AppIcon.Apply(AppWindow);
 
         var allow = new Button { Content = "允许", Style = (Style)Application.Current.Resources["AccentButtonStyle"], MinWidth = 120 };
         var reject = new Button { Content = "拒绝", MinWidth = 120 };
