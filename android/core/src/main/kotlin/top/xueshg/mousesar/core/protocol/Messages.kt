@@ -37,6 +37,25 @@ data class Scroll(val dx: Int, val dy: Int) : Message
 /** Zoom, equivalent to Ctrl + wheel by [delta] wheel units. Positive zooms in. */
 data class Zoom(val delta: Int) : Message
 
+/**
+ * 配对请求 from an unpaired 手机端. [proof] is the 32-byte pairing proof as lowercase hex
+ * (protocol/pairing-samples.txt); [deviceName] is how the 电脑端 will show this 手机端.
+ */
+data class PairRequest(val method: PairMethod, val proof: String, val deviceName: String) : Message
+
+/** The 电脑端's answer to a [PairRequest]. */
+data class PairResult(val result: PairOutcome) : Message
+
+/** The 电脑端's reply to a valid handshake: whether this 手机端 is already paired, and the 电脑端's name. */
+data class Welcome(val paired: Boolean, val pcName: String) : Message
+
+/** UDP 广播 announcing a running 电脑端; [fingerprint] is its certificate's SHA-256 as lowercase hex. */
+data class Announce(val port: Int, val fingerprint: String, val pcName: String) : Message
+
+enum class PairMethod(val code: Int) { QrCode(0), Pin(1) }
+
+enum class PairOutcome(val code: Int) { Accepted(0), Rejected(1), WrongCode(2) }
+
 enum class MouseButton(val code: Int) { Left(0), Right(1), Middle(2) }
 
 class ProtocolException(message: String) : Exception(message)

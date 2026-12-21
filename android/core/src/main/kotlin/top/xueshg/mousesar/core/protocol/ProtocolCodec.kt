@@ -1,5 +1,7 @@
 package top.xueshg.mousesar.core.protocol
 
+import top.xueshg.mousesar.core.pairing.hexToBytes
+import top.xueshg.mousesar.core.pairing.toHex
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
@@ -15,6 +17,9 @@ object ProtocolCodec {
     const val CURRENT_VERSION = 0
     const val DEFAULT_PORT = 47800
 
+    /** UDP port the 电脑端 sends [Announce] datagrams to. */
+    const val DISCOVERY_PORT = 47801
+
     private const val TYPE_HANDSHAKE: Byte = 0x01
     private const val TYPE_RELATIVE_MOVE: Byte = 0x02
     private const val TYPE_BUTTON_DOWN: Byte = 0x03
@@ -28,6 +33,12 @@ object ProtocolCodec {
     private const val MAX_BODY_SIZE = 0xFFFF
     private const val TYPE_SCROLL: Byte = 0x05
     private const val TYPE_ZOOM: Byte = 0x06
+    private const val TYPE_PAIR_REQUEST: Byte = 0x20
+    private const val TYPE_PAIR_RESULT: Byte = 0x21
+    private const val TYPE_WELCOME: Byte = 0x22
+    private const val TYPE_ANNOUNCE: Byte = 0x30
+    private const val WELCOME_FLAG_PAIRED = 0x01
+    private const val HASH_LENGTH = 32
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
     fun encode(message: Message): ByteArray {
@@ -45,6 +56,13 @@ object ProtocolCodec {
             is Scroll -> ByteBuffer.allocate(5).put(TYPE_SCROLL)
                 .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
             is Zoom -> ByteBuffer.allocate(3).put(TYPE_ZOOM).putShort(message.delta.toShortChecked()).array()
+            is PairRequest -> byteArrayOf(TYPE_PAIR_REQUEST, message.method.code.toByte()) +
+                hash(message.proof) + utf8WithLength(message.deviceName)
+            is PairResult -> byteArrayOf(TYPE_PAIR_RESULT, message.result.code.toByte())
+            is Welcome -> byteArrayOf(TYPE_WELCOME, if (message.paired) WELCOME_FLAG_PAIRED.toByte() else 0) +
+                utf8WithLength(message.pcName)
+            is Announce -> ByteBuffer.allocate(3).put(TYPE_ANNOUNCE).putShort(message.port.toU16Checked()).array() +
+                hash(message.fingerprint) + utf8WithLength(message.pcName)
         }
         require(body.size <= MAX_BODY_SIZE) { "Message too large for one frame" }
         return ByteBuffer.allocate(body.size + 2).putShort(body.size.toShort()).put(body).array()
@@ -90,6 +108,11 @@ object ProtocolCodec {
             body[0] == TYPE_POPUP_REJECTED && size == 0 -> PopupRejected
             body[0] == TYPE_SCROLL && size == 4 -> Scroll(payload.getShort().toInt(), payload.getShort().toInt())
             body[0] == TYPE_ZOOM && size == 2 -> Zoom(payload.getShort().toInt())
+            body[0] == TYPE_PAIR_REQUEST -> decodePairRequest(payload)
+            body[0] == TYPE_PAIR_RESULT && size == 1 ->
+                PairResult(PairOutcome.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown pair result"))
+            body[0] == TYPE_WELCOME -> decodeWelcome(payload)
+            body[0] == TYPE_ANNOUNCE -> decodeAnnounce(payload)
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }
@@ -126,10 +149,57 @@ object ProtocolCodec {
         }
     }
 
+    private fun decodePairRequest(payload: ByteBuffer): PairRequest = malformedOnUnderflow("pair request") {
+        val method = payload.get().toInt().let { code -> PairMethod.entries.firstOrNull { it.code == code } }
+            ?: throw ProtocolException("Unknown pair method")
+        val proof = payload.readHash()
+        val name = payload.readUtf8WithLength()
+        if (payload.hasRemaining()) throw ProtocolException("Malformed pair request")
+        PairRequest(method, proof, name)
+    }
+
+    private fun decodeWelcome(payload: ByteBuffer): Welcome = malformedOnUnderflow("welcome") {
+        val flags = payload.get().toInt() and 0xFF
+        val name = payload.readUtf8WithLength()
+        if (flags and WELCOME_FLAG_PAIRED.inv() != 0 || payload.hasRemaining()) throw ProtocolException("Malformed welcome")
+        Welcome(flags == WELCOME_FLAG_PAIRED, name)
+    }
+
+    private fun decodeAnnounce(payload: ByteBuffer): Announce = malformedOnUnderflow("announce") {
+        val port = payload.getShort().toInt() and 0xFFFF
+        val fingerprint = payload.readHash()
+        val name = payload.readUtf8WithLength()
+        if (payload.hasRemaining()) throw ProtocolException("Malformed announce")
+        Announce(port, fingerprint, name)
+    }
+
+    private inline fun <T> malformedOnUnderflow(what: String, block: () -> T): T = try {
+        block()
+    } catch (e: java.nio.BufferUnderflowException) {
+        throw ProtocolException("Malformed $what")
+    }
+
+    private fun ByteBuffer.readHash(): String {
+        val bytes = ByteArray(HASH_LENGTH)
+        get(bytes)
+        return bytes.toHex()
+    }
+
+    private fun hash(hex: String): ByteArray {
+        val bytes = hex.hexToBytes()
+        require(bytes.size == HASH_LENGTH) { "Expected $HASH_LENGTH bytes of hex, got ${bytes.size}" }
+        return bytes
+    }
+
+    private fun utf8WithLength(text: String): ByteArray {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        return ByteBuffer.allocate(2).putShort(bytes.size.toU16Checked()).array() + bytes
+    }
+
     private fun ByteBuffer.readUtf8WithLength(): String {
         val bytes = ByteArray(getShort().toInt() and 0xFFFF)
         get(bytes)
-        return String(bytes, Charsets.UTF_8)
+        return utf8(ByteBuffer.wrap(bytes))
     }
 
     private fun button(code: Byte) =

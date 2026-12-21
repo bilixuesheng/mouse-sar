@@ -16,4 +16,6 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("mousesar.goldenSamples", rootDir.resolve("../protocol/golden-samples.txt").absolutePath)
     inputs.file(rootDir.resolve("../protocol/golden-samples.txt"))
+    systemProperty("mousesar.pairingSamples", rootDir.resolve("../protocol/pairing-samples.txt").absolutePath)
+    inputs.file(rootDir.resolve("../protocol/pairing-samples.txt"))
 }

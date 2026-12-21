@@ -1,50 +1,43 @@
 package top.xueshg.mousesar
 
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.core.protocol.PopupRejected
 import top.xueshg.mousesar.shell.ControlMode
 import top.xueshg.mousesar.shell.ControlShell
 import top.xueshg.mousesar.shell.CursorMode
-import top.xueshg.mousesar.update.UpdateSection
-import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,69 +60,26 @@ private fun MouseSarTheme(content: @Composable () -> Unit) {
 
 @Composable
 private fun MouseSarApp() {
-    val scope = rememberCoroutineScope()
-    var host by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-    var connection by remember { mutableStateOf<PcConnection?>(null) }
-    var connecting by remember { mutableStateOf(false) }
     val context = LocalContext.current
-
-    fun connect() {
-        connecting = true
-        status = "正在连接…"
-        val pending = PcConnection(
-            scope,
-            onMessage = { message ->
-                if (message is PopupRejected) {
-                    scope.launch { Toast.makeText(context, "对方已关闭弹窗", Toast.LENGTH_LONG).show() }
-                }
-            },
-        ) {
-            connection = null
-            status = "连接已断开"
-        }
-        scope.launch {
-            try {
-                pending.connect(host.trim())
-                connection = pending
-                status = "已连接 ${host.trim()}"
-            } catch (e: IOException) {
-                pending.close()
-                status = "连接失败：${e.message}"
-            } finally {
-                connecting = false
+    val state by ConnectionManager.state.collectAsState()
+    LaunchedEffect(Unit) {
+        launch {
+            ConnectionManager.incoming.collect { message ->
+                if (message is PopupRejected) toast(context, "对方已关闭弹窗")
             }
         }
+        ConnectionManager.notices.collect { toast(context, it) }
     }
+    if (state is ConnectionManager.State.Connected) ControlPage() else HomeScreen()
+}
 
-    val current = connection
-    if (current != null) {
-        ControlPage(current)
-        return
-    }
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.safeDrawingPadding().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                label = { Text("电脑端 IP") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(onClick = ::connect, enabled = !connecting && host.isNotBlank()) { Text("连接") }
-            if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium)
-            UpdateSection()
-        }
-    }
+private suspend fun toast(context: Context, text: String) = withContext(Dispatchers.Main) {
+    Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 }
 
 /** 控制页: the [ControlShell] with one screen per 模式. Mode screens plug in here. */
 @Composable
-private fun ControlPage(connection: PcConnection) {
+private fun ControlPage() {
     var mode by rememberSaveable { mutableStateOf(ControlMode.Touchpad) }
     var cursorMode by rememberSaveable { mutableStateOf(CursorMode.Takeover) }
     ControlShell(
@@ -137,16 +87,16 @@ private fun ControlPage(connection: PcConnection) {
         onModeChange = { mode = it },
         cursorMode = cursorMode,
         onCursorModeChange = { cursorMode = it },
-        onDisconnect = connection::close,
-        onSendPopup = { connection.send(listOf(it)) },
+        onDisconnect = ConnectionManager::disconnect,
+        onSendPopup = { ConnectionManager.send(listOf(it)) },
     ) { current, contentPadding ->
         when (current) {
             ControlMode.Touchpad -> TouchpadScreen(
-                onMessages = connection::send,
+                onMessages = ConnectionManager::send,
                 modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 12.dp),
             )
             ControlMode.Keyboard -> KeyboardScreen(
-                onMessages = connection::send,
+                onMessages = ConnectionManager::send,
                 modifier = Modifier.fillMaxSize().padding(contentPadding).imePadding().padding(horizontal = 12.dp),
             )
             ControlMode.Screen -> ModePlaceholder("投屏模式", contentPadding)

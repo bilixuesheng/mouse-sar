@@ -1,0 +1,134 @@
+package top.xueshg.mousesar.connection
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.xueshg.mousesar.core.pairing.PairingCrypto
+import top.xueshg.mousesar.core.protocol.Handshake
+import top.xueshg.mousesar.core.protocol.Message
+import top.xueshg.mousesar.core.protocol.PairMethod
+import top.xueshg.mousesar.core.protocol.PairOutcome
+import top.xueshg.mousesar.core.protocol.PairRequest
+import top.xueshg.mousesar.core.protocol.PairResult
+import top.xueshg.mousesar.core.protocol.ProtocolCodec
+import top.xueshg.mousesar.core.protocol.ProtocolException
+import top.xueshg.mousesar.core.protocol.Welcome
+import java.io.BufferedInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLSocket
+
+/** The 电脑端 presented a different certificate than the one remembered when pairing. */
+class PcIdentityMismatchException : IOException("电脑端证书与配对时不一致")
+
+/**
+ * One TLS control connection to a 电脑端 (protocol v0). [open] connects and handshakes; an unpaired 手机端 then
+ * calls [pair]; [start] begins exchanging messages. Single use: open a new one to reconnect.
+ */
+class PcConnection private constructor(
+    private val socket: SSLSocket,
+    private val input: InputStream,
+    /** SHA-256 of the 电脑端's certificate (lowercase hex). */
+    val serverFingerprint: String,
+    /** The 电脑端's reply to the handshake: whether this 手机端 is paired, and the 电脑端's name. */
+    val welcome: Welcome,
+) {
+    private val outgoing = Channel<Message>(Channel.UNLIMITED)
+    private val closed = AtomicBoolean(false)
+    private var onClosed: () -> Unit = {}
+
+    /** Sends a 配对请求 and waits for the answer; with a PIN the user may first have to click 允许 on the 电脑端. */
+    suspend fun pair(method: PairMethod, secret: ByteArray, deviceName: String): PairOutcome = withContext(Dispatchers.IO) {
+        val proof = PairingCrypto.proof(secret, PhoneIdentity.fingerprint, serverFingerprint)
+        socket.soTimeout = PAIR_TIMEOUT_MILLIS
+        socket.outputStream.write(ProtocolCodec.encode(PairRequest(method, proof, deviceName)))
+        readUntil<PairResult>(input).result
+    }
+
+    /** Starts the reader and writer; [onMessage] runs on a background thread, [onClosed] once when it ends. */
+    fun start(scope: CoroutineScope, onMessage: (Message) -> Unit, onClosed: () -> Unit) {
+        this.onClosed = onClosed
+        socket.soTimeout = 0
+        val output = socket.outputStream
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (message in outgoing) output.write(ProtocolCodec.encode(message))
+            } catch (_: IOException) {
+            } finally {
+                close()
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                while (true) onMessage(ProtocolCodec.readFrame(input) ?: break)
+            } catch (_: IOException) {
+            } catch (_: ProtocolException) {
+            } finally {
+                close()
+            }
+        }
+    }
+
+    fun send(messages: List<Message>) {
+        messages.forEach { outgoing.trySend(it) }
+    }
+
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        outgoing.close()
+        runCatching { socket.close() }
+        onClosed()
+    }
+
+    companion object {
+        private const val CONNECT_TIMEOUT_MILLIS = 3_000
+        private const val HANDSHAKE_TIMEOUT_MILLIS = 10_000
+        private const val PAIR_TIMEOUT_MILLIS = 90_000
+
+        /**
+         * Connects over TLS and handshakes. With [expectedFingerprint] the 电脑端 must present that certificate
+         * ([PcIdentityMismatchException] otherwise); without it any certificate is accepted (PIN pairing).
+         */
+        suspend fun open(host: String, port: Int, expectedFingerprint: String?): PcConnection = withContext(Dispatchers.IO) {
+            val trust = PcTrustManager(expectedFingerprint)
+            val tls = SSLContext.getInstance("TLS").apply { init(arrayOf(PhoneIdentity.keyManager()), arrayOf(trust), null) }
+            val plain = Socket()
+            try {
+                plain.tcpNoDelay = true
+                plain.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MILLIS)
+                plain.soTimeout = HANDSHAKE_TIMEOUT_MILLIS
+                val socket = tls.socketFactory.createSocket(plain, host, port, true) as SSLSocket
+                socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+                try {
+                    socket.startHandshake()
+                } catch (e: SSLException) {
+                    val seen = trust.seenFingerprint
+                    if (expectedFingerprint != null && seen != null && seen != expectedFingerprint) throw PcIdentityMismatchException()
+                    throw e
+                }
+                socket.outputStream.write(ProtocolCodec.encode(Handshake(ProtocolCodec.CURRENT_VERSION)))
+                val input = BufferedInputStream(socket.inputStream)
+                val welcome = readUntil<Welcome>(input)
+                PcConnection(socket, input, trust.seenFingerprint ?: throw SSLException("No server certificate"), welcome)
+            } catch (e: Exception) {
+                runCatching { plain.close() }
+                throw if (e is ProtocolException) IOException("电脑端回应异常：${e.message}") else e
+            }
+        }
+
+        private inline fun <reified T : Message> readUntil(input: InputStream): T {
+            while (true) {
+                val message = ProtocolCodec.readFrame(input) ?: throw EOFException("电脑端断开了连接")
+                if (message is T) return message
+            }
+        }
+    }
+}

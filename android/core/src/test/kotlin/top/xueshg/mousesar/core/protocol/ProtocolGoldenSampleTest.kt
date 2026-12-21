@@ -65,6 +65,12 @@ class ProtocolGoldenSampleTest {
             "PopupRejected" -> PopupRejected
             "Scroll" -> Scroll(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
             "Zoom" -> Zoom(fields.getValue("delta").toInt())
+            "PairRequest" -> PairRequest(
+                PairMethod.valueOf(fields.getValue("method")), fields.getValue("proof"), fields.getValue("deviceName"),
+            )
+            "PairResult" -> PairResult(PairOutcome.valueOf(fields.getValue("result")))
+            "Welcome" -> Welcome(fields.getValue("paired").toBooleanStrict(), fields.getValue("pcName"))
+            "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))
             else -> error("Unknown message in golden sample: $text")
         }
     }
