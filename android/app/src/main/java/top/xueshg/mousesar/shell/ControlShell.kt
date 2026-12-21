@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +51,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.PopupComposeDialog
 import top.xueshg.mousesar.core.protocol.PopupMessage
+import top.xueshg.mousesar.settings.SectionTitle
+import top.xueshg.mousesar.settings.SettingsDialog
 
 /** Space reserved for the nav bar (thickness + margin) and the top-right entries, so mode screens can keep controls clear. */
 private val NavBarReserve = 88.dp
@@ -131,10 +132,10 @@ fun ControlShell(
 
     when (dialog) {
         ShellDialog.PopupMessage -> PopupComposeDialog(onSend = onSendPopup, onDismiss = { dialog = null })
-        ShellDialog.Settings -> PlaceholderDialog(
-            "设置", "更多设置即将推出。",
-            extraAction = { TextButton(onClick = { dialog = null; onDisconnect() }) { Text("断开连接") } },
-        ) { dialog = null }
+        ShellDialog.Settings -> SettingsDialog(onDismiss = { dialog = null }) {
+            SectionTitle("连接")
+            TextButton(onClick = { dialog = null; onDisconnect() }) { Text("断开连接") }
+        }
         null -> Unit
     }
 }
@@ -212,20 +213,4 @@ private fun NavItem(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun CapsuleButton(label: String, onClick: () -> Unit) {
     TextButton(onClick = onClick, shape = CircleShape) { Text(label) }
-}
-
-@Composable
-private fun PlaceholderDialog(
-    title: String,
-    text: String,
-    extraAction: (@Composable () -> Unit)? = null,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(text) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-        dismissButton = extraAction,
-    )
 }

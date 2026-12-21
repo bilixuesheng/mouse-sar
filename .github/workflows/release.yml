@@ -61,6 +61,17 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Resolve Maven Central through Google's mirror (repo.maven.apache.org rate-limits runners)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          beforeSettings { settings ->
+              def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = mirror }
+              settings.dependencyResolutionManagement.repositories.maven { url = mirror }
+          }
+          GRADLE
+      - uses: gradle/actions/setup-gradle@v5
       - name: Restore signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.core.gesture.GestureRecognizer
@@ -35,6 +36,7 @@ import top.xueshg.mousesar.core.protocol.ButtonDown
 import top.xueshg.mousesar.core.protocol.ButtonUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
+import top.xueshg.mousesar.settings.AppSettings
 
 /**
  * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it.
@@ -63,12 +65,15 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
 /** 触控区: feeds raw pointer events into the 手势识别器 and forwards the resulting messages. */
 @Composable
 private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier) {
-    val recognizer = remember { GestureRecognizer() }
+    val settings = AppSettings.get(LocalContext.current)
+    val recognizer = remember(settings.sensitivity, settings.naturalScroll) {
+        GestureRecognizer(sensitivity = settings.sensitivity, naturalScroll = settings.naturalScroll)
+    }
     Box(
         modifier
             .clip(RoundedCornerShape(28.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .pointerInput(Unit) {
+            .pointerInput(recognizer) {
                 awaitPointerEventScope {
                     while (true) {
                         val messages = awaitPointerEvent().changes.flatMap { change ->

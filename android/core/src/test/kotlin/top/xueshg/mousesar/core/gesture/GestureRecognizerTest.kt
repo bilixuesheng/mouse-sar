@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import top.xueshg.mousesar.core.protocol.ButtonDown
 import top.xueshg.mousesar.core.protocol.ButtonUp
+import top.xueshg.mousesar.core.protocol.KeyDown
+import top.xueshg.mousesar.core.protocol.KeyUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.core.protocol.RelativeMove
@@ -196,5 +198,132 @@ class GestureRecognizerTest {
         val messages = feed(down(0f, 0f, 0), move(0.6f, 0f, 16), move(1.2f, 0f, 32), move(1.8f, 0f, 48))
 
         assertEquals(listOf(RelativeMove(1, 0)), messages)
+    }
+    // ---- Three and four fingers ----
+
+    /** [count] fingers 100 px apart landing 10 ms apart, then travelling along [path] together, then lifting. */
+    private fun fingers(count: Int, vararg path: Pair<Float, Float>, liftAt: Long = 400): List<TouchEvent> = buildList {
+        for (id in 0 until count) add(down(100f + id * 100f, 300f, id * 10L, id))
+        path.forEachIndexed { step, (dx, dy) ->
+            val t = 50L + step * 16
+            for (id in 0 until count) add(move(100f + id * 100f + dx, 300f + dy, t, id))
+        }
+        val (dx, dy) = path.lastOrNull() ?: (0f to 0f)
+        for (id in 0 until count) add(up(100f + id * 100f + dx, 300f + dy, liftAt + id, id))
+    }
+
+    private fun chord(vararg keys: Int): List<Message> = keys.map { KeyDown(it) } + keys.reversed().map { KeyUp(it) }
+
+    private val swipe = GestureRecognizer(swipeStepPx = 80f)
+
+    @Test
+    fun `three finger tap clicks the middle button`() {
+        val messages = fingers(3, liftAt = 120).flatMap(recognizer::onTouch)
+
+        assertEquals(listOf(ButtonDown(MouseButton.Middle), ButtonUp(MouseButton.Middle)), messages)
+    }
+
+    @Test
+    fun `three finger swipe up opens task view once`() {
+        val messages = fingers(3, 0f to -50f, 0f to -100f, 0f to -200f).flatMap(swipe::onTouch)
+
+        assertEquals(chord(VK_LWIN, VK_TAB), messages)
+    }
+
+    @Test
+    fun `three finger swipe down shows the desktop`() {
+        val messages = fingers(3, 0f to 60f, 0f to 120f).flatMap(swipe::onTouch)
+
+        assertEquals(chord(VK_LWIN, VK_D), messages)
+    }
+
+    @Test
+    fun `three finger swipe right holds alt and steps through windows until the fingers lift`() {
+        val events = fingers(3, 40f to 0f, 90f to 0f, 170f to 0f, 250f to 0f)
+        val beforeLift = events.dropLast(3).flatMap(swipe::onTouch)
+        val atLift = events.takeLast(3).flatMap(swipe::onTouch)
+
+        assertEquals(listOf(KeyDown(VK_MENU)) + chord(VK_TAB) + chord(VK_TAB) + chord(VK_TAB), beforeLift)
+        assertEquals(listOf(KeyUp(VK_MENU)), atLift)
+    }
+
+    @Test
+    fun `three finger swipe left steps backwards with shift tab`() {
+        val messages = fingers(3, -90f to 0f, -170f to 0f).flatMap(swipe::onTouch)
+
+        assertEquals(
+            listOf(KeyDown(VK_MENU)) + chord(VK_SHIFT, VK_TAB) + chord(VK_SHIFT, VK_TAB) + KeyUp(VK_MENU),
+            messages,
+        )
+    }
+
+    @Test
+    fun `going back while switching windows moves the selection back`() {
+        val messages = fingers(3, 170f to 0f, 90f to 0f).flatMap(swipe::onTouch)
+
+        assertEquals(
+            listOf(KeyDown(VK_MENU)) + chord(VK_TAB) + chord(VK_TAB) + chord(VK_SHIFT, VK_TAB) + KeyUp(VK_MENU),
+            messages,
+        )
+    }
+
+    @Test
+    fun `small three finger movement neither swipes nor clicks after the tap timeout`() {
+        val messages = fingers(3, 30f to 10f, liftAt = 600).flatMap(swipe::onTouch)
+
+        assertEquals(emptyList<Message>(), messages)
+    }
+
+    @Test
+    fun `four finger swipe left switches to the desktop on the right`() {
+        val messages = fingers(4, -50f to 0f, -100f to 0f, -200f to 0f).flatMap(swipe::onTouch)
+
+        assertEquals(chord(VK_CONTROL, VK_LWIN, VK_RIGHT), messages)
+    }
+
+    @Test
+    fun `four finger swipe right switches to the desktop on the left`() {
+        val messages = fingers(4, 100f to 0f).flatMap(swipe::onTouch)
+
+        assertEquals(chord(VK_CONTROL, VK_LWIN, VK_LEFT), messages)
+    }
+
+    @Test
+    fun `a fourth finger turns a pending three finger touch into a four finger gesture`() {
+        val messages = fingers(4, 0f to -100f, 120f to -100f).flatMap(swipe::onTouch)
+
+        assertEquals(emptyList<Message>(), messages)
+    }
+
+    // ---- Settings ----
+
+    @Test
+    fun `higher sensitivity moves the cursor further`() {
+        val fast = GestureRecognizer(sensitivity = 2f)
+        val slow = GestureRecognizer(sensitivity = 0.5f)
+        val slide = listOf(down(0f, 0f, 0), move(30f, -10f, 16), up(30f, -10f, 32))
+
+        assertEquals(listOf(RelativeMove(60, -20)), slide.flatMap(fast::onTouch))
+        assertEquals(listOf(RelativeMove(15, -5)), slide.flatMap(slow::onTouch))
+    }
+
+    @Test
+    fun `turning natural scrolling off reverses the scroll direction`() {
+        val traditional = GestureRecognizer(scrollUnitsPerPx = 2f, naturalScroll = false)
+
+        assertEquals(Scroll(0, -100), twoFingerSlide(0f, 50f).flatMap(traditional::onTouch).sumOfScroll())
+        assertEquals(Scroll(-80, 0), GestureRecognizer(scrollUnitsPerPx = 2f, naturalScroll = false)
+            .let { r -> twoFingerSlide(-40f, 0f).flatMap(r::onTouch) }.sumOfScroll())
+    }
+
+    private companion object {
+        const val VK_TAB = 0x09
+        const val VK_SHIFT = 0x10
+        const val VK_CONTROL = 0x11
+        const val VK_MENU = 0x12
+        const val VK_LEFT = 0x25
+        const val VK_RIGHT = 0x27
+        const val VK_D = 0x44
+        const val VK_LWIN = 0x5B
     }
 }
