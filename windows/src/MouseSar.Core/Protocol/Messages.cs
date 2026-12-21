@@ -61,6 +61,37 @@ public sealed record Announce(int Port, string Fingerprint, string PcName) : Mes
 /// </summary>
 public sealed record Disconnected(DisconnectReason Reason) : Message;
 
+/// <summary>A display of the 电脑端 that can be cast. <see cref="Id"/> is stable while the display layout does not change.</summary>
+public sealed record DisplayInfo(int Id, string Name, int Width, int Height, bool Primary);
+
+/// <summary>The 电脑端's displays, answering <see cref="RequestDisplays"/>.</summary>
+public sealed record DisplayList(IReadOnlyList<DisplayInfo> Displays) : Message
+{
+    public bool Equals(DisplayList? other) => other is not null && Displays.SequenceEqual(other.Displays);
+
+    public override int GetHashCode() => Displays.Aggregate(0, HashCode.Combine);
+}
+
+/// <summary>Asks for the <see cref="DisplayList"/>.</summary>
+public sealed record RequestDisplays : Message;
+
+/// <summary>
+/// Starts 投屏 of a display, or switches an ongoing one to new settings. <see cref="MaxHeight"/> 0 keeps the native
+/// resolution; <see cref="BitrateKbps"/> 0 lets the 电脑端 adapt the bitrate (and resolution) to the network.
+/// </summary>
+public sealed record StartCast(int DisplayId, int MaxHeight, int BitrateKbps, int Fps) : Message;
+
+public sealed record StopCast : Message;
+
+/// <summary>The 投屏 is set up: the 手机端 should open (or keep) the video connection. Width and height are the display's own.</summary>
+public sealed record CastStarted(int DisplayId, int Width, int Height) : Message;
+
+/// <summary>First frame on a video connection, instead of a handshake; the 手机端 is identified by its certificate.</summary>
+public sealed record VideoHello : Message;
+
+/// <summary>The 投屏 could not start or has ended on the 电脑端's side.</summary>
+public sealed record CastStopped(string Reason) : Message;
+
 public enum DisconnectReason : byte
 {
     /// <summary>The user disconnected this one 手机端 from the main window.</summary>

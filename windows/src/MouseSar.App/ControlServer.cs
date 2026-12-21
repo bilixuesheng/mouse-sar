@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
+using MouseSar.Platform.Cast;
 
 namespace MouseSar.App;
 
@@ -13,7 +14,7 @@ namespace MouseSar.App;
 /// TLS control connection listener. Both sides present self-signed certificates; the 会话核心 decides what a
 /// 手机端 may do from its certificate fingerprint. Each socket becomes one DeviceConnection.
 /// </summary>
-internal sealed class ControlServer(SessionCore session, X509Certificate2 certificate, int port) : IDisposable
+internal sealed class ControlServer(SessionCore session, CastManager cast, X509Certificate2 certificate, int port) : IDisposable
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
@@ -64,6 +65,18 @@ internal sealed class ControlServer(SessionCore session, X509Certificate2 certif
 
         var fingerprint = tls.RemoteCertificate is { } remote ? PairingCrypto.Fingerprint(remote.GetRawCertData()) : null;
         tls.ReadTimeout = ReadTimeoutMillis;
+
+        // A 投屏 video connection starts with a VideoHello instead of a handshake.
+        Message? first;
+        try { first = ProtocolCodec.ReadFrame(tls); }
+        catch (Exception e) when (e is IOException or ProtocolException or ObjectDisposedException or EndOfStreamException) { return; }
+        if (first is VideoHello)
+        {
+            tls.ReadTimeout = Timeout.Infinite;
+            if (session.AuthorizeVideo(fingerprint) is { } deviceId) cast.ServeVideo(deviceId, tls);
+            return;
+        }
+
         var writeLock = new Lock();
         var device = session.Accept(
             fingerprint,
@@ -79,6 +92,7 @@ internal sealed class ControlServer(SessionCore session, X509Certificate2 certif
             () => client.Dispose());
         try
         {
+            if (first is not null) device.Receive(first);
             while (ProtocolCodec.ReadFrame(tls) is { } message)
                 device.Receive(message);
         }

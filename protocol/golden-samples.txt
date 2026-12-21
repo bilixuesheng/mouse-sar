@@ -25,6 +25,17 @@
 #                    （0 电脑端断开了这台、1 一键断开、2 移除了配对，手机端应忘记这台电脑）
 #   0x30 广播        电脑端 → 局域网，UDP 端口 47801，一个数据报就是一帧。负载 = u16 控制端口 + 32 字节证书指纹
 #                    + u16 电脑名字节数 + UTF-8 电脑名
+#   0x40 显示器列表  电脑端 → 手机端。负载 = u8 个数，每块显示器：u8 编号 + u16 宽 + u16 高 + u8 标志（bit0 主显示器）
+#                    + u16 名称字节数 + UTF-8 名称。样例写法：编号:宽x高:primary或空:名称，多块用分号隔开
+#   0x41 请求显示器列表 手机端 → 电脑端。负载为空
+#   0x42 开始投屏    手机端 → 电脑端，投屏中再发一次就是改设置。负载 = u8 显示器编号 + u16 最大高度（0 = 原始分辨率）
+#                    + u16 码率 kbps（0 = 自动）+ u8 帧率
+#   0x43 停止投屏    手机端 → 电脑端。负载为空
+#   0x44 投屏已开始  电脑端 → 手机端，手机端随后打开视频连接。负载 = u8 显示器编号 + u16 显示器宽 + u16 显示器高
+#   0x45 视频连接问候 手机端 → 电脑端，视频连接上的第一帧（代替握手）。负载为空
+#   0x46 投屏已停止  电脑端 → 手机端。负载 = UTF-8 原因
+#
+# 视频连接：手机端为投屏另开一条 TLS 连接（同一端口），先发视频连接问候，之后只收电脑端的视频包，格式见 video-samples.txt。
 #
 # 连接：控制连接是 TLS（1.2 或以上）上的 TCP，双方都出示自签名证书，靠配对时记下的证书指纹互相认证。
 #
@@ -63,3 +74,12 @@ Heartbeat | 00 01 07
 Disconnected reason=ByUser | 00 02 23 00
 Disconnected reason=All | 00 02 23 01
 Disconnected reason=Removed | 00 02 23 02
+DisplayList displays=0:2560x1440:primary:显示器1;1:1920x1080::显示器2 | 00 26 40 02 00 0A 00 05 A0 01 00 0A E6 98 BE E7 A4 BA E5 99 A8 31 01 07 80 04 38 00 00 0A E6 98 BE E7 A4 BA E5 99 A8 32
+DisplayList displays= | 00 02 40 00
+RequestDisplays | 00 01 41
+StartCast displayId=1 maxHeight=720 bitrateKbps=0 fps=60 | 00 07 42 01 02 D0 00 00 3C
+StartCast displayId=0 maxHeight=0 bitrateKbps=8000 fps=30 | 00 07 42 00 00 00 1F 40 1E
+StopCast | 00 01 43
+CastStarted displayId=0 width=2560 height=1440 | 00 06 44 00 0A 00 05 A0
+VideoHello | 00 01 45
+CastStopped reason=找不到显示器 | 00 13 46 E6 89 BE E4 B8 8D E5 88 B0 E6 98 BE E7 A4 BA E5 99 A8

@@ -4,6 +4,7 @@
       <Platform Project="x64" />
     </Project>
     <Project Path="src/MouseSar.Core/MouseSar.Core.csproj" />
+    <Project Path="src/MouseSar.Platform/MouseSar.Platform.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MouseSar.Core.Tests/MouseSar.Core.Tests.csproj" />

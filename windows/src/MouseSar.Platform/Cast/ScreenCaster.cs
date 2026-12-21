@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX;
+
+namespace MouseSar.Platform.Cast;
+
+/// <summary>
+/// 屏幕采集与编码 for one 投屏: captures a display with Windows.Graphics.Capture (cursor included), scales and converts
+/// each frame to NV12 on the GPU with the D3D11 video processor, and encodes it to H.264. Frames arrive only when the
+/// screen changes, at most at its refresh rate; when the encoder falls behind, it gets the newest frame and older ones
+/// are skipped. Encoded access units go to <c>output</c> on the encoder thread.
+/// </summary>
+public sealed class ScreenCaster : IDisposable
+{
+    private const int RingSize = 4;
+
+    private readonly ID3D11Device _device;
+    private readonly ID3D11DeviceContext _context;
+    private readonly ID3D11VideoDevice _videoDevice;
+    private readonly ID3D11VideoContext _videoContext;
+    private readonly GraphicsCaptureItem _item;
+    private readonly Direct3D11CaptureFramePool _framePool;
+    private readonly GraphicsCaptureSession _session;
+    private readonly H264Encoder _encoder;
+    private readonly int _width;
+    private readonly int _height;
+    private readonly ID3D11Texture2D[] _ring = new ID3D11Texture2D[RingSize];
+    private readonly ID3D11VideoProcessorOutputView?[] _ringViews = new ID3D11VideoProcessorOutputView?[RingSize];
+    private readonly Dictionary<nint, ID3D11VideoProcessorInputView> _inputViews = [];
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Thread _encoderThread;
+    private readonly Lock _frameLock = new();
+    private ID3D11VideoProcessorEnumerator? _processorEnumerator;
+    private ID3D11VideoProcessor? _processor;
+    private (int Width, int Height) _inputSize;
+    private int _nextSlot;
+    private (int Slot, long Time)? _pending;
+
+    /// <param name="monitor">HMONITOR of the display to capture.</param>
+    /// <param name="width">Encoded width (even).</param>
+    /// <param name="height">Encoded height (even).</param>
+    /// <param name="output">Receives each access unit, whether it is a keyframe, and its time in microseconds.</param>
+    public ScreenCaster(nint monitor, int width, int height, int fps, int bitrateKbps, Action<byte[], bool, long> output)
+    {
+        _width = width;
+        _height = height;
+        D3D11.D3D11CreateDevice(
+            null, DriverType.Hardware, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
+            [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1],
+            out ID3D11Device device, out ID3D11DeviceContext context).CheckError();
+        _device = device;
+        _context = context;
+        using (var multithread = _device.QueryInterface<ID3D11Multithread>()) multithread.SetMultithreadProtected(true);
+        _videoDevice = _device.QueryInterface<ID3D11VideoDevice>();
+        _videoContext = _context.QueryInterface<ID3D11VideoContext>();
+
+        for (var i = 0; i < RingSize; i++)
+        {
+            _ring[i] = _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)width,
+                Height = (uint)height,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.NV12,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.RenderTarget | BindFlags.VideoEncoder,
+            });
+        }
+
+        _encoder = new H264Encoder(_device, width, height, fps, bitrateKbps);
+
+        using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
+        {
+            var winRtDevice = CaptureInterop.WinRtDevice(dxgiDevice.NativePointer);
+            _item = CaptureInterop.ItemForMonitor(monitor);
+            _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+                winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
+        }
+        _framePool.FrameArrived += (pool, _) => OnFrameArrived(pool);
+        _session = _framePool.CreateCaptureSession(_item);
+        _session.IsCursorCaptureEnabled = true;
+
+        _encoderThread = new Thread(() =>
+        {
+            try { _encoder.Run(NextFrame, (data, key, time) => output(data, key, time / 10), _stop.Token); }
+            catch (Exception e) when (!_stop.IsCancellationRequested) { Failed?.Invoke(e); }
+            catch (Exception) { /* stopping */ }
+        })
+        {
+            IsBackground = true,
+            Name = "Mouse SAR encoder",
+            Priority = ThreadPriority.AboveNormal,
+        };
+        _encoderThread.Start();
+        _session.StartCapture();
+    }
+
+    /// <summary>Raised (on a background thread) when capturing or encoding fails for good.</summary>
+    public event Action<Exception>? Failed;
+
+    /// <summary>Whether frames are encoded by the GPU's hardware encoder.</summary>
+    public bool IsHardwareEncoding => _encoder.IsHardware;
+
+    public void SetBitrate(int kbps) => _encoder.SetBitrate(kbps);
+
+    public void RequestKeyframe() => _encoder.RequestKeyframe();
+
+    private void OnFrameArrived(Direct3D11CaptureFramePool pool)
+    {
+        try
+        {
+            ProcessFrame(pool);
+        }
+        catch (Exception e) when (!_stop.IsCancellationRequested)
+        {
+            _stop.Cancel();
+            Failed?.Invoke(e);
+        }
+        catch (Exception)
+        {
+            // Stopping: frames still in flight may hit disposed objects.
+        }
+    }
+
+    private void ProcessFrame(Direct3D11CaptureFramePool pool)
+    {
+        using var frame = pool.TryGetNextFrame();
+        if (frame is null || _stop.IsCancellationRequested) return;
+        var size = (frame.ContentSize.Width, frame.ContentSize.Height);
+        if (size.Width <= 0 || size.Height <= 0) return;
+        if (size != (_item.Size.Width, _item.Size.Height))
+        {
+            // The display changed resolution: let the pool follow.
+            pool.Recreate(CaptureInterop.WinRtDeviceOf(_device), DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, frame.ContentSize);
+        }
+        var texturePointer = CaptureInterop.Texture(frame.Surface);
+        using var texture = new ID3D11Texture2D(texturePointer);
+        lock (_frameLock)
+        {
+            if (_stop.IsCancellationRequested) return;
+            EnsureProcessor(size);
+            var slot = _nextSlot;
+            _nextSlot = (_nextSlot + 1) % RingSize;
+            var input = InputView(texture);
+            var output = _ringViews[slot] ??= _videoDevice.CreateVideoProcessorOutputView(
+                _ring[slot], _processorEnumerator!,
+                new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
+            _videoContext.VideoProcessorBlt(_processor!, output, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = input }]);
+            _pending = (slot, _clock.Elapsed.Ticks);
+            System.Threading.Monitor.PulseAll(_frameLock);
+        }
+    }
+
+    private ID3D11VideoProcessorInputView InputView(ID3D11Texture2D texture)
+    {
+        if (_inputViews.TryGetValue(texture.NativePointer, out var view)) return view;
+        view = _videoDevice.CreateVideoProcessorInputView(texture, _processorEnumerator!, new VideoProcessorInputViewDescription
+        {
+            FourCC = 0,
+            ViewDimension = VideoProcessorInputViewDimension.Texture2D,
+        });
+        _inputViews[texture.NativePointer] = view;
+        return view;
+    }
+
+    /// <summary>(Re)creates the video processor for this input size, keeping the picture's aspect ratio (letterboxed).</summary>
+    private void EnsureProcessor((int Width, int Height) input)
+    {
+        if (_processor is not null && input == _inputSize) return;
+        _inputSize = input;
+        foreach (var view in _inputViews.Values) view.Dispose();
+        _inputViews.Clear();
+        foreach (var view in _ringViews) view?.Dispose();
+        Array.Clear(_ringViews);
+        _processor?.Dispose();
+        _processorEnumerator?.Dispose();
+
+        _processorEnumerator = _videoDevice.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription
+        {
+            InputFrameFormat = VideoFrameFormat.Progressive,
+            InputWidth = (uint)input.Width,
+            InputHeight = (uint)input.Height,
+            OutputWidth = (uint)_width,
+            OutputHeight = (uint)_height,
+            InputFrameRate = new Rational(60, 1),
+            OutputFrameRate = new Rational(60, 1),
+            Usage = VideoUsage.PlaybackNormal,
+        });
+        _processor = _videoDevice.CreateVideoProcessor(_processorEnumerator, 0);
+        var scale = Math.Min((double)_width / input.Width, (double)_height / input.Height);
+        var (w, h) = ((int)(input.Width * scale), (int)(input.Height * scale));
+        var target = new Vortice.RawRect((_width - w) / 2, (_height - h) / 2, (_width - w) / 2 + w, (_height - h) / 2 + h);
+        _videoContext.VideoProcessorSetStreamFrameFormat(_processor, 0, VideoFrameFormat.Progressive);
+        _videoContext.VideoProcessorSetStreamAutoProcessingMode(_processor, 0, false);
+        _videoContext.VideoProcessorSetStreamDestRect(_processor, 0, true, target);
+        _videoContext.VideoProcessorSetOutputTargetRect(_processor, true, new Vortice.RawRect(0, 0, _width, _height));
+        // Desktop pixels are full-range RGB; H.264 decoders expect BT.709 limited-range YCbCr.
+        _videoContext.VideoProcessorSetStreamColorSpace(_processor, 0, new VideoProcessorColorSpace { RGB_Range = 0 });
+        _videoContext.VideoProcessorSetOutputColorSpace(_processor, new VideoProcessorColorSpace { YCbCr_Matrix = 1, Nominal_Range = 1 });
+    }
+
+    /// <summary>Blocks until a frame newer than the last one is ready; null when stopping.</summary>
+    private (ID3D11Texture2D Texture, long Time)? NextFrame()
+    {
+        lock (_frameLock)
+        {
+            while (_pending is null && !_stop.IsCancellationRequested) System.Threading.Monitor.Wait(_frameLock, 100);
+            if (_stop.IsCancellationRequested || _pending is not { } pending) return null;
+            _pending = null;
+            return (_ring[pending.Slot], pending.Time);
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        lock (_frameLock) System.Threading.Monitor.PulseAll(_frameLock);
+        _session.Dispose();
+        _framePool.Dispose();
+        _encoderThread.Join(TimeSpan.FromSeconds(2));
+        _encoder.Dispose();
+        lock (_frameLock)
+        {
+            foreach (var view in _inputViews.Values) view.Dispose();
+            foreach (var view in _ringViews) view?.Dispose();
+            _processor?.Dispose();
+            _processorEnumerator?.Dispose();
+        }
+        foreach (var texture in _ring) texture.Dispose();
+        _videoContext.Dispose();
+        _videoDevice.Dispose();
+        _context.Dispose();
+        _device.Dispose();
+    }
+}

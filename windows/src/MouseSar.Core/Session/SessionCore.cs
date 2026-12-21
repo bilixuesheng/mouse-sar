@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using MouseSar.Core.Cast;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 
@@ -19,6 +20,9 @@ public sealed class SessionOptions
     public Func<int, byte[]> RandomBytes { get; init; } = RandomNumberGenerator.GetBytes;
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>投屏; null when this 电脑端 cannot cast.</summary>
+    public IScreenCastPort? ScreenCast { get; init; }
 }
 
 /// <summary>The PIN and QR token a new 手机端 must prove it knows to pair. Both change after every pairing.</summary>
@@ -216,6 +220,16 @@ public sealed class SessionCore
                 case PopupMessage:
                     reply = new PopupRejected();
                     break;
+                case RequestDisplays:
+                    reply = new DisplayList(_options.ScreenCast?.GetDisplays() ?? []);
+                    break;
+                case StartCast c:
+                    reply = StartCast(device, c);
+                    break;
+                case StopCast:
+                    if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
+                    device.Casting = false;
+                    break;
                 case Scroll sc:
                     _desktop.ScrollWheel(sc.Dx, sc.Dy);
                     break;
@@ -229,6 +243,27 @@ public sealed class SessionCore
         if (reply is not null) device.Send(reply);
         if (askToPair is not null) _desktop.AskToPair(askToPair, allowed => Decide(device, allowed));
         events.Raise(this);
+    }
+
+    private Message StartCast(DeviceConnection device, StartCast request)
+    {
+        if (_options.ScreenCast is not { } cast) return new CastStopped("这台电脑不支持投屏");
+        var display = cast.GetDisplays().FirstOrDefault(d => d.Id == request.DisplayId);
+        if (display is null) return new CastStopped("找不到这块显示器，可能已经拔掉了");
+        if (request.Fps is < 1 or > 120) throw new ProtocolException($"Bad frame rate {request.Fps}");
+        cast.StartCast(device.Id, display, request);
+        device.Casting = true;
+        return new CastStarted(display.Id, display.Width, display.Height);
+    }
+
+    /// <summary>
+    /// Whose 投屏 a new video connection belongs to: the connected, paired 手机端 with this certificate that has
+    /// started a cast. Null means the video connection must be closed.
+    /// </summary>
+    public int? AuthorizeVideo(string? fingerprint)
+    {
+        if (fingerprint is null) return null;
+        lock (_lock) return _ready.LastOrDefault(d => d.Fingerprint == fingerprint && d.Casting)?.Id;
     }
 
     private Message? HandlePairRequest(DeviceConnection device, PairRequest request, ref Events events, out string? askToPair)
@@ -325,6 +360,8 @@ public sealed class SessionCore
             device.State = DeviceState.Closed;
             if (!wasReady) return;
             _ready.Remove(device);
+            if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
+            device.Casting = false;
             // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
             device.HeldKeys.Clear();
@@ -398,6 +435,9 @@ public sealed class DeviceConnection
 
     /// <summary>Keys this device pressed and has not released yet, in press order.</summary>
     internal List<int> HeldKeys { get; } = [];
+
+    /// <summary>Whether this device has a 投屏 going.</summary>
+    internal bool Casting { get; set; }
 
     /// <summary>Mouse buttons this device pressed and has not released yet.</summary>
     internal List<MouseButton> HeldButtons { get; } = [];

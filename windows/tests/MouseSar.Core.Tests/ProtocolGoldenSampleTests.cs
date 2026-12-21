@@ -70,6 +70,19 @@ public class ProtocolGoldenSampleTests
             "Scroll" => new Scroll(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
             "Zoom" => new Zoom(int.Parse(fields["delta"])),
             "Heartbeat" => new Heartbeat(),
+            "DisplayList" => new DisplayList(fields["displays"].Length == 0 ? [] : fields["displays"].Split(';').Select(d =>
+            {
+                var p = d.Split(':');
+                var size = p[1].Split('x');
+                return new DisplayInfo(int.Parse(p[0]), p[3], int.Parse(size[0]), int.Parse(size[1]), p[2] == "primary");
+            }).ToList()),
+            "RequestDisplays" => new RequestDisplays(),
+            "StartCast" => new StartCast(int.Parse(fields["displayId"]), int.Parse(fields["maxHeight"]),
+                int.Parse(fields["bitrateKbps"]), int.Parse(fields["fps"])),
+            "StopCast" => new StopCast(),
+            "CastStarted" => new CastStarted(int.Parse(fields["displayId"]), int.Parse(fields["width"]), int.Parse(fields["height"])),
+            "VideoHello" => new VideoHello(),
+            "CastStopped" => new CastStopped(fields["reason"]),
             "Disconnected" => new Disconnected(Enum.Parse<DisconnectReason>(fields["reason"])),
             "PairRequest" => new PairRequest(Enum.Parse<PairMethod>(fields["method"]), fields["proof"], fields["deviceName"]),
             "PairResult" => new PairResult(Enum.Parse<PairOutcome>(fields["result"])),

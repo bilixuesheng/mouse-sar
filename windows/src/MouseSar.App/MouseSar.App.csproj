@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MouseSar.Core\MouseSar.Core.csproj" />
+    <ProjectReference Include="..\MouseSar.Platform\MouseSar.Platform.csproj" />
   </ItemGroup>
 
 </Project>

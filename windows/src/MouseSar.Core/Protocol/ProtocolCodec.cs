@@ -31,6 +31,13 @@ public static class ProtocolCodec
     private const byte TypeWelcome = 0x22;
     private const byte TypeDisconnected = 0x23;
     private const byte TypeAnnounce = 0x30;
+    private const byte TypeDisplayList = 0x40;
+    private const byte TypeRequestDisplays = 0x41;
+    private const byte TypeStartCast = 0x42;
+    private const byte TypeStopCast = 0x43;
+    private const byte TypeCastStarted = 0x44;
+    private const byte TypeVideoHello = 0x45;
+    private const byte TypeCastStopped = 0x46;
     private const byte WelcomeFlagPaired = 0x01;
     private const int HashLength = 32;
 
@@ -61,6 +68,13 @@ public static class ProtocolCodec
             PairResult r => [TypePairResult, (byte)r.Result],
             Welcome w => [TypeWelcome, w.Paired ? WelcomeFlagPaired : (byte)0, .. Utf8WithLength(w.PcName)],
             Disconnected d => [TypeDisconnected, (byte)d.Reason],
+            DisplayList l => [TypeDisplayList, checked((byte)l.Displays.Count), .. l.Displays.SelectMany(EncodeDisplay)],
+            RequestDisplays => [TypeRequestDisplays],
+            StartCast c => [TypeStartCast, checked((byte)c.DisplayId), .. UInt16(c.MaxHeight), .. UInt16(c.BitrateKbps), checked((byte)c.Fps)],
+            StopCast => [TypeStopCast],
+            CastStarted c => [TypeCastStarted, checked((byte)c.DisplayId), .. UInt16(c.Width), .. UInt16(c.Height)],
+            VideoHello => [TypeVideoHello],
+            CastStopped c => [TypeCastStopped, .. StrictUtf8.GetBytes(c.Reason)],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
@@ -118,6 +132,15 @@ public static class ProtocolCodec
             TypeDisconnected when payload.Length == 1 && Enum.IsDefined((DisconnectReason)payload[0]) =>
                 new Disconnected((DisconnectReason)payload[0]),
             TypeAnnounce => DecodeAnnounce(payload),
+            TypeDisplayList => DecodeDisplayList(payload),
+            TypeRequestDisplays when payload.IsEmpty => new RequestDisplays(),
+            TypeStartCast when payload.Length == 6 => new StartCast(
+                payload[0], BinaryPrimitives.ReadUInt16BigEndian(payload[1..]), BinaryPrimitives.ReadUInt16BigEndian(payload[3..]), payload[5]),
+            TypeStopCast when payload.IsEmpty => new StopCast(),
+            TypeCastStarted when payload.Length == 5 => new CastStarted(
+                payload[0], BinaryPrimitives.ReadUInt16BigEndian(payload[1..]), BinaryPrimitives.ReadUInt16BigEndian(payload[3..])),
+            TypeVideoHello when payload.IsEmpty => new VideoHello(),
+            TypeCastStopped => new CastStopped(Utf8(payload)),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }
@@ -143,6 +166,27 @@ public static class ProtocolCodec
         var name = ReadUtf8WithLength(ref rest);
         if (!rest.IsEmpty) throw new ProtocolException("Malformed pair request");
         return new PairRequest((PairMethod)payload[0], Convert.ToHexStringLower(payload.Slice(1, HashLength)), name);
+    }
+
+    private static byte[] EncodeDisplay(DisplayInfo d) =>
+        [checked((byte)d.Id), .. UInt16(d.Width), .. UInt16(d.Height), d.Primary ? (byte)1 : (byte)0, .. Utf8WithLength(d.Name)];
+
+    private static DisplayList DecodeDisplayList(ReadOnlySpan<byte> payload)
+    {
+        if (payload.IsEmpty) throw new ProtocolException("Malformed display list");
+        var count = payload[0];
+        var rest = payload[1..];
+        var displays = new List<DisplayInfo>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (rest.Length < 6 || (rest[5] & ~1) != 0) throw new ProtocolException("Malformed display list");
+            var (id, width, height, primary) = (rest[0], BinaryPrimitives.ReadUInt16BigEndian(rest[1..]),
+                BinaryPrimitives.ReadUInt16BigEndian(rest[3..]), rest[5] == 1);
+            rest = rest[6..];
+            displays.Add(new DisplayInfo(id, ReadUtf8WithLength(ref rest), width, height, primary));
+        }
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed display list");
+        return new DisplayList(displays);
     }
 
     private static Welcome DecodeWelcome(ReadOnlySpan<byte> payload)

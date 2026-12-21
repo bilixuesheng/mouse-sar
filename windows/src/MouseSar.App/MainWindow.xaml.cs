@@ -11,6 +11,7 @@ using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
+using MouseSar.Platform.Cast;
 using QRCoder;
 using Windows.System;
 using Windows.UI.Core;
@@ -27,6 +28,7 @@ public sealed partial class MainWindow : Window
     private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Path.Combine(DataDir, "identity.pfx"));
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
+    private readonly CastManager _cast = new();
     private readonly TrayIcon _tray;
     private readonly GlobalHotkey _hotkey;
     private Hotkey? _pendingHotkey;
@@ -44,7 +46,9 @@ public sealed partial class MainWindow : Window
             PcName = Environment.MachineName,
             ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
             PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
+            ScreenCast = _cast,
         }) { PopupsEnabled = _settings.ReceivePopups };
+        _cast.Problem += message => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = message);
         PopupsSwitch.IsOn = _settings.ReceivePopups;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
@@ -53,7 +57,7 @@ public sealed partial class MainWindow : Window
         ShowStatus();
 
         _ = Task.Run(() => FirewallRule.Ensure(Environment.ProcessPath!));
-        _server = new ControlServer(_session, _identity, _settings.Port);
+        _server = new ControlServer(_session, _cast, _identity, _settings.Port);
         try { _server.Start(); }
         catch (SocketException) { SettingsHint.Text = $"端口 {_settings.Port} 被占用，请换一个端口并重启 Mouse SAR。"; }
         _broadcaster = new DiscoveryBroadcaster(new Announce(_settings.Port, _session.ServerFingerprint, _session.PcName));
@@ -84,6 +88,7 @@ public sealed partial class MainWindow : Window
             _tray.Dispose();
             _broadcaster.Dispose();
             _server.Dispose();
+            _cast.Dispose();
         };
 
         _ = LoadAutostartAsync();
