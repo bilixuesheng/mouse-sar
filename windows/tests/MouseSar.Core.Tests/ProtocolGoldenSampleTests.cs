@@ -96,6 +96,7 @@ public class ProtocolGoldenSampleTests
             "PairRequest" => new PairRequest(Enum.Parse<PairMethod>(fields["method"]), fields["proof"], fields["deviceName"]),
             "PairResult" => new PairResult(Enum.Parse<PairOutcome>(fields["result"])),
             "Welcome" => new Welcome(bool.Parse(fields["paired"]), fields["pcName"]),
+            "SetDeviceName" => new SetDeviceName(fields["name"]),
             "Announce" => new Announce(int.Parse(fields["port"]), fields["fingerprint"], fields["pcName"]),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };

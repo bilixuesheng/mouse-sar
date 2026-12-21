@@ -209,6 +209,9 @@ public sealed class SessionCore
                 case SetCursorMode:
                     _cursors.Remove(device.Id);
                     break;
+                case SetDeviceName n:
+                    Rename(device, CleanName(n.Name), ref events);
+                    break;
                 case CursorAppearance a:
                     device.Appearance = a;
                     _cursors.SetAppearance(device.Id, a);
@@ -420,6 +423,20 @@ public sealed class SessionCore
         device.Name = name;
         events.PairedDevices = true;
         MakeReady(device, ref events);
+    }
+
+    /// <summary>The phone chose a new name: lists, the paired record and the cursor label all follow.</summary>
+    private void Rename(DeviceConnection device, string name, ref Events events)
+    {
+        if (device.Name == name) return;
+        device.Name = name;
+        _cursors.Rename(device.Id, name);
+        events.Connections = true;
+        var index = _paired.FindIndex(p => p.Fingerprint == device.Fingerprint);
+        if (index < 0 || _paired[index].Name == name) return;
+        _paired[index] = _paired[index] with { Name = name };
+        _options.PairedDeviceStore.Save([.. _paired]);
+        events.PairedDevices = true;
     }
 
     private void MakeReady(DeviceConnection device, ref Events events)

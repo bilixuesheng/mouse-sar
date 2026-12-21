@@ -39,10 +39,10 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     private const double MaxBlur = 140;
 
     /// <summary>Tilt per unit of horizontal speed (degrees per pixel/ms), and its limit.</summary>
-    public const double TiltPerSpeed = 7, MaxTilt = 24;
+    public const double TiltPerSpeed = 14, MaxTilt = 35;
 
-    /// <summary>The tilt spring: natural frequency (rad/s) and damping ratio; under 1 so it sways a little past upright.</summary>
-    private const double SpringOmega = 15, SpringDamping = 0.42;
+    /// <summary>The tilt spring: natural frequency (rad/s) and damping ratio; well under 1 so it sways past upright.</summary>
+    public const double SpringOmega = 14, SpringDamping = 0.36;
 
     private readonly Dictionary<int, Cursor> _cursors = [];
     private readonly Queue<(Cursor Cursor, Action Action)> _waiting = new();
@@ -90,6 +90,11 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
             cursor.Held.Clear();
             ReleaseOwnership();
         }
+    }
+
+    public void Rename(int deviceId, string name)
+    {
+        if (_cursors.TryGetValue(deviceId, out var cursor)) cursor.Name = name;
     }
 
     public void SetAppearance(int deviceId, CursorAppearance appearance)

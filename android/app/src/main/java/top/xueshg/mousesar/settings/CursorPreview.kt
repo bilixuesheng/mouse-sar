@@ -100,21 +100,21 @@ private fun drawCursor(
             canvas.drawPath(shape, shadow)
             canvas.translate(0f, -2f * dp)
             if (strength > 0f) {
-                // Like Codex: a wide round halo centred on the arrow, fading smoothly to nothing.
-                val cx = CursorShape.CENTRE_X * size
-                val cy = CursorShape.CENTRE_Y * size
-                val radius = 2.8f * size
-                val a = (0.62f * strength * 255).toInt()
-                val stops = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
-                val colors = stops.map { r -> (((1 - r * r).let { it * it * kotlin.math.sqrt(it) } * a).toInt() shl 24) or glowRgb }.toIntArray()
-                canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(cx, cy, radius, colors, stops, Shader.TileMode.CLAMP)
+                // Like Codex: a wide, soft halo (a Gaussian, as measured on Codex's cursor) centred on the arrow.
+                val cx = CursorShape.GLOW_X * size
+                val cy = CursorShape.GLOW_Y * size
+                val reach = CursorShape.GLOW_REACH * size
+                val peak = CursorShape.GLOW_PEAK * strength * 255
+                val stops = FloatArray(9) { it / 8f }
+                val colors = stops.map { t -> ((CursorShape.glowFalloff(t * CursorShape.GLOW_REACH) * peak).toInt() shl 24) or glowRgb }.toIntArray()
+                canvas.drawCircle(cx, cy, reach, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(cx, cy, reach, colors, stops, Shader.TileMode.CLAMP)
                 })
             }
         }
         canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0C0C10.toInt(); this.alpha = (255 * alpha).toInt() })
         canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 0.09f * size; strokeJoin = Paint.Join.ROUND
+            style = Paint.Style.STROKE; strokeWidth = CursorShape.EDGE_WIDTH * size; strokeJoin = Paint.Join.ROUND
             color = 0xFF000000.toInt() or edgeRgb; this.alpha = (255 * alpha).toInt()
         })
         canvas.restore()
@@ -171,19 +171,21 @@ private class PreviewMotion {
         if (dt <= 0f || width == 0f) return
         if (!dragging && now - lastTouch > 2.5f) {
             wander += dt
-            val tx = width * (0.5f + 0.34f * sin(wander * 0.9f))
-            val ty = height * (0.42f + 0.22f * sin(wander * 1.8f))
+            val tx = width * (0.5f + 0.34f * sin(wander * 1.3f))
+            val ty = height * (0.42f + 0.22f * sin(wander * 2.6f))
             move(tx, ty, dt)
             if (now > nextAutoClick) { clickAt = now; nextAutoClick = now + 2.4f }
         } else if (!dragging) {
             vx *= exp(-dt * 20); vy *= exp(-dt * 20)
         }
-        // Tilt spring (same constants as the PC's CursorField).
-        val target = (vx / 1000f * 7f).coerceIn(-24f, 24f)
+        // Tilt spring, with the PC's CursorField constants. The box stands for a 1920 px wide screen, so crossing it
+        // takes as long as crossing a PC screen at the same speed, and leans as far.
+        val pcPxPerMs = vx / width * SCREEN_WIDTH / 1000f
+        val target = (pcPxPerMs * TILT_PER_SPEED).coerceIn(-MAX_TILT, MAX_TILT)
         var left = min(dt, 0.1f)
         while (left > 0f) {
             val h = min(0.004f, left)
-            val a = 15f * 15f * (target - angle) - 2f * 0.42f * 15f * angularVelocity
+            val a = OMEGA * OMEGA * (target - angle) - 2f * DAMPING * OMEGA * angularVelocity
             angularVelocity += a * h
             angle += angularVelocity * h
             left -= h
@@ -202,6 +204,15 @@ private class PreviewMotion {
 
     /** Blur vector in pixels: speed (px/s) over a 28 ms exposure, at most 140 px. */
     fun blur(): Pair<Float, Float> = (vx * 0.028f).coerceIn(-140f, 140f) to (vy * 0.028f).coerceIn(-140f, 140f)
+
+    private companion object {
+        // Same as CursorField on the PC: degrees per px/ms, the limit, and the spring.
+        const val TILT_PER_SPEED = 14f
+        const val MAX_TILT = 35f
+        const val OMEGA = 14f
+        const val DAMPING = 0.36f
+        const val SCREEN_WIDTH = 1920f
+    }
 
     /** 1 → 0.78 → 1 over 220 ms after a click. */
     fun clickScale(): Float {

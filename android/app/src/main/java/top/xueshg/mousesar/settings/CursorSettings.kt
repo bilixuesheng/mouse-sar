@@ -46,7 +46,7 @@ import top.xueshg.mousesar.ui.SwitchRow
 import android.graphics.Color as AndroidColor
 
 /** The 8 预设色 offered for both the edge and the glow. */
-private val Presets = listOf(0xFFFFFF, 0x3B82F6, 0x06B6D4, 0x22C55E, 0xEAB308, 0xF97316, 0xEF4444, 0xA855F7)
+private val Presets = listOf(0xFFFFFF, 0x1C94FF, 0x06B6D4, 0x22C55E, 0xEAB308, 0xF97316, 0xEF4444, 0xA855F7)
 
 /**
  * 独立光标 look: edge colour, glow colour (each a preset or any colour from the picker), glow strength and the name

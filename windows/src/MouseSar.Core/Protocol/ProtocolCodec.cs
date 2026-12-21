@@ -29,6 +29,7 @@ public static class ProtocolCodec
     private const byte TypePairRequest = 0x20;
     private const byte TypePairResult = 0x21;
     private const byte TypeWelcome = 0x22;
+    private const byte TypeSetDeviceName = 0x24;
     private const byte TypeDisconnected = 0x23;
     private const byte TypeAnnounce = 0x30;
     private const byte TypeDisplayList = 0x40;
@@ -71,6 +72,7 @@ public static class ProtocolCodec
             PairRequest r => [TypePairRequest, (byte)r.Method, .. Hash(r.Proof), .. Utf8WithLength(r.DeviceName)],
             PairResult r => [TypePairResult, (byte)r.Result],
             Welcome w => [TypeWelcome, w.Paired ? WelcomeFlagPaired : (byte)0, .. Utf8WithLength(w.PcName)],
+            SetDeviceName n => [TypeSetDeviceName, .. StrictUtf8.GetBytes(n.Name)],
             Disconnected d => [TypeDisconnected, (byte)d.Reason],
             DisplayList l => [TypeDisplayList, checked((byte)l.Displays.Count), .. l.Displays.SelectMany(EncodeDisplay)],
             RequestDisplays => [TypeRequestDisplays],
@@ -138,6 +140,7 @@ public static class ProtocolCodec
             TypePairResult when payload.Length == 1 && Enum.IsDefined((PairOutcome)payload[0]) =>
                 new PairResult((PairOutcome)payload[0]),
             TypeWelcome => DecodeWelcome(payload),
+            TypeSetDeviceName => new SetDeviceName(Utf8(payload)),
             TypeDisconnected when payload.Length == 1 && Enum.IsDefined((DisconnectReason)payload[0]) =>
                 new Disconnected((DisconnectReason)payload[0]),
             TypeAnnounce => DecodeAnnounce(payload),

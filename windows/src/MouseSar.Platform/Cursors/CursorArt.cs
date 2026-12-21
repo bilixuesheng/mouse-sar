@@ -108,18 +108,41 @@ internal static class CursorArt
         style == CursorStyle.Wait ? (R(-0.29, -0.29, 0.58, 0.58), (float)(seconds * 360 % 360)) : null;
 
     /// <summary>
-    /// The 独立光标 arrow, fitted to the outline of Codex's cursor: polygon corners (the first one, rounded far, makes the
-    /// round top-left tip) and their radii, scaled so the shape is one unit across, hotspot at the visible tip.
-    /// The same numbers are in the phone's CursorShape and the app icon.
+    /// The 独立光标 arrow: the shape the user picked (black fill, thick white edge, a soft concave notch), turned to
+    /// Codex's angle. Polygon corners — tip, right wing, notch, bottom wing — and how far each corner's rounding reaches
+    /// along the edge before it and the edge after it. One unit across, hotspot at the tip. The same numbers are in
+    /// the phone's CursorShape and the app icon.
     /// </summary>
-    public static readonly PointF[] Dart = Pts(-0.1798, -0.1921, 1.0197, 0.3042, 0.5732, 0.5822, 0.2723, 1.0252);
+    public static readonly PointF[] Dart = Pts(-0.1211, -0.1273, 1.1253, 0.3885, 0.5705, 0.5931, 0.337, 1.1344);
 
-    private static readonly float[] DartRadii = [0.5739f, 0.1778f, 0.1326f, 0.1398f];
+    private static readonly float[] DartRadii = [0.3787f, 0.3893f, 0.4117f, 0.2956f, 0.0559f, 0.0637f, 0.2947f, 0.3957f];
 
-    /// <summary>Middle of the arrow, where its halo is centred.</summary>
-    public static readonly PointF DartCentre = new(0.472f, 0.49f);
+    /// <summary>Middle (centroid) of the arrow.</summary>
+    public static readonly PointF DartCentre = new(0.394f, 0.41f);
 
-    /// <summary>A closed polygon whose corners are rounded with the given radii (convex or concave alike).</summary>
+    /// <summary>Width of the edge stroke, centred on the outline, in units.</summary>
+    public const float EdgeWidth = 0.087f;
+
+    /// <summary>
+    /// The halo, as measured on Codex's cursor: a Gaussian of the glow colour centred a little up and left of the
+    /// arrow's middle, <see cref="GlowSigma"/> units wide and faded out by <see cref="GlowReach"/>, reaching
+    /// <see cref="GlowPeak"/> opacity at full glow strength. The phone's CursorShape has the same numbers.
+    /// </summary>
+    public static readonly PointF GlowCentre = new(DartCentre.X - 0.11f, DartCentre.Y - 0.09f);
+    public const float GlowSigma = 1.74f, GlowReach = 3.6f, GlowPeak = 0.54f;
+
+    /// <summary>Halo strength (0..1) at <paramref name="distance"/> units from its centre.</summary>
+    public static float GlowFalloff(float distance)
+    {
+        if (distance >= GlowReach) return 0;
+        var floor = MathF.Exp(-(GlowReach / GlowSigma) * (GlowReach / GlowSigma));
+        return (MathF.Exp(-(distance / GlowSigma) * (distance / GlowSigma)) - floor) / (1 - floor);
+    }
+
+    /// <summary>
+    /// A closed polygon whose corners are rounded (convex or concave alike): <paramref name="radii"/> holds, per corner,
+    /// how far the rounding reaches along the edge before it and along the edge after it.
+    /// </summary>
     public static GraphicsPath RoundedPolygon(PointF[] points, float[] radii)
     {
         var path = new GraphicsPath();
@@ -134,8 +157,8 @@ internal static class CursorArt
         for (var i = 0; i < n; i++)
         {
             var (previous, corner, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
-            var start = Along(corner, previous, radii[i]);
-            var end = Along(corner, next, radii[i]);
+            var start = Along(corner, previous, radii[2 * i]);
+            var end = Along(corner, next, radii[2 * i + 1]);
             // A quadratic curve through the corner, written as the equivalent cubic.
             var c1 = new PointF(start.X + 2f / 3 * (corner.X - start.X), start.Y + 2f / 3 * (corner.Y - start.Y));
             var c2 = new PointF(end.X + 2f / 3 * (corner.X - end.X), end.Y + 2f / 3 * (corner.Y - end.Y));

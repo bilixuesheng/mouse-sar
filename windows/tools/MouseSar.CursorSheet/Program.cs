@@ -8,7 +8,7 @@ using MouseSar.Platform.Cursors;
 var output = args.Length > 0 ? args[0] : "cursors.png";
 var dpi = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2f;
 CursorVisual V(CursorStyle style = CursorStyle.Arrow, double scale = 1, double bx = 0, double by = 0, double angle = 0,
-    int edge = 0xFFFFFF, int glow = 0x3B82F6, int strength = 70, string? label = null) =>
+    int edge = 0xFFFFFF, int glow = 0x1C94FF, int strength = 70, string? label = null) =>
     new(1, 0, 0, style, scale, bx, by, edge, glow, strength, label, angle);
 
 var samples = new List<(string Name, CursorVisual Visual)>
@@ -16,9 +16,9 @@ var samples = new List<(string Name, CursorVisual Visual)>
     ("静止", V()),
     ("带名字", V(label: "Pixel 8")),
     ("点击中", V(scale: 0.78)),
-    ("向右移动", V(bx: 70, angle: 14)),
-    ("快速向右", V(bx: 140, angle: 24)),
-    ("向左移动", V(bx: -90, angle: -16)),
+    ("向右移动", V(bx: 70, angle: 18)),
+    ("快速向右", V(bx: 140, angle: 32)),
+    ("向左移动", V(bx: -90, angle: -22)),
     ("向下移动", V(by: 80)),
     ("红边绿光", V(edge: 0xEF4444, glow: 0x22C55E, strength: 100)),
     ("无发光", V(strength: 0)),

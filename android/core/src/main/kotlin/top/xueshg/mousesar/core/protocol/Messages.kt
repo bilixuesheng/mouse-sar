@@ -89,7 +89,7 @@ enum class CursorMode(val code: Int) { Takeover(0), Independent(1) }
 data class CursorAppearance(val edgeRgb: Int, val glowRgb: Int, val glowStrength: Int, val showLabel: Boolean) : Message {
     companion object {
         /** Codex-like: white edge, blue glow, name label on. */
-        val Default = CursorAppearance(0xFFFFFF, 0x3B82F6, 70, true)
+        val Default = CursorAppearance(0xFFFFFF, 0x1C94FF, 70, true)
     }
 }
 
@@ -118,6 +118,12 @@ data class PairResult(val result: PairOutcome) : Message
 
 /** The 电脑端's reply to a valid handshake: whether this 手机端 is already paired, and the 电脑端's name. */
 data class Welcome(val paired: Boolean, val pcName: String) : Message
+
+/**
+ * The name the 电脑端 shows for this 手机端 (cursor label, device lists). Sent after every handshake of a paired
+ * phone and whenever the user changes it.
+ */
+data class SetDeviceName(val name: String) : Message
 
 /** UDP 广播 announcing a running 电脑端; [fingerprint] is its certificate's SHA-256 as lowercase hex. */
 data class Announce(val port: Int, val fingerprint: String, val pcName: String) : Message

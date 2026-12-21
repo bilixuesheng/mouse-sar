@@ -25,7 +25,7 @@ import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.shell.AppTab
-import top.xueshg.mousesar.shell.GlassStyle
+import top.xueshg.mousesar.shell.visibleTabs
 
 /**
  * Renders the main pages on the JVM (Paparazzi) to look at the layout without a phone. Run
@@ -44,13 +44,13 @@ class ScreenshotsTest {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) = Unit
             }
         }
-        CompositionLocalProvider(LocalGlassStyle provides GlassStyle.Translucent, LocalActivityResultRegistryOwner provides registry) {
+        CompositionLocalProvider(LocalLiquidGlass provides false, LocalActivityResultRegistryOwner provides registry) {
             MouseSarTheme {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                     content()
-                    GlassNavBar(
-                        rememberLayerBackdrop(), tabs, tab, {}, vertical = false,
-                        Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+                    LiquidNavBar(
+                        rememberLayerBackdrop(), tabs, tab, {},
+                        Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = 28.dp),
                     )
                 }
             }
@@ -61,11 +61,11 @@ class ScreenshotsTest {
     fun home() = paparazzi.snapshot { Frame(AppTab.Home, listOf(AppTab.Home, AppTab.Settings)) { HomePage(page) {} } }
 
     @Test
-    fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, AppTab.entries) { SettingsPage(page) {} } }
+    fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true)) { SettingsPage(page) {} } }
 
     @Test
     fun touchpad() = paparazzi.snapshot {
-        Frame(AppTab.Touchpad, AppTab.entries) {
+        Frame(AppTab.Touchpad, visibleTabs(connected = true)) {
             TouchpadScreen({}, Modifier.fillMaxSize().padding(page).padding(horizontal = 14.dp, vertical = 8.dp))
         }
     }

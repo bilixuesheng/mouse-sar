@@ -214,9 +214,9 @@ public class CursorTests
             afterStop.Add(Visual(a).Angle);
         }
 
-        Assert.InRange(leaning, 6, CursorTiltMax); // leaning clockwise, toward the motion
+        Assert.InRange(leaning, 15, CursorTiltMax); // leaning clockwise, well into the motion
         Assert.True(angles.Zip(angles.Skip(1)).Take(4).All(p => p.Second >= p.First), "builds up smoothly");
-        Assert.True(afterStop.Min() < -0.3, "sways a little past upright");
+        Assert.True(afterStop.Min() < -3, "sways back past upright");
         Assert.InRange(afterStop[^1], -0.3, 0.3); // and settles
     }
 
@@ -236,7 +236,7 @@ public class CursorTests
         Assert.True(Visual(a).Angle < -6);
     }
 
-    private const double CursorTiltMax = 24;
+    private const double CursorTiltMax = 35;
 
     [Fact]
     public void A_touch_lands_at_once_while_the_cursor_flies_there_along_a_curve_then_clicks()
@@ -331,6 +331,16 @@ public class CursorTests
     }
 
     [Fact]
+    public void Renaming_the_phone_relabels_its_cursor()
+    {
+        var a = Connect(PhoneA);
+
+        a.Receive(new SetDeviceName("Pixel 9"));
+
+        Assert.Equal("Pixel 9", Visual(a).Label);
+    }
+
+    [Fact]
     public void Appearance_follows_the_device_and_the_label_can_be_hidden()
     {
         var a = Connect(PhoneA);
@@ -358,7 +368,7 @@ public class CursorTests
     {
         var v = Visual(Connect(PhoneA));
 
-        Assert.Equal((0xFFFFFF, 0x3B82F6), (v.EdgeRgb, v.GlowRgb));
+        Assert.Equal((0xFFFFFF, 0x1C94FF), (v.EdgeRgb, v.GlowRgb));
         Assert.Equal(CursorStyle.Arrow, v.Style);
     }
 

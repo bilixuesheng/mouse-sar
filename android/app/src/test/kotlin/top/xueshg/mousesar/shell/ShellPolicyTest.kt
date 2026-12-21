@@ -5,27 +5,11 @@ import org.junit.jupiter.api.Test
 
 class ShellPolicyTest {
     @Test
-    fun `nav bar sits at the bottom in portrait`() {
-        assertEquals(NavBarPlacement.Bottom, navBarPlacement(widthPx = 1080, heightPx = 2400))
-    }
-
-    @Test
-    fun `nav bar moves to the left side in landscape`() {
-        assertEquals(NavBarPlacement.Start, navBarPlacement(widthPx = 2400, heightPx = 1080))
-    }
-
-    @Test
-    fun `a square window keeps the bottom bar`() {
-        assertEquals(NavBarPlacement.Bottom, navBarPlacement(widthPx = 1500, heightPx = 1500))
-    }
-
-    @Test
-    fun `glass gets lens refraction on Android 13, blur on 12, and is a plain tint below`() {
-        assertEquals(GlassStyle.Liquid, glassStyle(sdkInt = 33))
-        assertEquals(GlassStyle.Liquid, glassStyle(sdkInt = 36))
-        assertEquals(GlassStyle.Blur, glassStyle(sdkInt = 31))
-        assertEquals(GlassStyle.Translucent, glassStyle(sdkInt = 30))
-        assertEquals(GlassStyle.Translucent, glassStyle(sdkInt = 28))
+    fun `glass tint stays light where the system blurs behind it and nearly opaque on Android 9 to 11`() {
+        assertEquals(0.55f, glassTintAlpha(sdkInt = 31))
+        assertEquals(0.55f, glassTintAlpha(sdkInt = 36))
+        assertEquals(0.9f, glassTintAlpha(sdkInt = 30))
+        assertEquals(0.9f, glassTintAlpha(sdkInt = 28))
     }
 
     @Test
@@ -34,9 +18,9 @@ class ShellPolicyTest {
     }
 
     @Test
-    fun `without a connection only home and settings are offered`() {
+    fun `without a connection only home and settings are offered, connected everything but home`() {
         assertEquals(listOf(AppTab.Home, AppTab.Settings), visibleTabs(connected = false))
-        assertEquals(AppTab.entries, visibleTabs(connected = true))
+        assertEquals(listOf(AppTab.Touchpad, AppTab.Keyboard, AppTab.Cast, AppTab.Settings), visibleTabs(connected = true))
     }
 
     @Test

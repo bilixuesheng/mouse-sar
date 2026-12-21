@@ -52,6 +52,27 @@ public class DeviceManagementTests
     }
 
     [Fact]
+    public void A_phone_renames_itself_in_the_lists_and_in_the_paired_store()
+    {
+        var a = Connect(PhoneA);
+        var pairedChanges = 0;
+        _session.PairedDevicesChanged += () => pairedChanges++;
+
+        a.Receive(new SetDeviceName("  客厅的\n手机 "));
+
+        Assert.Equal(["客厅的手机"], _session.ConnectedDevices.Select(d => d.Name));
+        Assert.Equal("客厅的手机", _store.Load().Single(p => p.Fingerprint == PhoneA).Name);
+        Assert.Equal(1, pairedChanges);
+
+        // The same name again changes nothing; the next connection already uses the new name.
+        a.Receive(new SetDeviceName("客厅的手机"));
+        Assert.Equal(1, pairedChanges);
+        _session.DisconnectAll();
+        Connect(PhoneA);
+        Assert.Equal(["客厅的手机"], _session.ConnectedDevices.Select(d => d.Name));
+    }
+
+    [Fact]
     public void Disconnecting_one_device_leaves_the_other_connected()
     {
         Connect(PhoneA);

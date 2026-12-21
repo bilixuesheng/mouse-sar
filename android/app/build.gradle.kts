@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "top.xueshg.mousesar"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "top.xueshg.mousesar"
@@ -66,7 +66,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.zxing.android.embedded)
     implementation(libs.kyant.backdrop)
-    implementation(libs.kyant.shapes)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     // Paparazzi screenshot tests (JUnit 4 rules, run on the JUnit Platform through the vintage engine).
