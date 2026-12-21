@@ -92,6 +92,27 @@ public sealed record VideoHello : Message;
 /// <summary>The 投屏 could not start or has ended on the 电脑端's side.</summary>
 public sealed record CastStopped(string Reason) : Message;
 
+/// <summary>
+/// 触屏输入: every finger currently on the 投屏 picture, sent whenever any of them goes down, moves or lifts.
+/// Coordinates are fractions of the display, 0..65535 from its left/top edge to its right/bottom edge.
+/// </summary>
+public sealed record TouchFrame(int DisplayId, IReadOnlyList<TouchContact> Contacts) : Message
+{
+    public bool Equals(TouchFrame? other) => other is not null && DisplayId == other.DisplayId && Contacts.SequenceEqual(other.Contacts);
+
+    public override int GetHashCode() => Contacts.Aggregate(DisplayId, HashCode.Combine);
+}
+
+/// <param name="Id">Stable for one finger while it touches, 0..9, chosen by the 手机端.</param>
+public sealed record TouchContact(int Id, TouchPhase Phase, int X, int Y);
+
+public enum TouchPhase : byte
+{
+    Down = 0,
+    Move = 1,
+    Up = 2,
+}
+
 public enum DisconnectReason : byte
 {
     /// <summary>The user disconnected this one 手机端 from the main window.</summary>

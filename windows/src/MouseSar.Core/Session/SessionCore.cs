@@ -54,6 +54,8 @@ public sealed class SessionCore
     private readonly List<PairedDevice> _paired;
     private readonly List<DeviceConnection> _ready = [];
     private readonly List<DeviceConnection> _all = [];
+    private readonly Dictionary<(int Device, int Contact), TouchPoint> _touches = [];
+    private const int MaxTouchPointers = 10;
     private int _wrongCodes;
     private PairingCode _code;
     private volatile bool _popupsEnabled = true;
@@ -221,7 +223,10 @@ public sealed class SessionCore
                     reply = new PopupRejected();
                     break;
                 case RequestDisplays:
-                    reply = new DisplayList(_options.ScreenCast?.GetDisplays() ?? []);
+                    reply = new DisplayList([.. (_options.ScreenCast?.GetDisplays() ?? []).Select(d => d.Info)]);
+                    break;
+                case TouchFrame t:
+                    Touch(device, t);
                     break;
                 case StartCast c:
                     reply = StartCast(device, c);
@@ -248,12 +253,56 @@ public sealed class SessionCore
     private Message StartCast(DeviceConnection device, StartCast request)
     {
         if (_options.ScreenCast is not { } cast) return new CastStopped("这台电脑不支持投屏");
-        var display = cast.GetDisplays().FirstOrDefault(d => d.Id == request.DisplayId);
+        var display = cast.GetDisplays().FirstOrDefault(d => d.Info.Id == request.DisplayId)?.Info;
         if (display is null) return new CastStopped("找不到这块显示器，可能已经拔掉了");
         if (request.Fps is < 1 or > 120) throw new ProtocolException($"Bad frame rate {request.Fps}");
         cast.StartCast(device.Id, display, request);
         device.Casting = true;
         return new CastStarted(display.Id, display.Width, display.Height);
+    }
+
+    /// <summary>
+    /// 触屏输入: maps the 手机端's contacts onto the display and injects one frame holding every contact touching
+    /// now, this device's and other devices'. Each finger gets a pointer id no other finger is using.
+    /// </summary>
+    private void Touch(DeviceConnection device, TouchFrame frame)
+    {
+        var display = _options.ScreenCast?.GetDisplays().FirstOrDefault(d => d.Info.Id == frame.DisplayId);
+        if (display is null) return;
+        var points = new List<TouchPoint>();
+        foreach (var contact in frame.Contacts)
+        {
+            var key = (device.Id, contact.Id);
+            var known = _touches.TryGetValue(key, out var touch);
+            if (!known && contact.Phase != TouchPhase.Down) continue; // a finger we never saw land
+            if (!known)
+            {
+                var free = Enumerable.Range(0, MaxTouchPointers).Where(id => _touches.Values.All(t => t.PointerId != id)).ToList();
+                if (free.Count == 0) continue;
+                touch = new TouchPoint(free[0], TouchPhase.Down, 0, 0);
+            }
+            var x = display.Left + (int)Math.Round(contact.X / 65535.0 * (display.Info.Width - 1));
+            var y = display.Top + (int)Math.Round(contact.Y / 65535.0 * (display.Info.Height - 1));
+            var phase = known && contact.Phase == TouchPhase.Down ? TouchPhase.Move : contact.Phase;
+            var point = new TouchPoint(touch!.PointerId, phase, x, y);
+            points.Add(point);
+            if (phase == TouchPhase.Up) _touches.Remove(key);
+            else _touches[key] = point with { Phase = TouchPhase.Move };
+        }
+        if (points.Count == 0) return;
+        // Windows wants every contact in each frame: add the fingers that did not change.
+        var changed = points.Select(p => p.PointerId).ToHashSet();
+        points.AddRange(_touches.Values.Where(t => !changed.Contains(t.PointerId)));
+        _desktop.InjectTouch(points);
+    }
+
+    /// <summary>Lifts every finger a departing device still has down.</summary>
+    private void LiftTouches(DeviceConnection device)
+    {
+        var mine = _touches.Where(t => t.Key.Device == device.Id).ToList();
+        if (mine.Count == 0) return;
+        foreach (var t in mine) _touches.Remove(t.Key);
+        _desktop.InjectTouch([.. mine.Select(t => t.Value with { Phase = TouchPhase.Up }), .. _touches.Values]);
     }
 
     /// <summary>
@@ -362,6 +411,7 @@ public sealed class SessionCore
             _ready.Remove(device);
             if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
             device.Casting = false;
+            LiftTouches(device);
             // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
             device.HeldKeys.Clear();

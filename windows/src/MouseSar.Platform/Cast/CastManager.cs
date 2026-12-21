@@ -18,7 +18,7 @@ public sealed class CastManager : IScreenCastPort, IDisposable
     /// <summary>Reports problems worth showing, e.g. that no encoder is available.</summary>
     public event Action<string>? Problem;
 
-    public IReadOnlyList<DisplayInfo> GetDisplays() => [.. Displays.Enumerate().Select(m => m.Info)];
+    public IReadOnlyList<CastDisplay> GetDisplays() => [.. Displays.Enumerate().Select(m => new CastDisplay(m.Info, m.Left, m.Top))];
 
     public void StartCast(int deviceId, DisplayInfo display, StartCast request)
     {

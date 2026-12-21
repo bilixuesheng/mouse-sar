@@ -46,6 +46,8 @@ object ProtocolCodec {
     private const val TYPE_CAST_STARTED: Byte = 0x44
     private const val TYPE_VIDEO_HELLO: Byte = 0x45
     private const val TYPE_CAST_STOPPED: Byte = 0x46
+    private const val TYPE_TOUCH_FRAME: Byte = 0x60
+    private const val MAX_TOUCH_CONTACTS = 10
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
@@ -86,6 +88,15 @@ object ProtocolCodec {
                 .putShort(message.width.toU16Checked()).putShort(message.height.toU16Checked()).array()
             VideoHello -> byteArrayOf(TYPE_VIDEO_HELLO)
             is CastStopped -> byteArrayOf(TYPE_CAST_STOPPED) + message.reason.toByteArray(Charsets.UTF_8)
+            is TouchFrame -> {
+                require(message.contacts.size <= MAX_TOUCH_CONTACTS) { "Too many touch contacts" }
+                val buffer = ByteBuffer.allocate(3 + message.contacts.size * 6).put(TYPE_TOUCH_FRAME)
+                    .put(message.displayId.toUByteChecked()).put(message.contacts.size.toByte())
+                for (c in message.contacts) {
+                    buffer.put(c.id.toUByteChecked()).put(c.phase.code.toByte()).putShort(c.x.toU16Checked()).putShort(c.y.toU16Checked())
+                }
+                buffer.array()
+            }
             is Announce -> ByteBuffer.allocate(3).put(TYPE_ANNOUNCE).putShort(message.port.toU16Checked()).array() +
                 hash(message.fingerprint) + utf8WithLength(message.pcName)
         }
@@ -154,6 +165,7 @@ object ProtocolCodec {
             )
             body[0] == TYPE_VIDEO_HELLO && size == 0 -> VideoHello
             body[0] == TYPE_CAST_STOPPED -> CastStopped(utf8(payload))
+            body[0] == TYPE_TOUCH_FRAME -> decodeTouchFrame(payload, size)
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }
@@ -204,6 +216,19 @@ object ProtocolCodec {
         val name = payload.readUtf8WithLength()
         if (flags and WELCOME_FLAG_PAIRED.inv() != 0 || payload.hasRemaining()) throw ProtocolException("Malformed welcome")
         Welcome(flags == WELCOME_FLAG_PAIRED, name)
+    }
+
+    private fun decodeTouchFrame(payload: ByteBuffer, size: Int): TouchFrame {
+        if (size < 2) throw ProtocolException("Malformed touch frame")
+        val displayId = payload.get().toInt() and 0xFF
+        val count = payload.get().toInt() and 0xFF
+        if (count > MAX_TOUCH_CONTACTS || size != 2 + count * 6) throw ProtocolException("Malformed touch frame")
+        return TouchFrame(displayId, List(count) {
+            val id = payload.get().toInt() and 0xFF
+            val phase = payload.get().toInt().let { code -> TouchPhase.entries.firstOrNull { it.code == code } }
+            if (id >= MAX_TOUCH_CONTACTS || phase == null) throw ProtocolException("Malformed touch contact")
+            TouchContact(id, phase, payload.getShort().toInt() and 0xFFFF, payload.getShort().toInt() and 0xFFFF)
+        })
     }
 
     private fun decodeDisplayList(payload: ByteBuffer): DisplayList = malformedOnUnderflow("display list") {

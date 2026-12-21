@@ -83,6 +83,12 @@ public class ProtocolGoldenSampleTests
             "CastStarted" => new CastStarted(int.Parse(fields["displayId"]), int.Parse(fields["width"]), int.Parse(fields["height"])),
             "VideoHello" => new VideoHello(),
             "CastStopped" => new CastStopped(fields["reason"]),
+            "TouchFrame" => new TouchFrame(int.Parse(fields["displayId"]), fields["contacts"].Length == 0 ? [] :
+                fields["contacts"].Split(';').Select(c =>
+                {
+                    var p = c.Split(':');
+                    return new TouchContact(int.Parse(p[0]), Enum.Parse<TouchPhase>(p[1]), int.Parse(p[2]), int.Parse(p[3]));
+                }).ToList()),
             "Disconnected" => new Disconnected(Enum.Parse<DisconnectReason>(fields["reason"])),
             "PairRequest" => new PairRequest(Enum.Parse<PairMethod>(fields["method"]), fields["proof"], fields["deviceName"]),
             "PairResult" => new PairResult(Enum.Parse<PairOutcome>(fields["result"])),

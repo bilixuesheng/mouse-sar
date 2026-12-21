@@ -21,6 +21,8 @@ public sealed class RecordingDesktopPort : IDesktopPort
     /// <summary>Answers of pending <see cref="AskToPair"/> prompts, oldest first.</summary>
     public List<Action<bool>> PairingPrompts { get; } = [];
 
+    public void InjectTouch(IReadOnlyList<TouchPoint> points) => Actions.Add(new TouchInjected([.. points]));
+
     public void AskToPair(string deviceName, Action<bool> decide)
     {
         Actions.Add(new AskedToPair(deviceName));
@@ -39,3 +41,10 @@ public sealed record PopupShown(string DeviceName, PopupMessage Popup) : Desktop
 public sealed record WheelScrolled(int Dx, int Dy) : DesktopAction;
 public sealed record CtrlWheelScrolled(int Delta) : DesktopAction;
 public sealed record AskedToPair(string DeviceName) : DesktopAction;
+
+public sealed record TouchInjected(IReadOnlyList<TouchPoint> Points) : DesktopAction
+{
+    public bool Equals(TouchInjected? other) => other is not null && Points.SequenceEqual(other.Points);
+
+    public override int GetHashCode() => Points.Count;
+}

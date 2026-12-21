@@ -13,10 +13,11 @@ public class CastTests
     private static readonly DisplayInfo Side = new(1, "显示器 2", 1920, 1080, false);
 
     private readonly RecordingCastPort _cast = new([Main, Side]);
+    private readonly RecordingDesktopPort _desktop = new();
     private readonly SessionCore _session;
     private readonly List<Message> _replies = [];
 
-    public CastTests() => _session = new SessionCore(new RecordingDesktopPort(), new SessionOptions
+    public CastTests() => _session = new SessionCore(_desktop, new SessionOptions
     {
         PairedDeviceStore = new InMemoryPairedDeviceStore([new PairedDevice(Phone, "手机", DateTimeOffset.UnixEpoch)]),
         ScreenCast = _cast,
@@ -122,6 +123,79 @@ public class CastTests
         Assert.IsType<CastStopped>(replies[^1]);
     }
 
+    private static TouchContact C(int id, TouchPhase phase, int x, int y) => new(id, phase, x, y);
+
+    [Fact]
+    public void Touches_map_from_display_fractions_to_desktop_pixels_of_that_display()
+    {
+        var device = Connect();
+
+        device.Receive(new TouchFrame(1, [C(0, TouchPhase.Down, 0, 0)]));
+        device.Receive(new TouchFrame(1, [C(0, TouchPhase.Move, 65535, 32768)]));
+        device.Receive(new TouchFrame(1, [C(0, TouchPhase.Up, 65535, 65535)]));
+
+        // The side display starts at x = 2560 and is 1920x1080.
+        Assert.Equal<DesktopAction>([
+            new TouchInjected([new TouchPoint(0, TouchPhase.Down, 2560, 0)]),
+            new TouchInjected([new TouchPoint(0, TouchPhase.Move, 2560 + 1919, 540)]),
+            new TouchInjected([new TouchPoint(0, TouchPhase.Up, 2560 + 1919, 1079)]),
+        ], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Every_frame_carries_all_fingers_that_are_down()
+    {
+        var device = Connect();
+        device.Receive(new TouchFrame(0, [C(3, TouchPhase.Down, 0, 0)]));
+
+        device.Receive(new TouchFrame(0, [C(3, TouchPhase.Move, 0, 0), C(5, TouchPhase.Down, 65535, 65535)]));
+        device.Receive(new TouchFrame(0, [C(5, TouchPhase.Move, 32768, 32768)]));
+
+        Assert.Equal(new TouchInjected([new TouchPoint(0, TouchPhase.Move, 0, 0), new TouchPoint(1, TouchPhase.Down, 2559, 1439)]), _desktop.Actions[1]);
+        Assert.Equal(new TouchInjected([new TouchPoint(1, TouchPhase.Move, 1280, 720), new TouchPoint(0, TouchPhase.Move, 0, 0)]), _desktop.Actions[2]);
+    }
+
+    [Fact]
+    public void Two_phones_touching_get_different_pointer_ids()
+    {
+        var a = Connect();
+        var b = Connect();
+        a.Receive(new TouchFrame(0, [C(0, TouchPhase.Down, 0, 0)]));
+
+        b.Receive(new TouchFrame(0, [C(0, TouchPhase.Down, 65535, 0)]));
+
+        Assert.Equal(new TouchInjected([new TouchPoint(1, TouchPhase.Down, 2559, 0), new TouchPoint(0, TouchPhase.Move, 0, 0)]), _desktop.Actions[^1]);
+    }
+
+    [Fact]
+    public void A_phone_that_leaves_lifts_its_fingers()
+    {
+        var device = Connect();
+        device.Receive(new TouchFrame(0, [C(0, TouchPhase.Down, 0, 0)]));
+
+        device.Close();
+
+        Assert.Equal(new TouchInjected([new TouchPoint(0, TouchPhase.Up, 0, 0)]), _desktop.Actions[^1]);
+    }
+
+    [Fact]
+    public void Moves_and_lifts_of_fingers_never_seen_landing_are_ignored()
+    {
+        var device = Connect();
+
+        device.Receive(new TouchFrame(0, [C(0, TouchPhase.Move, 0, 0), C(1, TouchPhase.Up, 0, 0)]));
+        device.Receive(new TouchFrame(9, [C(0, TouchPhase.Down, 0, 0)])); // no such display
+
+        Assert.Empty(_desktop.Actions);
+    }
+
+    [Fact]
+    public void An_unpaired_device_cannot_touch()
+    {
+        Assert.Throws<ProtocolException>(() => Connect(Stranger).Receive(new TouchFrame(0, [C(0, TouchPhase.Down, 0, 0)])));
+        Assert.Empty(_desktop.Actions);
+    }
+
     [Theory]
     [InlineData(2560, 1440, 0, 2560, 1440)]
     [InlineData(2560, 1440, 720, 1280, 720)]
@@ -164,7 +238,8 @@ public class CastTests
     private sealed class RecordingCastPort(IReadOnlyList<DisplayInfo> displays) : IScreenCastPort
     {
         public List<string> Log { get; } = [];
-        public IReadOnlyList<DisplayInfo> GetDisplays() => displays;
+        public IReadOnlyList<CastDisplay> GetDisplays() =>
+            [.. displays.Select((d, i) => new CastDisplay(d, i == 0 ? 0 : 2560, 0))];
         public void StartCast(int deviceId, DisplayInfo display, StartCast r) =>
             Log.Add($"start {deviceId} {display.Id} {r.MaxHeight} {r.BitrateKbps} {r.Fps}");
         public void StopCast(int deviceId) => Log.Add($"stop {deviceId}");

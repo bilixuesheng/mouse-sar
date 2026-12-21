@@ -38,6 +38,8 @@ public static class ProtocolCodec
     private const byte TypeCastStarted = 0x44;
     private const byte TypeVideoHello = 0x45;
     private const byte TypeCastStopped = 0x46;
+    private const byte TypeTouchFrame = 0x60;
+    private const int MaxTouchContacts = 10;
     private const byte WelcomeFlagPaired = 0x01;
     private const int HashLength = 32;
 
@@ -75,6 +77,8 @@ public static class ProtocolCodec
             CastStarted c => [TypeCastStarted, checked((byte)c.DisplayId), .. UInt16(c.Width), .. UInt16(c.Height)],
             VideoHello => [TypeVideoHello],
             CastStopped c => [TypeCastStopped, .. StrictUtf8.GetBytes(c.Reason)],
+            TouchFrame t => [TypeTouchFrame, checked((byte)t.DisplayId), checked((byte)t.Contacts.Count),
+                .. t.Contacts.SelectMany(c => (byte[])[checked((byte)c.Id), (byte)c.Phase, .. UInt16(c.X), .. UInt16(c.Y)])],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
@@ -141,6 +145,7 @@ public static class ProtocolCodec
                 payload[0], BinaryPrimitives.ReadUInt16BigEndian(payload[1..]), BinaryPrimitives.ReadUInt16BigEndian(payload[3..])),
             TypeVideoHello when payload.IsEmpty => new VideoHello(),
             TypeCastStopped => new CastStopped(Utf8(payload)),
+            TypeTouchFrame => DecodeTouchFrame(payload),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }
@@ -187,6 +192,20 @@ public static class ProtocolCodec
         }
         if (!rest.IsEmpty) throw new ProtocolException("Malformed display list");
         return new DisplayList(displays);
+    }
+
+    private static TouchFrame DecodeTouchFrame(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 2 || payload[1] > MaxTouchContacts || payload.Length != 2 + payload[1] * 6)
+            throw new ProtocolException("Malformed touch frame");
+        var contacts = new List<TouchContact>(payload[1]);
+        for (var i = 0; i < payload[1]; i++)
+        {
+            var c = payload.Slice(2 + i * 6, 6);
+            if (c[0] >= MaxTouchContacts || !Enum.IsDefined((TouchPhase)c[1])) throw new ProtocolException("Malformed touch contact");
+            contacts.Add(new TouchContact(c[0], (TouchPhase)c[1], BinaryPrimitives.ReadUInt16BigEndian(c[2..]), BinaryPrimitives.ReadUInt16BigEndian(c[4..])));
+        }
+        return new TouchFrame(payload[0], contacts);
     }
 
     private static Welcome DecodeWelcome(ReadOnlySpan<byte> payload)

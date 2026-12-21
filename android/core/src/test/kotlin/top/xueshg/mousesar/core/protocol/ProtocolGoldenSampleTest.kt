@@ -86,6 +86,13 @@ class ProtocolGoldenSampleTest {
             "CastStarted" -> CastStarted(fields.getValue("displayId").toInt(), fields.getValue("width").toInt(), fields.getValue("height").toInt())
             "VideoHello" -> VideoHello
             "CastStopped" -> CastStopped(fields.getValue("reason"))
+            "TouchFrame" -> TouchFrame(
+                fields.getValue("displayId").toInt(),
+                fields.getValue("contacts").takeIf { it.isNotEmpty() }?.split(";")?.map { c ->
+                    val p = c.split(":")
+                    TouchContact(p[0].toInt(), TouchPhase.valueOf(p[1]), p[2].toInt(), p[3].toInt())
+                } ?: emptyList(),
+            )
             "Disconnected" -> Disconnected(DisconnectReason.valueOf(fields.getValue("reason")))
             "Welcome" -> Welcome(fields.getValue("paired").toBooleanStrict(), fields.getValue("pcName"))
             "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))

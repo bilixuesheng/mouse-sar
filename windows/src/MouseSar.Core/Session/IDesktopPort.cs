@@ -2,6 +2,9 @@ using MouseSar.Core.Protocol;
 
 namespace MouseSar.Core.Session;
 
+/// <summary>One touch contact to inject, in virtual-desktop pixels.</summary>
+public sealed record TouchPoint(int PointerId, TouchPhase Phase, int X, int Y);
+
 /// <summary>
 /// 桌面端口: every system action the session core performs goes through here.
 /// The real adapter calls Win32 (in MouseSar.App); tests use a recorder adapter.
@@ -34,4 +37,10 @@ public interface IDesktopPort
     /// <paramref name="decide"/> once with the answer, from any thread.
     /// </summary>
     void AskToPair(string deviceName, Action<bool> decide);
+
+    /// <summary>
+    /// 触屏输入: injects one frame of touch input. <paramref name="points"/> holds every contact touching right now
+    /// (plus the ones just lifted), in virtual-desktop pixels, each with a pointer id 0..9 unique across 手机端.
+    /// </summary>
+    void InjectTouch(IReadOnlyList<TouchPoint> points);
 }

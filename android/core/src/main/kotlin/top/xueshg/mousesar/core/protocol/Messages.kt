@@ -66,6 +66,17 @@ data object VideoHello : Message
 /** The 投屏 could not start or has ended on the 电脑端's side. */
 data class CastStopped(val reason: String) : Message
 
+/**
+ * 触屏输入: every finger currently on the 投屏 picture, sent whenever any of them goes down, moves or lifts.
+ * Coordinates are fractions of the display, 0..65535 from its left/top edge to its right/bottom edge.
+ */
+data class TouchFrame(val displayId: Int, val contacts: List<TouchContact>) : Message
+
+/** One finger; [id] (0..9) stays the same while it touches. */
+data class TouchContact(val id: Int, val phase: TouchPhase, val x: Int, val y: Int)
+
+enum class TouchPhase(val code: Int) { Down(0), Move(1), Up(2) }
+
 enum class DisconnectReason(val code: Int) {
     /** The user disconnected this 手机端 from the 电脑端's main window. */
     ByUser(0),

@@ -2,12 +2,17 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
+using MouseSar.Platform.Input;
 
 namespace MouseSar.App;
 
 /// <summary>Real desktop port adapter: injects mouse input with SendInput; shows windows on the UI thread.</summary>
 internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPort
 {
+    private readonly TouchInjector _touch = new();
+
+    public void InjectTouch(IReadOnlyList<TouchPoint> points) => _touch.Inject(points);
+
     private const uint InputMouse = 0;
     private const uint InputKeyboard = 1;
     private const uint MouseEventMove = 0x0001;
