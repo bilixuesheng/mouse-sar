@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
+using MouseSar.Platform.Cursors;
 using MouseSar.Platform.Input;
 
 namespace MouseSar.App;
@@ -10,8 +11,19 @@ namespace MouseSar.App;
 internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPort
 {
     private readonly TouchInjector _touch = new();
+    private readonly CursorStyleProbe _styles = new();
 
     public void InjectTouch(IReadOnlyList<TouchPoint> points) => _touch.Inject(points);
+
+    public (int X, int Y) GetCursorPosition() => SystemCursor.Position();
+
+    public void SetCursorPosition(int x, int y) => SystemCursor.MoveTo(x, y);
+
+    public (int Left, int Top, int Width, int Height) VirtualScreen() => SystemCursor.VirtualScreen();
+
+    public CursorStyle GetSystemCursorStyle() => SystemCursor.CurrentStyle();
+
+    public CursorStyle InferCursorStyle(int x, int y) => _styles.Infer(x, y);
 
     private const uint InputMouse = 0;
     private const uint InputKeyboard = 1;

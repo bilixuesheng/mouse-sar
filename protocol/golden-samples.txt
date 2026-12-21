@@ -37,6 +37,9 @@
 #   0x60 触摸帧      手机端 → 电脑端，触屏输入。每当有手指按下、移动或抬起，就发一帧，带上所有在屏幕上的手指。
 #                    负载 = u8 显示器编号 + u8 手指数（≤10）+ 每个手指：u8 编号（0~9）+ u8 阶段（0 按下、1 移动、2 抬起）
 #                    + u16 x + u16 y。坐标是显示器上的比例，0~65535 从左／上边到右／下边。样例写法：编号:阶段:x:y，用分号隔开
+#   0x70 光标模式    手机端 → 电脑端。负载 = u8 模式（0 接管光标、1 独立光标）
+#   0x71 光标外观    手机端 → 电脑端，独立光标的样子，连接后和每次修改后发送。负载 = 3 字节边缘色 RGB + 3 字节发光色 RGB
+#                    + u8 发光强度（0~100）+ u8 标志（bit0 显示设备名标签）。填充色固定为黑色，协议里没有
 #
 # 视频连接：手机端为投屏另开一条 TLS 连接（同一端口），先发视频连接问候，之后只收电脑端的视频包，格式见 video-samples.txt。
 #
@@ -88,3 +91,7 @@ VideoHello | 00 01 45
 CastStopped reason=找不到显示器 | 00 13 46 E6 89 BE E4 B8 8D E5 88 B0 E6 98 BE E7 A4 BA E5 99 A8
 TouchFrame displayId=1 contacts=0:Down:0:65535;3:Move:32768:1234 | 00 0F 60 01 02 00 00 00 00 FF FF 03 01 80 00 04 D2
 TouchFrame displayId=0 contacts=9:Up:100:200 | 00 09 60 00 01 09 02 00 64 00 C8
+SetCursorMode mode=Independent | 00 02 70 01
+SetCursorMode mode=Takeover | 00 02 70 00
+CursorAppearance edge=FFFFFF glow=3B82F6 glowStrength=70 showLabel=true | 00 09 71 FF FF FF 3B 82 F6 46 01
+CursorAppearance edge=FF5722 glow=000000 glowStrength=0 showLabel=false | 00 09 71 FF 57 22 00 00 00 00 00

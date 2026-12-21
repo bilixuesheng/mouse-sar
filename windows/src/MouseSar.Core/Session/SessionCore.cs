@@ -21,6 +21,13 @@ public sealed class SessionOptions
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
+    /// <summary>Monotonic time for 独立光标 animations; tests use a fake clock.</summary>
+    public Func<TimeSpan> Clock { get; init; } = DefaultClock;
+
+    private static readonly System.Diagnostics.Stopwatch Stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+    private static TimeSpan DefaultClock() => Stopwatch.Elapsed;
+
     /// <summary>投屏; null when this 电脑端 cannot cast.</summary>
     public IScreenCastPort? ScreenCast { get; init; }
 }
@@ -55,6 +62,7 @@ public sealed class SessionCore
     private readonly List<DeviceConnection> _ready = [];
     private readonly List<DeviceConnection> _all = [];
     private readonly Dictionary<(int Device, int Contact), TouchPoint> _touches = [];
+    private readonly CursorField _cursors;
     private const int MaxTouchPointers = 10;
     private int _wrongCodes;
     private PairingCode _code;
@@ -64,6 +72,7 @@ public sealed class SessionCore
     {
         _desktop = desktop;
         _options = options ?? new SessionOptions();
+        _cursors = new CursorField(desktop, _options.Clock);
         _paired = [.. _options.PairedDeviceStore.Load()];
         _code = NewCode();
     }
@@ -194,6 +203,31 @@ public sealed class SessionCore
                     throw new ProtocolException("Unexpected pair request");
                 case not Handshake when device.State != DeviceState.Ready:
                     throw new ProtocolException("This device is not paired");
+                case SetCursorMode { Mode: CursorMode.Independent }:
+                    _cursors.Add(device.Id, device.Name, device.Appearance);
+                    break;
+                case SetCursorMode:
+                    _cursors.Remove(device.Id);
+                    break;
+                case CursorAppearance a:
+                    device.Appearance = a;
+                    _cursors.SetAppearance(device.Id, a);
+                    break;
+                case RelativeMove m when _cursors.Has(device.Id):
+                    _cursors.MoveBy(device.Id, m.Dx, m.Dy);
+                    break;
+                case ButtonDown d when _cursors.Has(device.Id):
+                    _cursors.Press(device.Id, d.Button);
+                    break;
+                case ButtonUp u when _cursors.Has(device.Id):
+                    _cursors.Release(device.Id, u.Button);
+                    break;
+                case Scroll sc when _cursors.Has(device.Id):
+                    _cursors.Wheel(device.Id, () => _desktop.ScrollWheel(sc.Dx, sc.Dy));
+                    break;
+                case Zoom z when _cursors.Has(device.Id):
+                    _cursors.Wheel(device.Id, () => _desktop.CtrlScrollWheel(z.Delta));
+                    break;
                 case RelativeMove m:
                     _desktop.MoveCursorBy(m.Dx, m.Dy);
                     break;
@@ -290,6 +324,8 @@ public sealed class SessionCore
             else _touches[key] = point with { Phase = TouchPhase.Move };
         }
         if (points.Count == 0) return;
+        // An 独立光标 flies to where the finger landed (the touch itself does not wait for it).
+        if (points.FirstOrDefault(p => p.Phase == TouchPhase.Down) is { } landed) _cursors.FlyTo(device.Id, landed.X, landed.Y);
         // Windows wants every contact in each frame: add the fingers that did not change.
         var changed = points.Select(p => p.PointerId).ToHashSet();
         points.AddRange(_touches.Values.Where(t => !changed.Contains(t.PointerId)));
@@ -303,6 +339,27 @@ public sealed class SessionCore
         if (mine.Count == 0) return;
         foreach (var t in mine) _touches.Remove(t.Key);
         _desktop.InjectTouch([.. mine.Select(t => t.Value with { Phase = TouchPhase.Up }), .. _touches.Values]);
+    }
+
+    /// <summary>What to draw for every 独立光标 right now (positions mid-animation included).</summary>
+    public IReadOnlyList<CursorVisual> CursorFrame()
+    {
+        lock (_lock) return _cursors.Frame();
+    }
+
+    /// <summary>
+    /// Works out the style under 独立光标 that came to rest. Call a few times a second, off the UI thread. The (slow)
+    /// inference runs outside the lock, so input is never held up by it.
+    /// </summary>
+    public void InferCursorStyles()
+    {
+        IReadOnlyList<(int DeviceId, double X, double Y)> todo;
+        lock (_lock) todo = _cursors.StylesToInfer();
+        foreach (var (deviceId, x, y) in todo)
+        {
+            var style = _desktop.InferCursorStyle((int)Math.Round(x), (int)Math.Round(y));
+            lock (_lock) _cursors.ApplyInferredStyle(deviceId, x, y, style);
+        }
     }
 
     /// <summary>
@@ -412,6 +469,7 @@ public sealed class SessionCore
             if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
             device.Casting = false;
             LiftTouches(device);
+            _cursors.Remove(device.Id);
             // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
             device.HeldKeys.Clear();
@@ -485,6 +543,9 @@ public sealed class DeviceConnection
 
     /// <summary>Keys this device pressed and has not released yet, in press order.</summary>
     internal List<int> HeldKeys { get; } = [];
+
+    /// <summary>The 独立光标 look this device asked for (kept while it is in 接管光标 too).</summary>
+    internal CursorAppearance Appearance { get; set; } = CursorAppearance.Default;
 
     /// <summary>Whether this device has a 投屏 going.</summary>
     internal bool Casting { get; set; }

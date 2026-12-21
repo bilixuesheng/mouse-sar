@@ -1,0 +1,68 @@
+using System.Runtime.InteropServices;
+using MouseSar.Core.Session;
+
+namespace MouseSar.Platform.Cursors;
+
+/// <summary>The real system cursor: where it is, moving it (瞬移点击), and which standard shape it shows.</summary>
+public static class SystemCursor
+{
+    private const uint CursorShowing = 0x1;
+    private const int SmXVirtualScreen = 76, SmYVirtualScreen = 77, SmCxVirtualScreen = 78, SmCyVirtualScreen = 79;
+
+    private static readonly (int Id, CursorStyle Style)[] StandardCursors =
+    [
+        (32512, CursorStyle.Arrow), (32513, CursorStyle.IBeam), (32514, CursorStyle.Wait), (32515, CursorStyle.Cross),
+        (32516, CursorStyle.UpArrow), (32642, CursorStyle.SizeNWSE), (32643, CursorStyle.SizeNESW), (32644, CursorStyle.SizeWE),
+        (32645, CursorStyle.SizeNS), (32646, CursorStyle.SizeAll), (32648, CursorStyle.No), (32649, CursorStyle.Hand),
+        (32650, CursorStyle.AppStarting), (32651, CursorStyle.Help), (32671, CursorStyle.Pin), (32672, CursorStyle.Person),
+    ];
+
+    /// <summary>Shared handles of the standard cursors (LoadCursor with no module returns the system's own).</summary>
+    private static readonly Lazy<Dictionary<nint, CursorStyle>> Handles = new(() =>
+        StandardCursors
+            .Select(c => (Handle: LoadCursorW(0, c.Id), c.Style))
+            .Where(c => c.Handle != 0)
+            .GroupBy(c => c.Handle)
+            .ToDictionary(g => g.Key, g => g.First().Style));
+
+    public static (int X, int Y) Position()
+    {
+        GetCursorPos(out var point);
+        return (point.X, point.Y);
+    }
+
+    public static void MoveTo(int x, int y) => SetCursorPos(x, y);
+
+    public static (int Left, int Top, int Width, int Height) VirtualScreen() => (
+        GetSystemMetrics(SmXVirtualScreen), GetSystemMetrics(SmYVirtualScreen),
+        GetSystemMetrics(SmCxVirtualScreen), GetSystemMetrics(SmCyVirtualScreen));
+
+    /// <summary>The shape on screen now: a standard one, <see cref="CursorStyle.Custom"/>, or Unknown when hidden.</summary>
+    public static CursorStyle CurrentStyle()
+    {
+        var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref info) || (info.flags & CursorShowing) == 0) return CursorStyle.Unknown;
+        return Handles.Value.TryGetValue(info.hCursor, out var style) ? style : CursorStyle.Custom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct POINT
+    {
+        public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CURSORINFO
+    {
+        public uint cbSize;
+        public uint flags;
+        public nint hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO info);
+    [DllImport("user32.dll")] private static extern nint LoadCursorW(nint instance, nint cursorName);
+}

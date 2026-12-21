@@ -12,6 +12,7 @@ using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
 using MouseSar.Platform.Cast;
+using MouseSar.Platform.Cursors;
 using QRCoder;
 using Windows.System;
 using Windows.UI.Core;
@@ -29,6 +30,8 @@ public sealed partial class MainWindow : Window
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
     private readonly CastManager _cast = new();
+    private readonly CursorOverlay _cursorOverlay;
+    private readonly System.Threading.Timer _cursorStyles;
     private readonly TrayIcon _tray;
     private readonly GlobalHotkey _hotkey;
     private Hotkey? _pendingHotkey;
@@ -48,6 +51,9 @@ public sealed partial class MainWindow : Window
             PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
             ScreenCast = _cast,
         }) { PopupsEnabled = _settings.ReceivePopups };
+        // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
+        _cursorOverlay = new CursorOverlay(_session.CursorFrame);
+        _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
         _cast.Problem += message => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = message);
         PopupsSwitch.IsOn = _settings.ReceivePopups;
 
@@ -89,6 +95,8 @@ public sealed partial class MainWindow : Window
             _broadcaster.Dispose();
             _server.Dispose();
             _cast.Dispose();
+            _cursorStyles.Dispose();
+            _cursorOverlay.Dispose();
         };
 
         _ = LoadAutostartAsync();

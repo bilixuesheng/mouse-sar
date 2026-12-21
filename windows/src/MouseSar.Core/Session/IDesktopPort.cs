@@ -2,6 +2,29 @@ using MouseSar.Core.Protocol;
 
 namespace MouseSar.Core.Session;
 
+/// <summary>The standard Windows cursor shapes (IDC_*), plus "a program's own" and "cannot tell".</summary>
+public enum CursorStyle
+{
+    Arrow,
+    IBeam,
+    Wait,
+    Cross,
+    UpArrow,
+    SizeNWSE,
+    SizeNESW,
+    SizeWE,
+    SizeNS,
+    SizeAll,
+    No,
+    Hand,
+    AppStarting,
+    Help,
+    Pin,
+    Person,
+    Custom,
+    Unknown,
+}
+
 /// <summary>One touch contact to inject, in virtual-desktop pixels.</summary>
 public sealed record TouchPoint(int PointerId, TouchPhase Phase, int X, int Y);
 
@@ -43,4 +66,22 @@ public interface IDesktopPort
     /// (plus the ones just lifted), in virtual-desktop pixels, each with a pointer id 0..9 unique across 手机端.
     /// </summary>
     void InjectTouch(IReadOnlyList<TouchPoint> points);
+
+    /// <summary>Where the system cursor is, in virtual-desktop pixels.</summary>
+    (int X, int Y) GetCursorPosition();
+
+    /// <summary>Puts the system cursor at an absolute virtual-desktop position (瞬移点击).</summary>
+    void SetCursorPosition(int x, int y);
+
+    /// <summary>The virtual desktop (all displays) in pixels: left, top, width, height.</summary>
+    (int Left, int Top, int Width, int Height) VirtualScreen();
+
+    /// <summary>The system cursor's current shape; <see cref="CursorStyle.Custom"/> when a program set its own.</summary>
+    CursorStyle GetSystemCursorStyle();
+
+    /// <summary>
+    /// The cursor the system would show at a point (UI Automation and hit testing), without moving the mouse;
+    /// <see cref="CursorStyle.Unknown"/> when it cannot tell. May take a few milliseconds.
+    /// </summary>
+    CursorStyle InferCursorStyle(int x, int y);
 }

@@ -23,6 +23,34 @@ public sealed class RecordingDesktopPort : IDesktopPort
 
     public void InjectTouch(IReadOnlyList<TouchPoint> points) => Actions.Add(new TouchInjected([.. points]));
 
+    /// <summary>Where the system cursor is; <see cref="SetCursorPosition"/> moves it, tests may too.</summary>
+    public (int X, int Y) SystemCursor { get; set; } = (100, 100);
+
+    public CursorStyle SystemCursorStyle { get; set; } = CursorStyle.Arrow;
+
+    /// <summary>What <see cref="InferCursorStyle"/> answers; records every question in <see cref="Inferred"/>.</summary>
+    public Func<int, int, CursorStyle> StyleAt { get; set; } = (_, _) => CursorStyle.Arrow;
+
+    public List<(int X, int Y)> Inferred { get; } = [];
+
+    public (int X, int Y) GetCursorPosition() => SystemCursor;
+
+    public void SetCursorPosition(int x, int y)
+    {
+        SystemCursor = (x, y);
+        Actions.Add(new CursorSetTo(x, y));
+    }
+
+    public (int Left, int Top, int Width, int Height) VirtualScreen() => (0, 0, 1920, 1080);
+
+    public CursorStyle GetSystemCursorStyle() => SystemCursorStyle;
+
+    public CursorStyle InferCursorStyle(int x, int y)
+    {
+        Inferred.Add((x, y));
+        return StyleAt(x, y);
+    }
+
     public void AskToPair(string deviceName, Action<bool> decide)
     {
         Actions.Add(new AskedToPair(deviceName));
@@ -41,6 +69,7 @@ public sealed record PopupShown(string DeviceName, PopupMessage Popup) : Desktop
 public sealed record WheelScrolled(int Dx, int Dy) : DesktopAction;
 public sealed record CtrlWheelScrolled(int Delta) : DesktopAction;
 public sealed record AskedToPair(string DeviceName) : DesktopAction;
+public sealed record CursorSetTo(int X, int Y) : DesktopAction;
 
 public sealed record TouchInjected(IReadOnlyList<TouchPoint> Points) : DesktopAction
 {

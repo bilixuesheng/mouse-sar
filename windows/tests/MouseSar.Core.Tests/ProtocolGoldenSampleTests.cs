@@ -83,6 +83,9 @@ public class ProtocolGoldenSampleTests
             "CastStarted" => new CastStarted(int.Parse(fields["displayId"]), int.Parse(fields["width"]), int.Parse(fields["height"])),
             "VideoHello" => new VideoHello(),
             "CastStopped" => new CastStopped(fields["reason"]),
+            "SetCursorMode" => new SetCursorMode(Enum.Parse<CursorMode>(fields["mode"])),
+            "CursorAppearance" => new CursorAppearance(Convert.ToInt32(fields["edge"], 16), Convert.ToInt32(fields["glow"], 16),
+                int.Parse(fields["glowStrength"]), bool.Parse(fields["showLabel"])),
             "TouchFrame" => new TouchFrame(int.Parse(fields["displayId"]), fields["contacts"].Length == 0 ? [] :
                 fields["contacts"].Split(';').Select(c =>
                 {

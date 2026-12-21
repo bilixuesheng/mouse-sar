@@ -39,6 +39,8 @@ public static class ProtocolCodec
     private const byte TypeVideoHello = 0x45;
     private const byte TypeCastStopped = 0x46;
     private const byte TypeTouchFrame = 0x60;
+    private const byte TypeSetCursorMode = 0x70;
+    private const byte TypeCursorAppearance = 0x71;
     private const int MaxTouchContacts = 10;
     private const byte WelcomeFlagPaired = 0x01;
     private const int HashLength = 32;
@@ -77,6 +79,9 @@ public static class ProtocolCodec
             CastStarted c => [TypeCastStarted, checked((byte)c.DisplayId), .. UInt16(c.Width), .. UInt16(c.Height)],
             VideoHello => [TypeVideoHello],
             CastStopped c => [TypeCastStopped, .. StrictUtf8.GetBytes(c.Reason)],
+            SetCursorMode m => [TypeSetCursorMode, (byte)m.Mode],
+            CursorAppearance a => [TypeCursorAppearance, .. Rgb(a.EdgeRgb), .. Rgb(a.GlowRgb),
+                checked((byte)Math.Clamp(a.GlowStrength, 0, 100)), a.ShowLabel ? (byte)1 : (byte)0],
             TouchFrame t => [TypeTouchFrame, checked((byte)t.DisplayId), checked((byte)t.Contacts.Count),
                 .. t.Contacts.SelectMany(c => (byte[])[checked((byte)c.Id), (byte)c.Phase, .. UInt16(c.X), .. UInt16(c.Y)])],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
@@ -146,6 +151,9 @@ public static class ProtocolCodec
             TypeVideoHello when payload.IsEmpty => new VideoHello(),
             TypeCastStopped => new CastStopped(Utf8(payload)),
             TypeTouchFrame => DecodeTouchFrame(payload),
+            TypeSetCursorMode when payload.Length == 1 && Enum.IsDefined((CursorMode)payload[0]) => new SetCursorMode((CursorMode)payload[0]),
+            TypeCursorAppearance when payload.Length == 8 && payload[6] <= 100 && (payload[7] & ~1) == 0 => new CursorAppearance(
+                payload[0] << 16 | payload[1] << 8 | payload[2], payload[3] << 16 | payload[4] << 8 | payload[5], payload[6], payload[7] == 1),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }
@@ -226,6 +234,8 @@ public static class ProtocolCodec
         return new Announce(
             BinaryPrimitives.ReadUInt16BigEndian(payload), Convert.ToHexStringLower(payload.Slice(2, HashLength)), name);
     }
+
+    private static byte[] Rgb(int rgb) => [(byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb];
 
     private static byte[] Hash(string hex)
     {

@@ -113,6 +113,25 @@ public enum TouchPhase : byte
     Up = 2,
 }
 
+/// <summary>光标模式 of the sending 手机端: <see cref="CursorMode.Takeover"/> drives the system cursor, <see cref="CursorMode.Independent"/> its own.</summary>
+public sealed record SetCursorMode(CursorMode Mode) : Message;
+
+public enum CursorMode : byte
+{
+    Takeover = 0,
+    Independent = 1,
+}
+
+/// <summary>
+/// How the sending 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, and whether its
+/// device name label shows. The fill is always black.
+/// </summary>
+public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength, bool ShowLabel) : Message
+{
+    /// <summary>Codex-like: white edge, blue glow, name label on.</summary>
+    public static readonly CursorAppearance Default = new(0xFFFFFF, 0x3B82F6, 70, true);
+}
+
 public enum DisconnectReason : byte
 {
     /// <summary>The user disconnected this one 手机端 from the main window.</summary>

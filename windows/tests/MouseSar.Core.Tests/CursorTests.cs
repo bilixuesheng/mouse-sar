@@ -1,0 +1,327 @@
+using MouseSar.Core.Pairing;
+using MouseSar.Core.Protocol;
+using MouseSar.Core.Session;
+
+namespace MouseSar.Core.Tests;
+
+/// <summary>独立光标: 瞬移点击, queueing, drags, per-frame state and style inference (fake clock).</summary>
+public class CursorTests
+{
+    private const string PhoneA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string PhoneB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private readonly RecordingDesktopPort _desktop = new();
+    private readonly SessionCore _session;
+    private TimeSpan _now = TimeSpan.FromSeconds(10);
+
+    public CursorTests() => _session = new SessionCore(_desktop, new SessionOptions
+    {
+        PairedDeviceStore = new InMemoryPairedDeviceStore([
+            new PairedDevice(PhoneA, "手机 A", DateTimeOffset.UnixEpoch),
+            new PairedDevice(PhoneB, "手机 B", DateTimeOffset.UnixEpoch),
+        ]),
+        Clock = () => _now,
+    });
+
+    private DeviceConnection Connect(string fingerprint, bool independent = true)
+    {
+        var device = _session.Accept(fingerprint);
+        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        if (independent) device.Receive(new SetCursorMode(CursorMode.Independent));
+        return device;
+    }
+
+    private void Wait(int ms) => _now += TimeSpan.FromMilliseconds(ms);
+
+    private CursorVisual Visual(DeviceConnection device) => _session.CursorFrame().Single(v => v.DeviceId == device.Id);
+
+    [Fact]
+    public void Each_independent_cursor_moves_on_its_own_without_touching_the_system_cursor()
+    {
+        var a = Connect(PhoneA);
+        var b = Connect(PhoneB);
+
+        a.Receive(new RelativeMove(50, 0));
+        b.Receive(new RelativeMove(0, -30));
+
+        Assert.Empty(_desktop.Actions);
+        Assert.Equal((150.0, 100.0), (Visual(a).X, Visual(a).Y));
+        Assert.Equal((100.0, 70.0), (Visual(b).X, Visual(b).Y));
+        Assert.Equal("手机 A", Visual(a).Label);
+    }
+
+    [Fact]
+    public void A_click_teleports_the_system_cursor_there_clicks_and_moves_it_back()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new RelativeMove(400, 200));
+        _desktop.SystemCursor = (900, 700); // the person at the PC moved their mouse meanwhile
+
+        a.Receive(new ButtonDown(MouseButton.Left));
+        a.Receive(new ButtonUp(MouseButton.Left));
+
+        Assert.Equal<DesktopAction>([
+            new CursorSetTo(500, 300), new ButtonPressed(MouseButton.Left),
+            new CursorSetTo(500, 300), new ButtonReleased(MouseButton.Left),
+            new CursorSetTo(900, 700),
+        ], _desktop.Actions);
+    }
+
+    [Fact]
+    public void A_drag_keeps_the_system_cursor_until_the_button_lifts()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new ButtonDown(MouseButton.Left));
+        a.Receive(new RelativeMove(30, 0));
+        a.Receive(new RelativeMove(30, 10));
+        a.Receive(new ButtonUp(MouseButton.Left));
+
+        Assert.Equal<DesktopAction>([
+            new CursorSetTo(100, 100), new ButtonPressed(MouseButton.Left),
+            new CursorSetTo(130, 100), new CursorSetTo(160, 110),
+            new CursorSetTo(160, 110), new ButtonReleased(MouseButton.Left),
+            new CursorSetTo(100, 100),
+        ], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Clicks_from_other_devices_wait_until_the_drag_ends_then_run_in_order()
+    {
+        var a = Connect(PhoneA);
+        var b = Connect(PhoneB);
+        b.Receive(new RelativeMove(500, 0));
+        a.Receive(new ButtonDown(MouseButton.Left));
+
+        b.Receive(new ButtonDown(MouseButton.Right));
+        b.Receive(new ButtonUp(MouseButton.Right));
+        var whileDragging = _desktop.Actions.Count;
+        a.Receive(new ButtonUp(MouseButton.Left));
+
+        Assert.Equal(2, whileDragging); // only A's teleport and press so far
+        Assert.Equal<DesktopAction>([
+            new CursorSetTo(100, 100), new ButtonPressed(MouseButton.Left),
+            new CursorSetTo(100, 100), new ButtonReleased(MouseButton.Left), new CursorSetTo(100, 100),
+            new CursorSetTo(600, 100), new ButtonPressed(MouseButton.Right),
+            new CursorSetTo(600, 100), new ButtonReleased(MouseButton.Right), new CursorSetTo(100, 100),
+        ], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Takeover_and_independent_devices_work_side_by_side()
+    {
+        var takeover = Connect(PhoneA, independent: false);
+        var independent = Connect(PhoneB);
+
+        takeover.Receive(new RelativeMove(5, 5));
+        independent.Receive(new RelativeMove(40, 0));
+        takeover.Receive(new ButtonDown(MouseButton.Left));
+        takeover.Receive(new ButtonUp(MouseButton.Left));
+
+        Assert.Equal<DesktopAction>([
+            new CursorMovedBy(5, 5), new ButtonPressed(MouseButton.Left), new ButtonReleased(MouseButton.Left),
+        ], _desktop.Actions);
+        Assert.Single(_session.CursorFrame());
+    }
+
+    [Fact]
+    public void Scrolling_happens_under_the_independent_cursor()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new RelativeMove(10, 20));
+
+        a.Receive(new Scroll(0, -120));
+
+        Assert.Equal<DesktopAction>([new CursorSetTo(110, 120), new WheelScrolled(0, -120), new CursorSetTo(100, 100)], _desktop.Actions);
+    }
+
+    [Fact]
+    public void Leaving_mid_drag_releases_the_button_and_gives_the_cursor_back()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new ButtonDown(MouseButton.Left));
+
+        a.Close();
+
+        Assert.Equal<DesktopAction>([
+            new CursorSetTo(100, 100), new ButtonPressed(MouseButton.Left), new ButtonReleased(MouseButton.Left), new CursorSetTo(100, 100),
+        ], _desktop.Actions);
+        Assert.Empty(_session.CursorFrame());
+    }
+
+    [Fact]
+    public void Switching_back_to_takeover_removes_the_cursor()
+    {
+        var a = Connect(PhoneA);
+
+        a.Receive(new SetCursorMode(CursorMode.Takeover));
+        a.Receive(new RelativeMove(3, 4));
+
+        Assert.Empty(_session.CursorFrame());
+        Assert.Equal<DesktopAction>([new CursorMovedBy(3, 4)], _desktop.Actions);
+    }
+
+    [Fact]
+    public void A_click_shrinks_the_cursor_and_springs_back()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new ButtonDown(MouseButton.Left));
+
+        var start = Visual(a).Scale;
+        Wait(110);
+        var middle = Visual(a).Scale;
+        Wait(110);
+        var end = Visual(a).Scale;
+
+        Assert.Equal(1, start, 3);
+        Assert.Equal(CursorFieldClickScale, middle, 3);
+        Assert.Equal(1, end, 3);
+    }
+
+    private const double CursorFieldClickScale = 0.78;
+
+    [Fact]
+    public void Fast_moves_blur_and_a_resting_cursor_is_sharp()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new RelativeMove(1, 0));
+        Wait(8);
+        a.Receive(new RelativeMove(40, 0));
+
+        var moving = Visual(a);
+        Wait(100);
+        var resting = Visual(a);
+
+        Assert.Equal(80, moving.BlurX, 3); // 5 px/ms over a 16 ms frame
+        Assert.Equal(0, resting.BlurX);
+    }
+
+    [Fact]
+    public void A_touch_lands_at_once_while_the_cursor_flies_there_along_a_curve_then_clicks()
+    {
+        var a = Connect(PhoneA);
+        var cast = new RecordingCast();
+        // Touch needs a cast display; use a session with one.
+        var session = new SessionCore(_desktop, new SessionOptions
+        {
+            PairedDeviceStore = new InMemoryPairedDeviceStore([new PairedDevice(PhoneA, "手机 A", DateTimeOffset.UnixEpoch)]),
+            Clock = () => _now,
+            ScreenCast = cast,
+        });
+        var device = session.Accept(PhoneA);
+        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        device.Receive(new SetCursorMode(CursorMode.Independent));
+        _desktop.Actions.Clear();
+
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 65535, 0)]));
+        var touchedAt = _desktop.Actions.Single();
+        var at0 = session.CursorFrame().Single();
+        Wait(150);
+        var halfway = session.CursorFrame().Single();
+        Wait(150);
+        var arrived = session.CursorFrame().Single();
+        Wait(110);
+        var clicking = session.CursorFrame().Single();
+
+        Assert.Equal(new TouchInjected([new TouchPoint(0, TouchPhase.Down, 1919, 0)]), touchedAt);
+        Assert.Equal((100.0, 100.0), (at0.X, at0.Y));
+        Assert.Equal(1, at0.Scale);
+        // Halfway in time is halfway along the eased path: the quadratic curve through a control point pushed
+        // sideways by a fifth of the distance, so well off the straight line (which would give y = 50).
+        Assert.Equal(1019.5, halfway.X, 1);
+        Assert.Equal(231.9, halfway.Y, 1);
+        Assert.Equal((1919.0, 0.0), (arrived.X, arrived.Y));
+        Assert.Equal(1, arrived.Scale, 3);
+        Assert.Equal(CursorFieldClickScale, clicking.Scale, 3);
+    }
+
+    [Fact]
+    public void A_resting_cursor_takes_the_inferred_style_and_falls_back_to_the_arrow()
+    {
+        var a = Connect(PhoneA);
+        _desktop.StyleAt = (x, _) => x < 200 ? CursorStyle.IBeam : CursorStyle.Custom;
+
+        a.Receive(new RelativeMove(10, 0));
+        _session.InferCursorStyles(); // still moving: not yet
+        var moving = Visual(a).Style;
+        Wait(100);
+        _session.InferCursorStyles();
+        var resting = Visual(a).Style;
+        a.Receive(new RelativeMove(300, 0));
+        Wait(100);
+        _session.InferCursorStyles();
+        var custom = Visual(a).Style;
+
+        Assert.Equal(CursorStyle.Arrow, moving);
+        Assert.Equal(CursorStyle.IBeam, resting);
+        Assert.Equal(CursorStyle.Arrow, custom);
+        Assert.Equal([(110, 100), (410, 100)], _desktop.Inferred);
+    }
+
+    [Fact]
+    public void An_unknown_spot_shows_the_arrow()
+    {
+        var a = Connect(PhoneA);
+        _desktop.StyleAt = (_, _) => CursorStyle.Unknown;
+        Wait(100);
+
+        _session.InferCursorStyles();
+
+        Assert.Equal(CursorStyle.Arrow, Visual(a).Style);
+    }
+
+    [Fact]
+    public void The_real_cursor_seen_during_a_click_corrects_the_guess()
+    {
+        var a = Connect(PhoneA);
+        _desktop.StyleAt = (_, _) => CursorStyle.IBeam;
+        Wait(100);
+        _session.InferCursorStyles();
+        _desktop.SystemCursorStyle = CursorStyle.Hand;
+
+        a.Receive(new ButtonDown(MouseButton.Left));
+        a.Receive(new ButtonUp(MouseButton.Left));
+        Wait(100);
+        _session.InferCursorStyles(); // same spot: the correction stays
+
+        Assert.Equal(CursorStyle.Hand, Visual(a).Style);
+        Assert.Single(_desktop.Inferred);
+    }
+
+    [Fact]
+    public void Appearance_follows_the_device_and_the_label_can_be_hidden()
+    {
+        var a = Connect(PhoneA);
+
+        a.Receive(new CursorAppearance(0xFF0000, 0x00FF00, 30, ShowLabel: false));
+
+        var v = Visual(a);
+        Assert.Equal((0xFF0000, 0x00FF00, 30), (v.EdgeRgb, v.GlowRgb, v.GlowStrength));
+        Assert.Null(v.Label);
+    }
+
+    [Fact]
+    public void Appearance_sent_before_switching_mode_is_kept()
+    {
+        var a = Connect(PhoneA, independent: false);
+        a.Receive(new CursorAppearance(0x112233, 0x445566, 90, ShowLabel: true));
+
+        a.Receive(new SetCursorMode(CursorMode.Independent));
+
+        Assert.Equal(0x112233, Visual(a).EdgeRgb);
+    }
+
+    [Fact]
+    public void A_new_independent_cursor_shows_the_codex_look()
+    {
+        var v = Visual(Connect(PhoneA));
+
+        Assert.Equal((0xFFFFFF, 0x3B82F6), (v.EdgeRgb, v.GlowRgb));
+        Assert.Equal(CursorStyle.Arrow, v.Style);
+    }
+
+    private sealed class RecordingCast : Cast.IScreenCastPort
+    {
+        public IReadOnlyList<Cast.CastDisplay> GetDisplays() => [new(new DisplayInfo(0, "显示器", 1920, 1080, true), 0, 0)];
+        public void StartCast(int deviceId, DisplayInfo display, StartCast request) { }
+        public void StopCast(int deviceId) { }
+    }
+}
