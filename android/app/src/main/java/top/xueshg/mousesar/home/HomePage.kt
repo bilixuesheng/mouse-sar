@@ -52,11 +52,10 @@ import top.xueshg.mousesar.ui.SectionCard
 private data class PinTarget(val name: String?, val host: String, val port: Int)
 
 /**
- * 主页: the current 电脑端 (光标模式, 弹窗消息, 悬浮窗, 断开) when connected; pairing (扫码 / PIN); 已配对 and nearby
- * 电脑端. Connects automatically, once per app start, to the most recent 已配对 电脑端 it can hear.
+ * 主页, shown while no 电脑端 is connected: pairing (扫码 / PIN), 已配对 and nearby 电脑端. Connects automatically, once per app start, to the most recent 已配对 电脑端 it can hear.
  */
 @Composable
-fun HomePage(padding: PaddingValues, openFloating: () -> Unit) {
+fun HomePage(padding: PaddingValues) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val paired by PairedPcs.get(context).all.collectAsState()
@@ -66,7 +65,6 @@ fun HomePage(padding: PaddingValues, openFloating: () -> Unit) {
     var pinTarget by remember { mutableStateOf<PinTarget?>(null) }
     var removing by remember { mutableStateOf<PairedPc?>(null) }
     val busy = state is ConnectionManager.State.Connecting
-    val connectedFingerprint = (state as? ConnectionManager.State.Connected)?.pc?.fingerprint
 
     LaunchedEffect(discovered, paired) {
         if (ConnectionManager.autoConnectTried || state != ConnectionManager.State.Idle) return@LaunchedEffect
@@ -92,9 +90,8 @@ fun HomePage(padding: PaddingValues, openFloating: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         PageTitle("Mouse SAR", "用手机控制电脑")
-        when (val s = state) {
-            is ConnectionManager.State.Connecting -> SectionCard { Text("正在连接 ${s.pcName}…", color = MaterialTheme.colorScheme.primary) }
-            else -> CurrentPcCard(openFloating)
+        (state as? ConnectionManager.State.Connecting)?.let {
+            SectionCard { Text("正在连接 ${it.pcName}…", color = MaterialTheme.colorScheme.primary) }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 6.dp)) }
 
@@ -123,16 +120,11 @@ fun HomePage(padding: PaddingValues, openFloating: () -> Unit) {
             if (paired.isEmpty()) Hint("还没有配对过电脑。")
             paired.forEach { pc ->
                 val online = discovered.firstOrNull { it.fingerprint == pc.fingerprint }
-                val current = pc.fingerprint == connectedFingerprint
                 ListRow(
                     title = pc.name,
-                    subtitle = when {
-                        current -> "正在使用"
-                        online != null -> "在线 · ${online.host} · 点按连接"
-                        else -> "不在线 · 上次 ${pc.host}"
-                    },
+                    subtitle = if (online != null) "在线 · ${online.host} · 点按连接" else "不在线 · 上次 ${pc.host}",
                     icon = MouseSarIcons.Pc,
-                    enabled = !busy && !current,
+                    enabled = !busy,
                     onClick = { run { ConnectionManager.connect(context, pc, online?.host ?: pc.host) } },
                     trailing = { TextButton(onClick = { removing = pc }, enabled = !busy) { Text("移除") } },
                 )
@@ -164,7 +156,6 @@ fun HomePage(padding: PaddingValues, openFloating: () -> Unit) {
             text = { Text("这台手机会忘记它。要让电脑端也忘记这台手机，请在电脑端主窗口里移除。") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (pc.fingerprint == connectedFingerprint) ConnectionManager.disconnect()
                     PairedPcs.get(context).remove(pc.fingerprint)
                     removing = null
                 }) { Text("移除") }

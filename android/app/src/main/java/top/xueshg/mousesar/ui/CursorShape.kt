@@ -1,22 +1,27 @@
 package top.xueshg.mousesar.ui
 
 import android.graphics.Path
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.hypot
-import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.tan
 
 /**
  * The 独立光标 arrow, the same as the PC draws it (CursorArt.Dart): the shape the user picked (black fill, thick white
- * edge, a soft concave notch) turned to Codex's angle. Corners tip, right wing, notch, bottom wing, each with how far its
- * rounding reaches along the edge before and after it. One unit across, hotspot (the tip) at the origin.
+ * edge, a soft concave notch) turned to Codex's angle. Straight edges between corners rounded to circles: tip, right
+ * wing, notch, bottom wing, and their radii. One unit across, hotspot (the tip) at the origin.
  */
 object CursorShape {
-    private val points = floatArrayOf(-0.1211f, -0.1273f, 1.1253f, 0.3885f, 0.5705f, 0.5931f, 0.337f, 1.1344f)
-    private val radii = floatArrayOf(0.3787f, 0.3893f, 0.4117f, 0.2956f, 0.0559f, 0.0637f, 0.2947f, 0.3957f)
+    private val points = floatArrayOf(-0.1247f, -0.1299f, 1.1593f, 0.4f, 0.5595f, 0.5833f, 0.3463f, 1.1708f)
+    private val radii = floatArrayOf(0.1221f, 0.1054f, 0.2101f, 0.1057f)
 
     /** Middle (centroid) of the arrow (fractions of [path]'s size). */
-    const val CENTRE_X = 0.394f
-    const val CENTRE_Y = 0.41f
+    const val CENTRE_X = 0.391f
+    const val CENTRE_Y = 0.408f
 
     /** Width of the edge stroke, centred on the outline, as a fraction of the size. */
     const val EDGE_WIDTH = 0.087f
@@ -38,22 +43,30 @@ object CursorShape {
 
     /** The dart scaled to [size] pixels tall. */
     fun path(size: Float): Path {
-        val n = points.size / 2
         val path = Path()
-        fun x(i: Int) = points[(i % n) * 2] * size
-        fun y(i: Int) = points[(i % n) * 2 + 1] * size
-        fun along(from: Int, to: Int, distance: Float): Pair<Float, Float> {
-            val (dx, dy) = x(to) - x(from) to y(to) - y(from)
-            val t = min(distance / hypot(dx, dy), 0.5f)
-            return x(from) + dx * t to y(from) + dy * t
+        val n = radii.size
+        fun direction(from: Int, to: Int): Pair<Float, Float> {
+            val dx = points[to * 2] - points[from * 2]
+            val dy = points[to * 2 + 1] - points[from * 2 + 1]
+            return dx / hypot(dx, dy) to dy / hypot(dx, dy)
         }
         for (i in 0 until n) {
-            val start = along(i, i + n - 1, radii[2 * i] * size)
-            val end = along(i, i + 1, radii[2 * i + 1] * size)
-            if (i == 0) path.moveTo(start.first, start.second) else path.lineTo(start.first, start.second)
-            path.quadTo(x(i), y(i), end.first, end.second)
+            val r = radii[i]
+            val (ux, uy) = direction(i, (i + n - 1) % n)
+            val (vx, vy) = direction(i, (i + 1) % n)
+            val half = acos((ux * vx + uy * vy).coerceIn(-1f, 1f)) / 2
+            // The circle touches both edges: its centre lies on the bisector, the arc turns by what the edges do not.
+            val bisector = hypot(ux + vx, uy + vy)
+            val cx = points[i * 2] + (ux + vx) / bisector * r / sin(half)
+            val cy = points[i * 2 + 1] + (uy + vy) / bisector * r / sin(half)
+            val reach = r / tan(half)
+            val start = atan2(points[i * 2 + 1] + uy * reach - cy, points[i * 2] + ux * reach - cx).degrees()
+            val sweep = (180f - (half * 2).degrees()) * sign(uy * vx - ux * vy)
+            path.arcTo((cx - r) * size, (cy - r) * size, (cx + r) * size, (cy + r) * size, start, sweep, i == 0)
         }
         path.close()
         return path
     }
+
+    private fun Float.degrees() = this * 180f / PI.toFloat()
 }

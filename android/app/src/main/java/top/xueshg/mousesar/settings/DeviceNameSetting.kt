@@ -60,7 +60,8 @@ private fun DeviceNameDialog(current: String, placeholder: String, onDismiss: ()
         text = {
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it.replace("\n", "").take(MAX_DEVICE_NAME) },
+                // Not through the middle of an emoji.
+                onValueChange = { text = it.replace("\n", "").take(MAX_DEVICE_NAME).dropLastWhile(Char::isHighSurrogate) },
                 singleLine = true,
                 placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 supportingText = { Text("留空就用系统名称 · ${text.length}/$MAX_DEVICE_NAME") },

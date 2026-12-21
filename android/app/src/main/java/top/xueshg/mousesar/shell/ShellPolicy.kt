@@ -24,8 +24,5 @@ enum class CursorMode(val label: String) {
     fun toggled(): CursorMode = if (this == Takeover) Independent else Takeover
 }
 
-/**
- * How opaque the liquid glass bar's tint is. Android 12+ blur what is behind the glass, so a light tint keeps it
- * glassy; Android 9–11 have no blur, so the tint has to carry the bar on its own and keep the icons readable.
- */
-fun glassTintAlpha(sdkInt: Int): Float = if (sdkInt >= 31) 0.55f else 0.9f
+/** Whether the tab bar is liquid glass: only where the system can blur (Android 12+); below, a plain tinted capsule. */
+fun hasLiquidGlass(sdkInt: Int): Boolean = sdkInt >= 31

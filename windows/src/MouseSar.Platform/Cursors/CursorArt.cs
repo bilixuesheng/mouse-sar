@@ -109,16 +109,15 @@ internal static class CursorArt
 
     /// <summary>
     /// The 独立光标 arrow: the shape the user picked (black fill, thick white edge, a soft concave notch), turned to
-    /// Codex's angle. Polygon corners — tip, right wing, notch, bottom wing — and how far each corner's rounding reaches
-    /// along the edge before it and the edge after it. One unit across, hotspot at the tip. The same numbers are in
-    /// the phone's CursorShape and the app icon.
+    /// Codex's angle. Straight edges between corners rounded to circles: tip, right wing, notch, bottom wing, and their
+    /// radii. One unit across, hotspot at the tip. The same numbers are in the phone's CursorShape and the app icon.
     /// </summary>
-    public static readonly PointF[] Dart = Pts(-0.1211, -0.1273, 1.1253, 0.3885, 0.5705, 0.5931, 0.337, 1.1344);
+    public static readonly PointF[] Dart = Pts(-0.1247, -0.1299, 1.1593, 0.4, 0.5595, 0.5833, 0.3463, 1.1708);
 
-    private static readonly float[] DartRadii = [0.3787f, 0.3893f, 0.4117f, 0.2956f, 0.0559f, 0.0637f, 0.2947f, 0.3957f];
+    private static readonly float[] DartRadii = [0.1221f, 0.1054f, 0.2101f, 0.1057f];
 
     /// <summary>Middle (centroid) of the arrow.</summary>
-    public static readonly PointF DartCentre = new(0.394f, 0.41f);
+    public static readonly PointF DartCentre = new(0.391f, 0.408f);
 
     /// <summary>Width of the edge stroke, centred on the outline, in units.</summary>
     public const float EdgeWidth = 0.087f;
@@ -131,42 +130,43 @@ internal static class CursorArt
     public static readonly PointF GlowCentre = new(DartCentre.X - 0.11f, DartCentre.Y - 0.09f);
     public const float GlowSigma = 1.74f, GlowReach = 3.6f, GlowPeak = 0.54f;
 
-    /// <summary>Halo strength (0..1) at <paramref name="distance"/> units from its centre.</summary>
-    public static float GlowFalloff(float distance)
+    /// <summary>Halo strength (0..1) by squared distance from its centre, over 0..<see cref="GlowReach"/>² units.</summary>
+    /// <remarks>A table: the painter needs this for every pixel of every frame.</remarks>
+    public static readonly float[] GlowFalloff = [.. Enumerable.Range(0, 2049).Select(i =>
     {
-        if (distance >= GlowReach) return 0;
-        var floor = MathF.Exp(-(GlowReach / GlowSigma) * (GlowReach / GlowSigma));
-        return (MathF.Exp(-(distance / GlowSigma) * (distance / GlowSigma)) - floor) / (1 - floor);
-    }
+        const double edge = GlowReach / GlowSigma * (GlowReach / GlowSigma);
+        var floor = Math.Exp(-edge);
+        return (float)((Math.Exp(-edge * i / 2048) - floor) / (1 - floor));
+    })];
 
-    /// <summary>
-    /// A closed polygon whose corners are rounded (convex or concave alike): <paramref name="radii"/> holds, per corner,
-    /// how far the rounding reaches along the edge before it and along the edge after it.
-    /// </summary>
+    /// <summary>A closed polygon whose corners are rounded to circles of the given radii (convex or concave alike).</summary>
     public static GraphicsPath RoundedPolygon(PointF[] points, float[] radii)
     {
         var path = new GraphicsPath();
-        var n = points.Length;
-        PointF Along(PointF from, PointF to, float distance)
+        for (var i = 0; i < points.Length; i++)
         {
-            var (dx, dy) = (to.X - from.X, to.Y - from.Y);
-            var length = MathF.Sqrt(dx * dx + dy * dy);
-            var t = Math.Min(distance / length, 0.5f);
-            return new PointF(from.X + dx * t, from.Y + dy * t);
-        }
-        for (var i = 0; i < n; i++)
-        {
-            var (previous, corner, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
-            var start = Along(corner, previous, radii[2 * i]);
-            var end = Along(corner, next, radii[2 * i + 1]);
-            // A quadratic curve through the corner, written as the equivalent cubic.
-            var c1 = new PointF(start.X + 2f / 3 * (corner.X - start.X), start.Y + 2f / 3 * (corner.Y - start.Y));
-            var c2 = new PointF(end.X + 2f / 3 * (corner.X - end.X), end.Y + 2f / 3 * (corner.Y - end.Y));
-            if (i > 0) path.AddLine(path.GetLastPoint(), start);
-            path.AddBezier(start, c1, c2, end);
+            var corner = points[i];
+            var (ux, uy) = Direction(corner, points[(i + points.Length - 1) % points.Length]);
+            var (vx, vy) = Direction(corner, points[(i + 1) % points.Length]);
+            var half = Math.Acos(Math.Clamp(ux * vx + uy * vy, -1, 1)) / 2;
+            // The circle touches both edges: its centre lies on the bisector, the arc turns by what the edges do not.
+            var (bx, by) = Direction(default, new PointF((float)(ux + vx), (float)(uy + vy)));
+            var away = radii[i] / Math.Sin(half);
+            var (cx, cy) = (corner.X + bx * away, corner.Y + by * away);
+            var reach = radii[i] / Math.Tan(half);
+            var start = Math.Atan2(corner.Y + uy * reach - cy, corner.X + ux * reach - cx) * 180 / Math.PI;
+            var sweep = (180 - half * 360 / Math.PI) * Math.Sign(uy * vx - ux * vy);
+            path.AddArc(R(cx - radii[i], cy - radii[i], 2 * radii[i], 2 * radii[i]), (float)start, (float)sweep);
         }
         path.CloseFigure();
         return path;
+    }
+
+    private static (double X, double Y) Direction(PointF from, PointF to)
+    {
+        var (dx, dy) = ((double)to.X - from.X, (double)to.Y - from.Y);
+        var length = Math.Sqrt(dx * dx + dy * dy);
+        return (dx / length, dy / length);
     }
 
     private static PointF[] DoubleArrow(double degrees)

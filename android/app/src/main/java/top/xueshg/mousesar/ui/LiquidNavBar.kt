@@ -1,8 +1,8 @@
 package top.xueshg.mousesar.ui
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,12 +30,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import top.xueshg.mousesar.shell.AppTab
+import top.xueshg.mousesar.shell.hasLiquidGlass
 import top.xueshg.mousesar.ui.liquid.LiquidBottomTab
 import top.xueshg.mousesar.ui.liquid.LiquidBottomTabs
 import top.xueshg.mousesar.ui.liquid.LocalLiquidTabSelected
@@ -49,16 +52,16 @@ fun AppTab.icon(): ImageVector = when (this) {
 }
 
 /**
- * False draws the bar as a plain tinted capsule without touching the glass library (screenshot tests run on a
- * renderer that has no RuntimeShader).
+ * False draws the bar as a plain tinted capsule without touching the glass library: below Android 12, where there is
+ * no blur and the page behind the glass is not redrawn (seen on Android 9: the bar keeps showing what was scrolled
+ * away), and in screenshot tests, whose renderer has no RuntimeShader.
  */
-val LocalLiquidGlass = staticCompositionLocalOf { true }
+val LocalLiquidGlass = staticCompositionLocalOf { hasLiquidGlass(Build.VERSION.SDK_INT) }
 
 /**
  * The liquid glass tab bar, the same one Ghost Downloader's Android app uses (Kyant's AndroidLiquidGlass): the page
  * behind is blurred and refracted through the capsule, the selected tab sits in a glass bubble that swells while
- * pressed and can be dragged across the bar. On Android 9–12 the library leaves out the effects the system cannot do
- * (blur needs 12, refraction 13) and the bar stays a tinted capsule.
+ * pressed and can be dragged across the bar. Refraction needs Android 13; below Android 12 the bar is a [PlainNavBar].
  */
 @Composable
 fun LiquidNavBar(
@@ -131,7 +134,7 @@ private fun PlainNavBar(tabs: List<AppTab>, selected: AppTab, onSelect: (AppTab)
                     .weight(1f)
                     .clip(CircleShape)
                     .background(if (isSelected) colors.onSurface.copy(alpha = 0.08f) else Color.Transparent)
-                    .clickable { onSelect(tab) }
+                    .selectable(isSelected, role = Role.Tab) { onSelect(tab) }
                     .padding(vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {

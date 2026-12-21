@@ -38,12 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.MainActivity
 import top.xueshg.mousesar.TouchpadScreen
@@ -128,8 +130,9 @@ fun FloatingWindow(
     }
 
     var showAlpha by remember { mutableStateOf(false) }
-    // While an edge is dragged the mode screen steps aside for a plain panel: relaying out the keys or the
-    // touchpad on every frame of the resize is what makes it stutter.
+    // While an edge is dragged a plain panel covers the mode screen, which keeps its old size until the finger lifts:
+    // laying out the keys or the touchpad again on every frame is what makes a resize stutter. It stays composed, so
+    // typed text and held modifier keys survive.
     var resizing by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize()) {
@@ -178,12 +181,15 @@ fun FloatingWindow(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
-                when {
-                    resizing -> ResizePlaceholder(rect())
-                    keyboard -> KeyboardScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), fitHeight = true)
-                    else -> TouchpadScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), compact = true)
+                Box(Modifier.fillMaxSize().holdSize(resizing)) {
+                    if (keyboard) {
+                        KeyboardScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), fitHeight = true)
+                    } else {
+                        TouchpadScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), compact = true)
+                    }
+                    ConnectionCover()
                 }
-                if (!resizing) ConnectionCover()
+                if (resizing) ResizePlaceholder(rect())
             }
         }
         ResizeGrips(
@@ -199,7 +205,17 @@ fun FloatingWindow(
     }
 }
 
-/** Stands in for the mode screen while the window is being resized: cheap to lay out, and shows the size. */
+/** While [hold] is on, the content keeps the size it had before, whatever room it is given now. */
+@Composable
+private fun Modifier.holdSize(hold: Boolean): Modifier {
+    val held = remember { arrayOfNulls<Constraints>(1) }
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(if (hold) held[0] ?: constraints else constraints.also { held[0] = it })
+        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
+    }
+}
+
+/** Covers the mode screen while the window is being resized: cheap to lay out, and shows the size. */
 @Composable
 private fun ResizePlaceholder(rect: WindowRect) {
     val density = LocalDensity.current
