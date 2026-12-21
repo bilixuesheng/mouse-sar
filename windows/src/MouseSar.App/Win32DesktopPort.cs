@@ -35,6 +35,11 @@ internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPor
     public void ShowPopup(string deviceName, PopupMessage popup) =>
         ui.TryEnqueue(() => new PopupWindow(deviceName, popup).Activate());
 
+    public void AskToPair(string deviceName, Action<bool> decide)
+    {
+        if (!ui.TryEnqueue(() => new PairingConfirmWindow(deviceName, decide).Activate())) decide(false);
+    }
+
     public void ScrollWheel(int dx, int dy)
     {
         if (dy != 0) Send(Mouse(MouseEventWheel, data: dy));

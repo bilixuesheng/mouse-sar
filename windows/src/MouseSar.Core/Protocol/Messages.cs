@@ -31,6 +31,37 @@ public sealed record Scroll(int Dx, int Dy) : Message;
 /// <summary>Zoom, equivalent to Ctrl + wheel by <c>Delta</c> wheel units. Positive zooms in.</summary>
 public sealed record Zoom(int Delta) : Message;
 
+/// <summary>
+/// 配对请求 from an unpaired 手机端. <see cref="Proof"/> is the 32-byte pairing proof as lowercase hex
+/// (see protocol/pairing-samples.txt); <see cref="DeviceName"/> is how the 电脑端 will show this 手机端.
+/// </summary>
+public sealed record PairRequest(PairMethod Method, string Proof, string DeviceName) : Message;
+
+/// <summary>The 电脑端's answer to a <see cref="PairRequest"/>.</summary>
+public sealed record PairResult(PairOutcome Result) : Message;
+
+/// <summary>The 电脑端's reply to a valid handshake: whether this 手机端 is already paired, and the 电脑端's name.</summary>
+public sealed record Welcome(bool Paired, string PcName) : Message;
+
+/// <summary>
+/// UDP 广播 announcing a running 电脑端 on the LAN. <see cref="Fingerprint"/> is its certificate's SHA-256 as
+/// lowercase hex, so a 手机端 can recognise a paired 电脑端 whatever its current IP.
+/// </summary>
+public sealed record Announce(int Port, string Fingerprint, string PcName) : Message;
+
+public enum PairMethod : byte
+{
+    QrCode = 0,
+    Pin = 1,
+}
+
+public enum PairOutcome : byte
+{
+    Accepted = 0,
+    Rejected = 1,
+    WrongCode = 2,
+}
+
 public enum MouseButton : byte
 {
     Left = 0,

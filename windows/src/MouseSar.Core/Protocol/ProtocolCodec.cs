@@ -25,6 +25,15 @@ public static class ProtocolCodec
     private const byte PopupFlagFullScreen = 0x01;
     private const byte TypeScroll = 0x05;
     private const byte TypeZoom = 0x06;
+    private const byte TypePairRequest = 0x20;
+    private const byte TypePairResult = 0x21;
+    private const byte TypeWelcome = 0x22;
+    private const byte TypeAnnounce = 0x30;
+    private const byte WelcomeFlagPaired = 0x01;
+    private const int HashLength = 32;
+
+    /// <summary>UDP port the 电脑端 sends <see cref="Announce"/> datagrams to.</summary>
+    public const int DiscoveryPort = 47801;
     private static readonly byte[] Magic = "MSAR"u8.ToArray();
 
     public static byte[] Encode(Message message)
@@ -45,6 +54,10 @@ public static class ProtocolCodec
             PopupRejected => [TypePopupRejected],
             Scroll s => [TypeScroll, .. Int16(s.Dx), .. Int16(s.Dy)],
             Zoom z => [TypeZoom, .. Int16(z.Delta)],
+            PairRequest r => [TypePairRequest, (byte)r.Method, .. Hash(r.Proof), .. Utf8WithLength(r.DeviceName)],
+            PairResult r => [TypePairResult, (byte)r.Result],
+            Welcome w => [TypeWelcome, w.Paired ? WelcomeFlagPaired : (byte)0, .. Utf8WithLength(w.PcName)],
+            Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
         if (body.Length > ushort.MaxValue) throw new ArgumentException("Message too large for one frame");
@@ -93,6 +106,11 @@ public static class ProtocolCodec
             TypeScroll when payload.Length == 4 => new Scroll(
                 BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
             TypeZoom when payload.Length == 2 => new Zoom(BinaryPrimitives.ReadInt16BigEndian(payload)),
+            TypePairRequest => DecodePairRequest(payload),
+            TypePairResult when payload.Length == 1 && Enum.IsDefined((PairOutcome)payload[0]) =>
+                new PairResult((PairOutcome)payload[0]),
+            TypeWelcome => DecodeWelcome(payload),
+            TypeAnnounce => DecodeAnnounce(payload),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }
@@ -110,12 +128,48 @@ public static class ProtocolCodec
         return new PopupMessage(title, content, fontSize, autoClose == 0 ? null : autoClose, payload[0] == PopupFlagFullScreen);
     }
 
+    private static PairRequest DecodePairRequest(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 1 + HashLength || !Enum.IsDefined((PairMethod)payload[0]))
+            throw new ProtocolException("Malformed pair request");
+        var rest = payload[(1 + HashLength)..];
+        var name = ReadUtf8WithLength(ref rest);
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed pair request");
+        return new PairRequest((PairMethod)payload[0], Convert.ToHexStringLower(payload.Slice(1, HashLength)), name);
+    }
+
+    private static Welcome DecodeWelcome(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 1 || (payload[0] & ~WelcomeFlagPaired) != 0) throw new ProtocolException("Malformed welcome");
+        var rest = payload[1..];
+        var name = ReadUtf8WithLength(ref rest);
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed welcome");
+        return new Welcome(payload[0] == WelcomeFlagPaired, name);
+    }
+
+    private static Announce DecodeAnnounce(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 2 + HashLength) throw new ProtocolException("Malformed announce");
+        var rest = payload[(2 + HashLength)..];
+        var name = ReadUtf8WithLength(ref rest);
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed announce");
+        return new Announce(
+            BinaryPrimitives.ReadUInt16BigEndian(payload), Convert.ToHexStringLower(payload.Slice(2, HashLength)), name);
+    }
+
+    private static byte[] Hash(string hex)
+    {
+        var bytes = Convert.FromHexString(hex);
+        if (bytes.Length != HashLength) throw new ArgumentException($"Expected {HashLength} bytes of hex, got {bytes.Length}");
+        return bytes;
+    }
+
     private static string ReadUtf8WithLength(ref ReadOnlySpan<byte> span)
     {
         if (span.Length < 2) throw new ProtocolException("Malformed text field");
         var length = BinaryPrimitives.ReadUInt16BigEndian(span);
         if (span.Length < 2 + length) throw new ProtocolException("Malformed text field");
-        var text = Encoding.UTF8.GetString(span.Slice(2, length));
+        var text = Utf8(span.Slice(2, length));
         span = span[(2 + length)..];
         return text;
     }

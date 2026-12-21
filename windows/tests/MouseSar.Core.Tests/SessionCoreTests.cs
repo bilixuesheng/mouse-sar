@@ -1,3 +1,4 @@
+using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 
@@ -5,14 +6,18 @@ namespace MouseSar.Core.Tests;
 
 public class SessionCoreTests
 {
+    private const string PhoneFingerprint = "1111111111111111111111111111111111111111111111111111111111111111";
     private readonly RecordingDesktopPort _desktop = new();
     private readonly SessionCore _session;
 
-    public SessionCoreTests() => _session = new SessionCore(_desktop);
-
-    private DeviceConnection ConnectedDevice()
+    public SessionCoreTests() => _session = new SessionCore(_desktop, new SessionOptions
     {
-        var device = _session.Accept();
+        PairedDeviceStore = new InMemoryPairedDeviceStore([new PairedDevice(PhoneFingerprint, "小米 14", DateTimeOffset.UnixEpoch)]),
+    });
+
+    private DeviceConnection ConnectedDevice(Action<Message>? send = null)
+    {
+        var device = _session.Accept(PhoneFingerprint, send);
         device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
         return device;
     }
@@ -109,7 +114,7 @@ public class SessionCoreTests
     [Fact]
     public void Device_counts_as_connected_from_handshake_until_closed()
     {
-        var device = _session.Accept();
+        var device = _session.Accept(PhoneFingerprint);
         Assert.Equal(0, _session.ConnectedDeviceCount);
 
         device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
@@ -122,7 +127,7 @@ public class SessionCoreTests
     [Fact]
     public void Input_before_handshake_is_rejected_without_touching_the_desktop()
     {
-        var device = _session.Accept();
+        var device = _session.Accept(PhoneFingerprint);
 
         Assert.Throws<ProtocolException>(() => device.Receive(new RelativeMove(1, 1)));
         Assert.Empty(_desktop.Actions);
@@ -131,7 +136,7 @@ public class SessionCoreTests
     [Fact]
     public void Handshake_with_unsupported_version_is_rejected()
     {
-        var device = _session.Accept();
+        var device = _session.Accept(PhoneFingerprint);
 
         Assert.Throws<ProtocolException>(() => device.Receive(new Handshake(ProtocolCodec.CurrentVersion + 1)));
         Assert.Equal(0, _session.ConnectedDeviceCount);
@@ -140,8 +145,7 @@ public class SessionCoreTests
     [Fact]
     public void Popup_message_is_shown_with_its_parameters_and_the_sending_device_name()
     {
-        var device = _session.Accept("小米 14");
-        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        var device = ConnectedDevice();
         var popup = new PopupMessage("提醒", "该开会了", 48, 10, FullScreen: true);
 
         device.Receive(popup);
@@ -153,8 +157,8 @@ public class SessionCoreTests
     public void Popup_is_rejected_back_to_the_device_when_receiving_popups_is_turned_off()
     {
         var replies = new List<Message>();
-        var device = _session.Accept("小米 14", replies.Add);
-        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        var device = ConnectedDevice(replies.Add);
+        replies.Clear();
         _session.PopupsEnabled = false;
 
         device.Receive(new PopupMessage("提醒", "该开会了", 24, null, FullScreen: false));

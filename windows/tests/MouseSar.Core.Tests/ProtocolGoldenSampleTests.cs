@@ -69,6 +69,10 @@ public class ProtocolGoldenSampleTests
             "PopupRejected" => new PopupRejected(),
             "Scroll" => new Scroll(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
             "Zoom" => new Zoom(int.Parse(fields["delta"])),
+            "PairRequest" => new PairRequest(Enum.Parse<PairMethod>(fields["method"]), fields["proof"], fields["deviceName"]),
+            "PairResult" => new PairResult(Enum.Parse<PairOutcome>(fields["result"])),
+            "Welcome" => new Welcome(bool.Parse(fields["paired"]), fields["pcName"]),
+            "Announce" => new Announce(int.Parse(fields["port"]), fields["fingerprint"], fields["pcName"]),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

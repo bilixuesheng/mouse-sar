@@ -17,6 +17,15 @@ public sealed class RecordingDesktopPort : IDesktopPort
     public void ShowPopup(string deviceName, PopupMessage popup) => Actions.Add(new PopupShown(deviceName, popup));
     public void ScrollWheel(int dx, int dy) => Actions.Add(new WheelScrolled(dx, dy));
     public void CtrlScrollWheel(int delta) => Actions.Add(new CtrlWheelScrolled(delta));
+
+    /// <summary>Answers of pending <see cref="AskToPair"/> prompts, oldest first.</summary>
+    public List<Action<bool>> PairingPrompts { get; } = [];
+
+    public void AskToPair(string deviceName, Action<bool> decide)
+    {
+        Actions.Add(new AskedToPair(deviceName));
+        PairingPrompts.Add(decide);
+    }
 }
 
 public abstract record DesktopAction;
@@ -29,3 +38,4 @@ public sealed record KeyReleased(int Key) : DesktopAction;
 public sealed record PopupShown(string DeviceName, PopupMessage Popup) : DesktopAction;
 public sealed record WheelScrolled(int Dx, int Dy) : DesktopAction;
 public sealed record CtrlWheelScrolled(int Delta) : DesktopAction;
+public sealed record AskedToPair(string DeviceName) : DesktopAction;

@@ -1,19 +1,27 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media.Imaging;
+using MouseSar.Core.Pairing;
+using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
+using QRCoder;
 
 namespace MouseSar.App;
 
 public sealed partial class MainWindow : Window
 {
-    private static readonly string SettingsPath =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar", "settings.json");
+    private static readonly string DataDir =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar");
+    private static readonly string SettingsPath = Path.Combine(DataDir, "settings.json");
 
     private readonly SessionCore _session;
+    private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Path.Combine(DataDir, "identity.pfx"));
     private readonly ControlServer _server;
+    private readonly DiscoveryBroadcaster _broadcaster;
     private readonly TrayIcon _tray;
     private readonly Autostart _autostart =
         new(new SchtasksAutostartPort(), Environment.ProcessPath!, WindowsIdentity.GetCurrent().Name);
@@ -24,7 +32,12 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 920));
-        _session = new SessionCore(new Win32DesktopPort(DispatcherQueue)) { PopupsEnabled = _settings.ReceivePopups };
+        _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
+        {
+            PcName = Environment.MachineName,
+            ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
+            PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
+        }) { PopupsEnabled = _settings.ReceivePopups };
         PopupsSwitch.IsOn = _settings.ReceivePopups;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
@@ -32,9 +45,15 @@ public sealed partial class MainWindow : Window
         _session.ConnectionsChanged += () => DispatcherQueue.TryEnqueue(ShowStatus);
         ShowStatus();
 
-        _server = new ControlServer(_session, _settings.Port);
+        _ = Task.Run(() => FirewallRule.Ensure(Environment.ProcessPath!));
+        _server = new ControlServer(_session, _identity, _settings.Port);
         try { _server.Start(); }
         catch (SocketException) { SettingsHint.Text = $"端口 {_settings.Port} 被占用，请换一个端口并重启 Mouse SAR。"; }
+        _broadcaster = new DiscoveryBroadcaster(new Announce(_settings.Port, _session.ServerFingerprint, _session.PcName));
+
+        _session.PairingCodeChanged += () => DispatcherQueue.TryEnqueue(ShowPairingCode);
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        ShowPairingCode();
 
         _tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), "Mouse SAR", ShowMainWindow, ExitApp);
         // 关闭主窗口只是缩到托盘；只有托盘菜单的“退出”真正退出。
@@ -46,7 +65,9 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
             _tray.Dispose();
+            _broadcaster.Dispose();
             _server.Dispose();
         };
 
@@ -124,6 +145,28 @@ public sealed partial class MainWindow : Window
         _settings = _settings.WithPort((int)PortBox.Value);
         _settings.Save(SettingsPath);
         SettingsHint.Text = $"已保存端口 {_settings.Port}，重启 Mouse SAR 后生效。";
+    }
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
+    {
+        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
+        ShowPairingCode();
+    });
+
+    /// <summary>Shows the current PIN and a QR code holding this 电脑端's addresses, fingerprint and pairing token.</summary>
+    private async void ShowPairingCode()
+    {
+        var code = _session.CurrentPairingCode;
+        PinText.Text = $"{code.Pin[..3]} {code.Pin[3..]}";
+        var uri = PairingUri.Format(
+            _session.PcName, DiscoveryBroadcaster.LocalNetworks().Select(a => a.Address.ToString()),
+            _settings.Port, _session.ServerFingerprint, code.Token);
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(uri, QRCodeGenerator.ECCLevel.M);
+        var png = new PngByteQRCode(data).GetGraphic(8);
+        var bitmap = new BitmapImage();
+        await bitmap.SetSourceAsync(new MemoryStream(png).AsRandomAccessStream());
+        PairingQr.Source = bitmap;
     }
 
     private void ShowStatus()

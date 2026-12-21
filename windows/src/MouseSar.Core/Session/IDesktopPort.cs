@@ -28,4 +28,10 @@ public interface IDesktopPort
 
     /// <summary>Vertical wheel scroll with Ctrl held for its duration (zoom).</summary>
     void CtrlScrollWheel(int delta);
+
+    /// <summary>
+    /// Asks the user whether the named 手机端 may pair (it entered the right PIN). Must not block: call
+    /// <paramref name="decide"/> once with the answer, from any thread.
+    /// </summary>
+    void AskToPair(string deviceName, Action<bool> decide);
 }

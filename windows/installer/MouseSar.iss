@@ -43,3 +43,5 @@ Filename: "{app}\MouseSar.exe"; Description: "{cm:LaunchProgram,Mouse SAR}"; Fla
 [UninstallRun]
 ; Remove the autostart task (SchtasksAutostartPort) so it does not point at a deleted exe.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Mouse SAR"" /F"; Flags: runhidden; RunOnceId: "DeleteAutostartTask"
+; Remove the inbound firewall rule the app adds for itself (FirewallRule.cs).
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Mouse SAR"""; Flags: runhidden; RunOnceId: "DeleteFirewallRule"

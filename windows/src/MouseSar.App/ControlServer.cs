@@ -1,13 +1,21 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 
 namespace MouseSar.App;
 
-/// <summary>Plaintext TCP control connection listener (protocol v0). Each socket becomes one DeviceConnection.</summary>
-internal sealed class ControlServer(SessionCore session, int port) : IDisposable
+/// <summary>
+/// TLS control connection listener. Both sides present self-signed certificates; the 会话核心 decides what a
+/// 手机端 may do from its certificate fingerprint. Each socket becomes one DeviceConnection.
+/// </summary>
+internal sealed class ControlServer(SessionCore session, X509Certificate2 certificate, int port) : IDisposable
 {
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
     private readonly TcpListener _listener = new(IPAddress.Any, port);
     private readonly CancellationTokenSource _cts = new();
 
@@ -25,27 +33,45 @@ internal sealed class ControlServer(SessionCore session, int port) : IDisposable
             try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
             catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException) { return; }
             client.NoDelay = true;
-            _ = Task.Run(() => Serve(client));
+            _ = Task.Run(() => ServeAsync(client));
         }
     }
 
-    private void Serve(TcpClient client)
+    private async Task ServeAsync(TcpClient client)
     {
-        var stream = client.GetStream();
-        var writeLock = new Lock();
-        var device = session.Accept(
-            (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "手机端",
-            message =>
-            {
-                lock (writeLock)
-                {
-                    try { stream.Write(ProtocolCodec.Encode(message)); }
-                    catch (Exception e) when (e is IOException or ObjectDisposedException) { }
-                }
-            });
+        using var _ = client;
+        // Any client certificate is accepted here: trust is the 会话核心's call, by fingerprint.
+        await using var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false, (_, _, _, _) => true);
         try
         {
-            while (ProtocolCodec.ReadFrame(stream) is { } message)
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            timeout.CancelAfter(HandshakeTimeout);
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ClientCertificateRequired = true,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            }, timeout.Token);
+        }
+        catch (Exception e) when (e is AuthenticationException or IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        var fingerprint = tls.RemoteCertificate is { } remote ? PairingCrypto.Fingerprint(remote.GetRawCertData()) : null;
+        var writeLock = new Lock();
+        var device = session.Accept(fingerprint, message =>
+        {
+            lock (writeLock)
+            {
+                try { tls.Write(ProtocolCodec.Encode(message)); }
+                catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+            }
+        });
+        try
+        {
+            while (ProtocolCodec.ReadFrame(tls) is { } message)
                 device.Receive(message);
         }
         catch (Exception e) when (e is IOException or ProtocolException or ObjectDisposedException or EndOfStreamException)
@@ -55,7 +81,6 @@ internal sealed class ControlServer(SessionCore session, int port) : IDisposable
         finally
         {
             device.Close();
-            client.Dispose();
         }
     }
 

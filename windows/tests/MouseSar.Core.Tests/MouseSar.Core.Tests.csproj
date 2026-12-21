@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <None Include="..\..\..\protocol\golden-samples.txt" Link="golden-samples.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\protocol\pairing-samples.txt" Link="pairing-samples.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
