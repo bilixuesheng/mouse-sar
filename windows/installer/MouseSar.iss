@@ -20,6 +20,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 UninstallDisplayIcon={app}\MouseSar.exe
+SetupIconFile=..\src\MouseSar.App\Assets\MouseSar.ico
 OutputDir={#OutputDir}
 OutputBaseFilename=MouseSar-{#AppVersion}-win-x64-setup
 Compression=lzma2

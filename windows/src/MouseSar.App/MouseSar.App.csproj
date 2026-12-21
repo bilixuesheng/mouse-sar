@@ -7,6 +7,7 @@
     <RootNamespace>MouseSar.App</RootNamespace>
     <AssemblyName>MouseSar</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\MouseSar.ico</ApplicationIcon>
     <Platforms>x64;x86;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-x86;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
@@ -21,6 +22,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="QRCoder" Version="1.10.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Also loose next to the exe: window title bars and the tray icon load it from there. -->
+    <Content Include="Assets\MouseSar.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

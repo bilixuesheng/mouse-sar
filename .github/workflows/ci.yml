@@ -38,12 +38,20 @@ jobs:
             $events | Format-List TimeCreated, Message
             throw "MouseSar.exe did not stay up (exit code $($app.ExitCode))"
           }
+          # A screenshot of the running app, kept with the build for a quick look.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
       - uses: actions/upload-artifact@v5
         with:
           name: MouseSar-windows-portable
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/screenshot.png
           if-no-files-found: error
 
   android:
