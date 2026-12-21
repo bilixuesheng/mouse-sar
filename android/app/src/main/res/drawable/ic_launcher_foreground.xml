@@ -9,8 +9,8 @@
         <path android:pathData="M312,168h248a76,76 0,0 1,76 76v520a76,76 0,0 1,-76 76h-248a76,76 0,0 1,-76 -76v-520a76,76 0,0 1,76 -76z" android:fillColor="#24FFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="44" />
         <path android:pathData="M397,222h78a11,11 0,0 1,0 22h-78a11,11 0,0 1,0 -22z" android:fillColor="#FFFFFFFF" />
         <!-- Glow: soft wide strokes behind the cursor (vector drawables have no blur). -->
-        <path android:pathData="M480,360L480,760L584,667L654,822L719,793L650,640L782,640Z" android:fillColor="#337DD3FC" android:strokeColor="#337DD3FC" android:strokeWidth="110" android:strokeLineJoin="round" />
-        <path android:pathData="M480,360L480,760L584,667L654,822L719,793L650,640L782,640Z" android:fillColor="#667DD3FC" android:strokeColor="#667DD3FC" android:strokeWidth="70" android:strokeLineJoin="round" />
-        <path android:pathData="M480,360L480,760L584,667L654,822L719,793L650,640L782,640Z" android:fillColor="#FF0B0B0F" android:strokeColor="#FFFFFFFF" android:strokeWidth="30" android:strokeLineJoin="round" />
+        <path android:pathData="M478.0,468.4 Q398.1,253.2 610.2,340.9 L812.2,424.5 Q877.9,451.7 817.5,489.3 L744.3,534.8 Q699.3,562.9 669.5,606.8 L610.3,693.8 Q578.9,740.1 559.5,687.7 Z" android:fillColor="#337DD3FC" android:strokeColor="#337DD3FC" android:strokeWidth="110" android:strokeLineJoin="round" />
+        <path android:pathData="M478.0,468.4 Q398.1,253.2 610.2,340.9 L812.2,424.5 Q877.9,451.7 817.5,489.3 L744.3,534.8 Q699.3,562.9 669.5,606.8 L610.3,693.8 Q578.9,740.1 559.5,687.7 Z" android:fillColor="#667DD3FC" android:strokeColor="#667DD3FC" android:strokeWidth="70" android:strokeLineJoin="round" />
+        <path android:pathData="M478.0,468.4 Q398.1,253.2 610.2,340.9 L812.2,424.5 Q877.9,451.7 817.5,489.3 L744.3,534.8 Q699.3,562.9 669.5,606.8 L610.3,693.8 Q578.9,740.1 559.5,687.7 Z" android:fillColor="#FF0B0B0F" android:strokeColor="#FFFFFFFF" android:strokeWidth="30" android:strokeLineJoin="round" />
     </group>
 </vector>

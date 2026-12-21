@@ -15,8 +15,8 @@ public sealed class CastManager : IScreenCastPort, IDisposable
     private readonly Dictionary<int, (Monitor Monitor, StartCast Request)> _requests = [];
     private readonly Dictionary<int, VideoSender> _senders = [];
 
-    /// <summary>Reports problems worth showing, e.g. that no encoder is available.</summary>
-    public event Action<string>? Problem;
+    /// <summary>Reports problems worth showing (a short text) and logging (the exception), e.g. that no encoder is available.</summary>
+    public event Action<string, Exception?>? Problem;
 
     public IReadOnlyList<CastDisplay> GetDisplays() => [.. Displays.Enumerate().Select(m => new CastDisplay(m.Info, m.Left, m.Top))];
 
@@ -55,7 +55,7 @@ public sealed class CastManager : IScreenCastPort, IDisposable
         {
             if (!_requests.TryGetValue(deviceId, out var request)) return;
             if (_senders.Remove(deviceId, out var old)) old.Dispose();
-            sender = new VideoSender(stream, request.Monitor, request.Request, message => Problem?.Invoke(message));
+            sender = new VideoSender(stream, request.Monitor, request.Request, (message, e) => Problem?.Invoke(message, e));
             _senders[deviceId] = sender;
         }
         // The 手机端 sends nothing on this connection: reading just tells us when it goes away.
@@ -92,19 +92,20 @@ public sealed class CastManager : IScreenCastPort, IDisposable
 internal sealed class VideoSender : IDisposable
 {
     private readonly Stream _stream;
-    private readonly Action<string> _problem;
+    private readonly Action<string, Exception?> _problem;
     private readonly BlockingCollection<VideoPacket> _queue = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Thread _writer;
     private readonly Lock _lock = new();
     private ScreenCaster? _caster;
+    private H264ParameterSets _parameterSets = new();
     private CastRateController _rate = null!;
     private Monitor _monitor;
     private StartCast _request;
     private int _generation;
     private volatile bool _ended;
 
-    public VideoSender(Stream stream, Monitor monitor, StartCast request, Action<string> problem)
+    public VideoSender(Stream stream, Monitor monitor, StartCast request, Action<string, Exception?> problem)
     {
         _stream = stream;
         _problem = problem;
@@ -138,6 +139,7 @@ internal sealed class VideoSender : IDisposable
             if (resetRate) _rate = new CastRateController(_request.BitrateKbps, _request.MaxHeight, _monitor.Height, _request.Fps, _clock.Elapsed);
             var (width, height) = CastSizing.OutputSize(_monitor.Width, _monitor.Height, maxHeight ?? _rate.MaxHeight);
             var generation = ++_generation;
+            _parameterSets = new H264ParameterSets();
             Enqueue(new VideoFormat(width, height));
             try
             {
@@ -145,23 +147,28 @@ internal sealed class VideoSender : IDisposable
                     (data, keyframe, pts) => OnEncoded(generation, data, keyframe, pts));
                 _caster.Failed += e =>
                 {
-                    _problem($"投屏出错：{e.Message}");
+                    _problem($"投屏出错：{e.Message}", e);
                     End();
                 };
             }
             catch (Exception e)
             {
-                _problem($"投屏启动失败：{e.Message}");
+                _problem($"投屏启动失败：{e.Message}", e);
                 End();
             }
         }
     }
 
-    private void OnEncoded(int generation, byte[] data, bool keyframe, long ptsMicros)
+    private void OnEncoded(int generation, byte[] encoded, bool flaggedKeyframe, long ptsMicros)
     {
         if (generation != _generation || _ended) return;
-        var decision = _rate.OnFrame(keyframe, _queue.Count, _clock.Elapsed);
         var caster = _caster;
+        // Keyframes are told by their IDR slice (encoders flag them inconsistently) and always carry SPS/PPS, so the
+        // 手机端 can start decoding from any of them.
+        if (!_parameterSets.Known && caster?.SequenceHeader is { } header) _parameterSets.Learn(header);
+        var (data, keyframe) = _parameterSets.Prepare(encoded);
+        keyframe |= flaggedKeyframe && _parameterSets.Known;
+        var decision = _rate.OnFrame(keyframe, _queue.Count, _clock.Elapsed);
         if (decision.BitrateKbps is { } kbps) caster?.SetBitrate(kbps);
         if (decision.RequestKeyframe) caster?.RequestKeyframe();
         if (decision.Send) Enqueue(new VideoFrame(keyframe, ptsMicros, data));
@@ -171,7 +178,7 @@ internal sealed class VideoSender : IDisposable
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try { if (generation == _generation) Restart(resetRate: false, height); }
-                catch (Exception e) { _problem($"投屏出错：{e.Message}"); End(); }
+                catch (Exception e) { _problem($"投屏出错：{e.Message}", e); End(); }
             });
         }
     }

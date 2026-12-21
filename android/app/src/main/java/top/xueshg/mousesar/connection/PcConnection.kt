@@ -19,7 +19,9 @@ import top.xueshg.mousesar.core.protocol.PairResult
 import top.xueshg.mousesar.core.protocol.ProtocolCodec
 import top.xueshg.mousesar.core.protocol.ProtocolException
 import top.xueshg.mousesar.core.protocol.Welcome
+import top.xueshg.mousesar.core.protocol.RelativeMove
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -85,7 +87,11 @@ class PcConnection private constructor(
         }
         scope.launch(Dispatchers.IO) {
             try {
-                for (message in outgoing) output.write(ProtocolCodec.encode(message))
+                val batch = ByteArrayOutputStream(512)
+                for (first in outgoing) {
+                    writeBatch(first, batch)
+                    output.write(batch.toByteArray())
+                }
             } catch (_: IOException) {
             } finally {
                 close()
@@ -100,6 +106,33 @@ class PcConnection private constructor(
                 close()
             }
         }
+    }
+
+    /**
+     * Everything already waiting goes out in one write (one TLS record, one system call), with consecutive cursor moves
+     * merged, so a burst of touch events never queues up behind itself.
+     */
+    private fun writeBatch(first: Message, batch: ByteArrayOutputStream) {
+        batch.reset()
+        var dx = 0
+        var dy = 0
+        fun flushMove() {
+            if (dx != 0 || dy != 0) batch.write(ProtocolCodec.encode(RelativeMove(dx, dy)))
+            dx = 0; dy = 0
+        }
+        var message: Message? = first
+        while (message != null) {
+            if (message is RelativeMove && (dx + message.dx) in Short.MIN_VALUE..Short.MAX_VALUE &&
+                (dy + message.dy) in Short.MIN_VALUE..Short.MAX_VALUE
+            ) {
+                dx += message.dx; dy += message.dy
+            } else {
+                flushMove()
+                batch.write(ProtocolCodec.encode(message))
+            }
+            message = outgoing.tryReceive().getOrNull()
+        }
+        flushMove()
     }
 
     fun send(messages: List<Message>) {

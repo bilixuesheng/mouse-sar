@@ -16,8 +16,11 @@ import kotlin.reflect.KProperty
  * 悬浮窗 service: use [AppSettings.get].
  */
 class AppSettings private constructor(prefs: SharedPreferences) {
-    /** 光标灵敏度: cursor travel per finger travel on the 触控板. */
-    var sensitivity by prefs.float("sensitivity", 1f)
+    /** 光标灵敏度 in 接管光标 (the system cursor; Windows adds its own pointer acceleration on top). */
+    var sensitivityTakeover by prefs.float("sensitivity", 1f)
+
+    /** 光标灵敏度 in 独立光标 (desktop pixels, with Mouse SAR's own acceleration). */
+    var sensitivityIndependent by prefs.float("sensitivity_independent", 1.4f)
 
     /** 自然滚动: the content follows the fingers. */
     var naturalScroll by prefs.boolean("natural_scroll", true)

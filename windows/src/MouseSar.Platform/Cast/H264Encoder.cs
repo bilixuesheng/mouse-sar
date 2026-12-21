@@ -6,6 +6,9 @@ using Vortice.MediaFoundation;
 
 namespace MouseSar.Platform.Cast;
 
+/// <summary>One frame for the encoder: an NV12 texture (GPU path) or NV12 bytes (CPU fallback), and its time (100 ns).</summary>
+internal readonly record struct EncoderInput(ID3D11Texture2D? Texture, byte[]? Nv12, long Time);
+
 /// <summary>
 /// H.264 encoding with a Media Foundation encoder: a hardware one fed straight from GPU textures when the machine has
 /// it, else Microsoft's software encoder fed from CPU copies. Low-latency settings, no B-frames, a keyframe every two
@@ -28,7 +31,9 @@ internal sealed class H264Encoder : IDisposable
     private ID3D11Texture2D? _staging;
 
     /// <param name="device">Must be multithread protected; the textures passed to <see cref="Run"/> come from it.</param>
-    public H264Encoder(ID3D11Device device, int width, int height, int fps, int bitrateKbps)
+    /// <param name="vendorId">PCI vendor of the device's adapter: only that GPU's hardware encoder can take its textures.</param>
+    /// <param name="allowHardware">False forces Microsoft's software encoder.</param>
+    public H264Encoder(ID3D11Device device, uint vendorId, int width, int height, int fps, int bitrateKbps, bool allowHardware = true)
     {
         _device = device;
         _width = width;
@@ -38,8 +43,8 @@ internal sealed class H264Encoder : IDisposable
 
         var output = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.H264 };
         var input = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.NV12 };
-        (_transform, IsHardware) = Create(HardwareFlags, input, output, hardware: true)
-            ?? Create(SyncFlags, input, output, hardware: false)
+        (_transform, IsHardware) = (allowHardware ? Create(HardwareFlags, input, output, vendorId) : null)
+            ?? Create(SyncFlags, input, output, null)
             ?? throw new NotSupportedException("这台电脑没有可用的 H.264 编码器");
 
         if (IsHardware)
@@ -101,7 +106,7 @@ internal sealed class H264Encoder : IDisposable
     /// returns null when stopping); <paramref name="output"/> receives each access unit, whether it is a keyframe, and
     /// its time in 100 ns units. Runs on the calling thread.
     /// </summary>
-    public void Run(Func<(ID3D11Texture2D Texture, long Time)?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
+    public void Run(Func<EncoderInput?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
     {
         try
         {
@@ -114,7 +119,7 @@ internal sealed class H264Encoder : IDisposable
         }
     }
 
-    private void RunAsync(Func<(ID3D11Texture2D Texture, long Time)?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
+    private void RunAsync(Func<EncoderInput?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
     {
         using var events = _transform.QueryInterface<IMFMediaEventGenerator>();
         using var registration = stop.Register(Shutdown);
@@ -123,8 +128,8 @@ internal sealed class H264Encoder : IDisposable
             using var e = events.GetEvent(0);
             if (e.EventType == MediaEventTypes.TransformNeedInput)
             {
-                if (nextFrame() is not { } frame) return;
-                using var sample = GpuSample(frame.Texture, frame.Time);
+                if (nextFrame() is not { Texture: { } texture } frame) return;
+                using var sample = GpuSample(texture, frame.Time);
                 _transform.ProcessInput(0, sample, 0);
             }
             else if (e.EventType == MediaEventTypes.TransformHaveOutput)
@@ -134,11 +139,11 @@ internal sealed class H264Encoder : IDisposable
         }
     }
 
-    private void RunSync(Func<(ID3D11Texture2D Texture, long Time)?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
+    private void RunSync(Func<EncoderInput?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested && nextFrame() is { } frame)
         {
-            using var sample = CpuSample(frame.Texture, frame.Time);
+            using var sample = frame.Nv12 is { } nv12 ? MemorySample(nv12, frame.Time) : CpuSample(frame.Texture!, frame.Time);
             _transform.ProcessInput(0, sample, 0);
             Drain(output);
         }
@@ -240,15 +245,66 @@ internal sealed class H264Encoder : IDisposable
         return sample;
     }
 
-    private static (IMFTransform, bool)? Create(int flags, RegisterTypeInfo input, RegisterTypeInfo output, bool hardware)
+    /// <summary>The first encoder that activates; for hardware ones (<paramref name="vendorId"/> set), only that GPU vendor's.</summary>
+    /// <summary>An NV12 frame already in system memory (the CPU fallback path).</summary>
+    private IMFSample MemorySample(byte[] nv12, long time)
+    {
+        var size = _width * _height * 3 / 2;
+        var sample = MediaFactory.MFCreateSample();
+        using var buffer = MediaFactory.MFCreateMemoryBuffer(size);
+        buffer.Lock(out var target, out _, out _);
+        Marshal.Copy(nv12, 0, target, size);
+        buffer.Unlock();
+        buffer.CurrentLength = size;
+        sample.AddBuffer(buffer);
+        sample.SampleTime = time;
+        sample.SampleDuration = 10_000_000 / _fps;
+        return sample;
+    }
+
+    private static (IMFTransform, bool)? Create(int flags, RegisterTypeInfo input, RegisterTypeInfo output, uint? vendorId)
     {
         using var found = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)flags, input, output);
         foreach (var activate in found)
         {
-            try { return (activate.ActivateObject<IMFTransform>(), hardware); }
+            if (vendorId is { } vendor && VendorOf(activate) is { } encoderVendor && encoderVendor != vendor) continue;
+            try { return (activate.ActivateObject<IMFTransform>(), vendorId is not null); }
             catch (SharpGenException) { /* try the next one */ }
         }
         return null;
+    }
+
+    /// <summary>The PCI vendor id from MFT_ENUM_HARDWARE_VENDOR_ID_Attribute ("VEN_10DE"), if the encoder has one.</summary>
+    private static uint? VendorOf(IMFActivate activate)
+    {
+        try
+        {
+            var text = activate.GetString(TransformAttributeKeys.MftEnumHardwareVendorIdAttribute);
+            return text.StartsWith("VEN_", StringComparison.OrdinalIgnoreCase) &&
+                uint.TryParse(text.AsSpan(4), System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : null;
+        }
+        catch (SharpGenException) { return null; }
+    }
+
+    /// <summary>Hardware vendors that have an H.264 encoder here, best first (the order Media Foundation ranks them).</summary>
+    public static IReadOnlyList<uint> HardwareVendors()
+    {
+        MediaFactory.MFStartup(true).CheckError();
+        var output = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.H264 };
+        var input = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.NV12 };
+        using var found = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)HardwareFlags, input, output);
+        return [.. found.Select(VendorOf).OfType<uint>().Distinct()];
+    }
+
+    /// <summary>SPS/PPS from the output media type, when the encoder puts them there (Annex B), else null.</summary>
+    public byte[]? SequenceHeader()
+    {
+        try
+        {
+            using var type = _transform.GetOutputCurrentType(0);
+            return type.GetBlob(MediaTypeAttributeKeys.MpegSequenceHeader);
+        }
+        catch (SharpGenException) { return null; }
     }
 
     private static ICodecAPI? TryCodecApi(IMFTransform transform)

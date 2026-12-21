@@ -190,9 +190,53 @@ public class CursorTests
         Wait(100);
         var resting = Visual(a);
 
-        Assert.Equal(80, moving.BlurX, 3); // 5 px/ms over a 16 ms frame
+        Assert.Equal(140, moving.BlurX, 3); // 5 px/ms over a 28 ms exposure, capped at 140 px
         Assert.Equal(0, resting.BlurX);
     }
+
+    [Fact]
+    public void The_cursor_leans_into_horizontal_motion_and_sways_back_upright_when_it_stops()
+    {
+        var a = Connect(PhoneA);
+        Visual(a);
+        var angles = new List<double>();
+        for (var i = 0; i < 10; i++) // moving right at 2 px/ms for 160 ms
+        {
+            Wait(16);
+            a.Receive(new RelativeMove(32, 0));
+            angles.Add(Visual(a).Angle);
+        }
+        var leaning = angles[^1];
+        var afterStop = new List<double>();
+        for (var i = 0; i < 60; i++) // then still for a second
+        {
+            Wait(16);
+            afterStop.Add(Visual(a).Angle);
+        }
+
+        Assert.InRange(leaning, 6, CursorTiltMax); // leaning clockwise, toward the motion
+        Assert.True(angles.Zip(angles.Skip(1)).Take(4).All(p => p.Second >= p.First), "builds up smoothly");
+        Assert.True(afterStop.Min() < -0.3, "sways a little past upright");
+        Assert.InRange(afterStop[^1], -0.3, 0.3); // and settles
+    }
+
+    [Fact]
+    public void Moving_left_leans_the_other_way()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new RelativeMove(500, 0)); // room to move left
+        Wait(500);
+        Visual(a);
+        for (var i = 0; i < 8; i++)
+        {
+            Wait(16);
+            a.Receive(new RelativeMove(-40, 0));
+        }
+
+        Assert.True(Visual(a).Angle < -6);
+    }
+
+    private const double CursorTiltMax = 24;
 
     [Fact]
     public void A_touch_lands_at_once_while_the_cursor_flies_there_along_a_curve_then_clicks()

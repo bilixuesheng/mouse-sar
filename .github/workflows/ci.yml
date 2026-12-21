@@ -46,12 +46,21 @@ jobs:
           $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
+      - name: Cursor sheet (what the 独立光标 looks like)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.CursorSheet -c Release -- ../dist/cursors.png 2
+      - name: Cast probe (capture, convert and encode the screen for 4 s)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.CastProbe -c Release -- ../dist/cast-probe.h264 4
       - uses: actions/upload-artifact@v5
+        if: always()
         with:
           name: MouseSar-windows-portable
           path: |
             dist/*.zip
             dist/screenshot.png
+            dist/cast-probe.h264
+            dist/cursors.png
           if-no-files-found: error
 
   android:
@@ -61,7 +70,10 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          # 17 for the app's toolchain; 21 (the last, so the default) runs Gradle, which Paparazzi needs.
+          java-version: |
+            17
+            21
       - name: Resolve Maven Central through Google's mirror (repo.maven.apache.org rate-limits runners)
         run: |
           mkdir -p ~/.gradle/init.d

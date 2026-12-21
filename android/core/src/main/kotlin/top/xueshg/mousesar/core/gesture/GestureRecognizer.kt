@@ -42,6 +42,8 @@ data class TouchEvent(val pointerId: Int, val action: TouchAction, val x: Float,
  * @param swipeStepPx three/four-finger travel (px) that commits a swipe, and between two window switches.
  * @param sensitivity 光标灵敏度: cursor travel per finger travel.
  * @param naturalScroll 自然滚动: the content follows the fingers; off, two fingers moving down scroll down.
+ * @param acceleration pointer acceleration: slow strokes move the cursor at [sensitivity], fast ones up to
+ *   (1 + acceleration) times that, for precise aiming and quick crossing alike. 0 turns it off.
  */
 class GestureRecognizer(
     private val tapSlop: Float = 24f,
@@ -52,8 +54,9 @@ class GestureRecognizer(
     private val swipeStepPx: Float = 80f,
     private val sensitivity: Float = 1f,
     private val naturalScroll: Boolean = true,
+    private val acceleration: Float = 0f,
 ) {
-    private class Finger(val downX: Float, val downY: Float, var x: Float, var y: Float)
+    private class Finger(val downX: Float, val downY: Float, var x: Float, var y: Float, var time: Long)
 
     private enum class Mode {
         /** One finger moving the cursor. */
@@ -109,7 +112,7 @@ class GestureRecognizer(
     }
 
     private fun down(event: TouchEvent): List<Message> {
-        val finger = Finger(event.x, event.y, event.x, event.y)
+        val finger = Finger(event.x, event.y, event.x, event.y, event.timeMillis)
         if (fingers.isEmpty()) {
             fingers[event.pointerId] = finger
             contactStart = event.timeMillis
@@ -147,10 +150,11 @@ class GestureRecognizer(
     private fun move(finger: Finger, event: TouchEvent): List<Message> {
         val dx = event.x - finger.x
         val dy = event.y - finger.y
-        finger.x = event.x; finger.y = event.y
+        val dt = (event.timeMillis - finger.time).coerceAtLeast(4)
+        finger.x = event.x; finger.y = event.y; finger.time = event.timeMillis
         if (hypot(finger.x - finger.downX, finger.y - finger.downY) > tapSlop) tapCancelled = true
         return when (mode) {
-            Mode.Cursor, Mode.Drag -> moveCursor(dx, dy)
+            Mode.Cursor, Mode.Drag -> moveCursor(dx, dy, hypot(dx, dy) / dt)
             Mode.TwoFinger -> {
                 mode = when {
                     abs(distance() - startDistance) > tapSlop -> Mode.Zoom
@@ -239,9 +243,12 @@ class GestureRecognizer(
         return listOf(Scroll(dx, dy))
     }
 
-    private fun moveCursor(dx: Float, dy: Float): List<Message> {
-        remainderX += dx * sensitivity
-        remainderY += dy * sensitivity
+    /** [speed] is the finger's speed in pixels per millisecond. */
+    private fun moveCursor(dx: Float, dy: Float, speed: Float): List<Message> {
+        val boost = ((speed - SLOW_SPEED) / (FAST_SPEED - SLOW_SPEED)).coerceIn(0f, 1f)
+        val gain = sensitivity * (1 + acceleration * boost)
+        remainderX += dx * gain
+        remainderY += dy * gain
         val x = remainderX.toInt()
         val y = remainderY.toInt()
         if (x == 0 && y == 0) return emptyList()
@@ -272,6 +279,10 @@ class GestureRecognizer(
 
     private companion object {
         const val WHEEL_NOTCH = 120
+
+        /** Finger speeds (px/ms) below which acceleration adds nothing, and above which it adds all it can. */
+        const val SLOW_SPEED = 0.25f
+        const val FAST_SPEED = 1.75f
         const val VK_TAB = 0x09
         const val VK_SHIFT = 0x10
         const val VK_CONTROL = 0x11

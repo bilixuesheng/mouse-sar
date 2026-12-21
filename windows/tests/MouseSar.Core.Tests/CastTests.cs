@@ -352,3 +352,54 @@ public class CastRateControllerTests
         Assert.Equal(720, rate.MaxHeight);
     }
 }
+
+public class H264ParameterSetsTests
+{
+    private static readonly byte[] Sps = [0x67, 0x64, 0x00, 0x28];
+    private static readonly byte[] Pps = [0x68, 0xEE, 0x3C];
+    private static readonly byte[] Idr = [0x65, 0x88, 0x84];
+    private static readonly byte[] Delta = [0x41, 0x9A, 0x02];
+
+    private static byte[] Au(params byte[][] nals) => [.. nals.SelectMany(n => (byte[])[0, 0, 0, 1, .. n])];
+
+    [Fact]
+    public void A_keyframe_without_parameter_sets_gets_the_last_ones_in_front()
+    {
+        var sets = new H264ParameterSets();
+        sets.Prepare(Au(Sps, Pps, Idr));
+
+        var (data, keyframe) = sets.Prepare(Au(Idr));
+
+        Assert.True(keyframe);
+        Assert.Equal(Au(Sps, Pps, Idr), data);
+    }
+
+    [Fact]
+    public void Delta_frames_pass_through_unchanged_and_are_not_keyframes()
+    {
+        var sets = new H264ParameterSets();
+        sets.Prepare(Au(Sps, Pps, Idr));
+        var delta = Au(Delta);
+
+        var (data, keyframe) = sets.Prepare(delta);
+
+        Assert.False(keyframe);
+        Assert.Same(delta, data);
+    }
+
+    [Fact]
+    public void Parameter_sets_can_come_from_the_media_type_instead()
+    {
+        var sets = new H264ParameterSets();
+        sets.Learn([0, 0, 1, .. Sps, 0, 0, 1, .. Pps]);
+
+        Assert.Equal(Au(Sps, Pps, Idr), sets.Prepare(Au(Idr)).Data);
+    }
+
+    [Fact]
+    public void Keyframes_are_found_by_their_idr_slice_whatever_flag_the_encoder_set()
+    {
+        Assert.True(new H264ParameterSets().Prepare([0, 0, 1, .. Idr]).Keyframe);
+        Assert.False(new H264ParameterSets().Prepare(Au(Sps, Pps)).Keyframe);
+    }
+}

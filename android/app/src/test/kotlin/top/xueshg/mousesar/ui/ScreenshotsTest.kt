@@ -1,0 +1,72 @@
+package top.xueshg.mousesar.ui
+
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.background
+import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.cash.paparazzi.DeviceConfig
+import app.cash.paparazzi.Paparazzi
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import org.junit.Rule
+import org.junit.Test
+import top.xueshg.mousesar.TouchpadScreen
+import top.xueshg.mousesar.home.HomePage
+import top.xueshg.mousesar.settings.SettingsPage
+import top.xueshg.mousesar.shell.AppTab
+import top.xueshg.mousesar.shell.GlassStyle
+
+/**
+ * Renders the main pages on the JVM (Paparazzi) to look at the layout without a phone. Run
+ * `./gradlew :app:recordPaparazziDebug`; images land in app/src/test/snapshots.
+ */
+class ScreenshotsTest {
+    @get:Rule
+    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_6, maxPercentDifference = 100.0)
+
+    private val page = PaddingValues(top = 32.dp, bottom = 110.dp)
+
+    @Composable
+    private fun Frame(tab: AppTab, tabs: List<AppTab>, content: @Composable () -> Unit) {
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) = Unit
+            }
+        }
+        CompositionLocalProvider(LocalGlassStyle provides GlassStyle.Translucent, LocalActivityResultRegistryOwner provides registry) {
+            MouseSarTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    content()
+                    GlassNavBar(
+                        rememberLayerBackdrop(), tabs, tab, {}, vertical = false,
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun home() = paparazzi.snapshot { Frame(AppTab.Home, listOf(AppTab.Home, AppTab.Settings)) { HomePage(page) {} } }
+
+    @Test
+    fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, AppTab.entries) { SettingsPage(page) {} } }
+
+    @Test
+    fun touchpad() = paparazzi.snapshot {
+        Frame(AppTab.Touchpad, AppTab.entries) {
+            TouchpadScreen({}, Modifier.fillMaxSize().padding(page).padding(horizontal = 14.dp, vertical = 8.dp))
+        }
+    }
+}

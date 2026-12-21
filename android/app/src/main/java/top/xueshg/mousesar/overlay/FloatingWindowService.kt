@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import top.xueshg.mousesar.MainActivity
-import top.xueshg.mousesar.MouseSarTheme
+import top.xueshg.mousesar.ui.MouseSarTheme
 import top.xueshg.mousesar.R
 import top.xueshg.mousesar.settings.AppSettings
 

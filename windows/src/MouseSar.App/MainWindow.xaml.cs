@@ -43,7 +43,11 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(480, 920));
+        SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
+        var headerIcon = Path.Combine(AppContext.BaseDirectory, "Assets", "MouseSar-256.png");
+        if (File.Exists(headerIcon)) HeaderIcon.Source = new BitmapImage(new Uri(headerIcon));
+        SizeWindow(1040, 760);
+        Root.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         AppIcon.Apply(AppWindow);
         _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
         {
@@ -55,10 +59,14 @@ public sealed partial class MainWindow : Window
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(_session.CursorFrame);
         _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
-        _cast.Problem += message => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = message);
+        _cast.Problem += (message, e) =>
+        {
+            CrashReport.Write(e, message);
+            DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{message}（详情见 {CrashReport.LogPath}）");
+        };
         PopupsSwitch.IsOn = _settings.ReceivePopups;
 
-        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
+        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
         PortBox.Value = _settings.Port;
         _session.ConnectionsChanged += () => DispatcherQueue.TryEnqueue(ShowStatus);
         ShowStatus();
@@ -103,6 +111,29 @@ public sealed partial class MainWindow : Window
         _ = LoadAutostartAsync();
         InitUpdate();
     }
+
+    /// <summary>Opens at <paramref name="width"/> x <paramref name="height"/> DIPs (scaled to the display), centred, never bigger than the work area.</summary>
+    private void SizeWindow(int width, int height)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var scale = GetDpiForWindow(hwnd) / 96.0;
+        var work = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        var w = Math.Min((int)(width * scale), work.Width * 9 / 10);
+        var h = Math.Min((int)(height * scale), work.Height * 9 / 10);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(work.X + (work.Width - w) / 2, work.Y + (work.Height - h) / 2, w, h));
+    }
+
+    /// <summary>Two columns when there is room; one (settings under devices) when the window is narrow.</summary>
+    private void Arrange(double width)
+    {
+        var narrow = width < 860;
+        Grid.SetColumn(RightPanel, narrow ? 0 : 1);
+        Grid.SetRow(RightPanel, narrow ? 2 : 1);
+        RightColumn.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
 
     private void ShowMainWindow()
     {
@@ -178,7 +209,7 @@ public sealed partial class MainWindow : Window
 
     private void OnNetworkAddressChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
     {
-        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";
+        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
         ShowPairingCode();
     });
 
@@ -201,7 +232,7 @@ public sealed partial class MainWindow : Window
     private void ShowStatus()
     {
         var devices = _session.ConnectedDevices;
-        StatusText.Text = devices.Count == 0 ? "等待手机端连接…" : $"已连接（{devices.Count} 台手机端）";
+        StatusText.Text = devices.Count == 0 ? "正在运行，等待手机端连接" : $"已连接 {devices.Count} 台手机端";
         ConnectedList.Children.Clear();
         if (devices.Count == 0) ConnectedList.Children.Add(Caption("没有手机端连接。"));
         foreach (var device in devices)
