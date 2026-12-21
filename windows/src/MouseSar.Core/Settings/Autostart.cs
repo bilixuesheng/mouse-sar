@@ -48,7 +48,14 @@ public sealed class Autostart(IAutostartPort port, string exePath, string userId
                 new XElement(ns + "Exec",
                     new XElement(ns + "Command", exePath),
                     new XElement(ns + "Arguments", LaunchArgument),
-                    new XElement(ns + "WorkingDirectory", Path.GetDirectoryName(exePath) ?? ""))));
+                    new XElement(ns + "WorkingDirectory", DirectoryOf(exePath)))));
         return task.ToString();
+    }
+
+    /// <summary>The folder part of a Windows path; done by hand so it also works when tests run on Linux.</summary>
+    private static string DirectoryOf(string path)
+    {
+        var i = path.LastIndexOfAny(['\\', '/']);
+        return i < 0 ? "" : path[..i];
     }
 }
