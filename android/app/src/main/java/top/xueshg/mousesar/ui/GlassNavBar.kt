@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,9 @@ fun AppTab.icon(): ImageVector = when (this) {
     AppTab.Settings -> MouseSarIcons.Settings
 }
 
+/** Overrides the glass style (screenshot tests run where RenderEffect does not exist). Null: by Android version. */
+val LocalGlassStyle = staticCompositionLocalOf<GlassStyle?> { null }
+
 /**
  * The floating glass capsule that switches tabs (like Ghost Downloader's): Kyant Backdrop blurs (and on Android 13+
  * refracts) whatever page is behind it. Android 9–11 have no RenderEffect, so there it is a tinted capsule and the
@@ -65,7 +69,8 @@ fun GlassNavBar(
     vertical: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val style = remember { glassStyle(Build.VERSION.SDK_INT) }
+    val override = LocalGlassStyle.current
+    val style = remember(override) { override ?: glassStyle(Build.VERSION.SDK_INT) }
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val glass = if (style == GlassStyle.Translucent) {

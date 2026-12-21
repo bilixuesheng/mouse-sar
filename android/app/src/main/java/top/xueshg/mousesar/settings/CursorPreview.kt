@@ -72,7 +72,7 @@ fun CursorPreview(edgeRgb: Int, glowRgb: Int, glowStrength: Int, label: String?,
         sim.bounds(size.width, size.height)
         drawRect(Brush.horizontalGradient(0f to Color(0xFFECEFF4), 0.5f to Color(0xFFECEFF4), 0.5f to Color(0xFF202228), 1f to Color(0xFF202228)))
         drawIntoCanvas { canvas ->
-            with(density) { drawCursor(canvas.nativeCanvas, sim, 22.dp.toPx(), 1.dp.toPx(), edgeRgb, glowRgb, glowStrength, label) }
+            with(density) { drawCursor(canvas.nativeCanvas, sim, 26.dp.toPx(), 1.dp.toPx(), edgeRgb, glowRgb, glowStrength, label) }
         }
     }
 }

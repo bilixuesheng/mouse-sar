@@ -108,16 +108,16 @@ internal static class CursorArt
         style == CursorStyle.Wait ? (R(-0.29, -0.29, 0.58, 0.58), (float)(seconds * 360 % 360)) : null;
 
     /// <summary>
-    /// The 独立光标 arrow, measured from Codex's cursor: a full rounded triangle with a clearly curved-in back. Tip (hotspot),
-    /// right point, notch, bottom point; edges one unit long at 19° and 74° below horizontal, as in
-    /// assets/icon/mouse-sar.svg and the phone's preview.
+    /// The 独立光标 arrow, fitted to the outline of Codex's cursor: polygon corners (the first one, rounded far, makes the
+    /// round top-left tip) and their radii, scaled so the shape is one unit across, hotspot at the visible tip.
+    /// The same numbers are in the phone's CursorShape and the app icon.
     /// </summary>
-    public static readonly PointF[] Dart = Pts(0, 0, 0.946, 0.326, 0.413, 0.435, 0.276, 0.961);
+    public static readonly PointF[] Dart = Pts(-0.1798, -0.1921, 1.0197, 0.3042, 0.5732, 0.5822, 0.2723, 1.0252);
 
-    private static readonly float[] DartRadii = [0.11f, 0.21f, 0.18f, 0.21f];
+    private static readonly float[] DartRadii = [0.5739f, 0.1778f, 0.1326f, 0.1398f];
 
     /// <summary>Middle of the arrow, where its halo is centred.</summary>
-    public static readonly PointF DartCentre = new(0.42f, 0.45f);
+    public static readonly PointF DartCentre = new(0.472f, 0.49f);
 
     /// <summary>A closed polygon whose corners are rounded with the given radii (convex or concave alike).</summary>
     public static GraphicsPath RoundedPolygon(PointF[] points, float[] radii)

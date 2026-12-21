@@ -14,8 +14,8 @@
   <rect x="236" y="168" width="400" height="672" rx="76" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-width="44"/>
   <rect x="386" y="222" width="100" height="22" rx="11" fill="#FFFFFF"/>
   <!-- Cursor: glow, then black body with a white edge -->
-  <path id="arrow" d="M467.7,374.4 Q455.0,330.0 498.7,345.0 L768.7,438.0 Q852.1,466.7 765.7,484.5 L702.5,497.5 Q628.5,512.8 609.4,585.9 L593.1,648.4 Q570.8,733.7 546.5,648.9 Z"
+  <path id="arrow" d="M478.0,468.4 Q398.1,253.2 610.2,340.9 L812.2,424.5 Q877.9,451.7 817.5,489.3 L744.3,534.8 Q699.3,562.9 669.5,606.8 L610.3,693.8 Q578.9,740.1 559.5,687.7 Z"
         fill="#7DD3FC" stroke="#7DD3FC" stroke-width="40" stroke-linejoin="round" filter="url(#glow)" opacity="0.9"/>
-  <path d="M467.7,374.4 Q455.0,330.0 498.7,345.0 L768.7,438.0 Q852.1,466.7 765.7,484.5 L702.5,497.5 Q628.5,512.8 609.4,585.9 L593.1,648.4 Q570.8,733.7 546.5,648.9 Z"
+  <path d="M478.0,468.4 Q398.1,253.2 610.2,340.9 L812.2,424.5 Q877.9,451.7 817.5,489.3 L744.3,534.8 Q699.3,562.9 669.5,606.8 L610.3,693.8 Q578.9,740.1 559.5,687.7 Z"
         fill="#0B0B0F" stroke="#FFFFFF" stroke-width="30" stroke-linejoin="round"/>
 </svg>

@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.paparazzi)
 }
 
 android {
@@ -68,4 +69,12 @@ dependencies {
     implementation(libs.kyant.shapes)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // Paparazzi screenshot tests (JUnit 4 rules, run on the JUnit Platform through the vintage engine).
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage)
+}
+
+// Paparazzi's renderer needs Java 21; the app itself still targets Java 17.
+tasks.withType<Test>().configureEach {
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }

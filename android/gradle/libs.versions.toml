@@ -23,8 +23,12 @@ kyant-shapes = { module = "io.github.kyant0:shapes", version.ref = "kyantShapes"
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
 zxing-android-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 
+junit4 = { module = "junit:junit", version = "4.13.2" }
+junit-vintage = { module = "org.junit.vintage:junit-vintage-engine", version.ref = "junitJupiter" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+paparazzi = { id = "app.cash.paparazzi", version = "2.0.0-alpha06" }

@@ -5,16 +5,16 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * The 独立光标 arrow, the same as the PC draws it (CursorArt.Dart), measured from Codex's cursor: a full rounded
- * triangle with a clearly curved-in back, edges one unit long, tip (the hotspot) at the origin.
+ * The 独立光标 arrow, the same as the PC draws it (CursorArt.Dart): fitted to the outline of Codex's cursor, one unit
+ * across, hotspot (the visible tip) at the origin.
  */
 object CursorShape {
-    private val points = floatArrayOf(0f, 0f, 0.946f, 0.326f, 0.413f, 0.435f, 0.276f, 0.961f)
-    private val radii = floatArrayOf(0.11f, 0.21f, 0.18f, 0.21f)
+    private val points = floatArrayOf(-0.1798f, -0.1921f, 1.0197f, 0.3042f, 0.5732f, 0.5822f, 0.2723f, 1.0252f)
+    private val radii = floatArrayOf(0.5739f, 0.1778f, 0.1326f, 0.1398f)
 
     /** Middle of the arrow, where its halo is centred (fractions of [path]'s size). */
-    const val CENTRE_X = 0.42f
-    const val CENTRE_Y = 0.45f
+    const val CENTRE_X = 0.472f
+    const val CENTRE_Y = 0.49f
 
     /** The dart scaled to [size] pixels tall. */
     fun path(size: Float): Path {
