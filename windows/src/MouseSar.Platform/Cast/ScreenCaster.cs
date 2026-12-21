@@ -19,8 +19,10 @@ public sealed class ScreenCaster : IDisposable
 
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
-    private readonly ID3D11VideoDevice _videoDevice;
-    private readonly ID3D11VideoContext _videoContext;
+    private readonly ID3D11VideoDevice? _videoDevice;
+    private readonly ID3D11VideoContext? _videoContext;
+    private readonly byte[][] _cpuRing = new byte[RingSize][];
+    private ID3D11Texture2D? _staging;
     private readonly GraphicsCaptureItem _item;
     private readonly Direct3D11CaptureFramePool _framePool;
     private readonly GraphicsCaptureSession _session;
@@ -55,23 +57,34 @@ public sealed class ScreenCaster : IDisposable
         var (adapter, vendor) = PickAdapter();
         using (adapter)
         {
-            D3D11.D3D11CreateDevice(
-                adapter, adapter is null ? DriverType.Hardware : DriverType.Unknown,
-                DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
-                [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1],
-                out ID3D11Device device, out ID3D11DeviceContext context).CheckError();
+            var driver = adapter is null ? DriverType.Hardware : DriverType.Unknown;
+            FeatureLevel[] levels = [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1];
+            if (D3D11.D3D11CreateDevice(adapter, driver, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, levels,
+                    out ID3D11Device device, out ID3D11DeviceContext context).Failure)
+            {
+                D3D11.D3D11CreateDevice(adapter, driver, DeviceCreationFlags.BgraSupport, levels, out device, out context).CheckError();
+            }
             _device = device;
             _context = context;
         }
         using (var multithread = _device.QueryInterface<ID3D11Multithread>()) multithread.SetMultithreadProtected(true);
-        _videoDevice = _device.QueryInterface<ID3D11VideoDevice>();
-        _videoContext = _context.QueryInterface<ID3D11VideoContext>();
-
-        for (var i = 0; i < RingSize; i++) _ring[i] = CreateNv12(width, height);
+        try
+        {
+            _videoDevice = _device.QueryInterface<ID3D11VideoDevice>();
+            _videoContext = _context.QueryInterface<ID3D11VideoContext>();
+            for (var i = 0; i < RingSize; i++) _ring[i] = CreateNv12(width, height);
+        }
+        catch (SharpGen.Runtime.SharpGenException)
+        {
+            // No video processor on this device: scale and convert on the CPU, encode in software.
+            _videoDevice = null;
+            _videoContext = null;
+            for (var i = 0; i < RingSize; i++) _cpuRing[i] = new byte[width * height * 3 / 2];
+        }
 
         try
         {
-            _encoder = new H264Encoder(_device, vendor, width, height, fps, bitrateKbps);
+            _encoder = new H264Encoder(_device, vendor, width, height, fps, bitrateKbps, allowHardware: _videoDevice is not null);
         }
         catch (Exception e) when (e is SharpGen.Runtime.SharpGenException or System.Runtime.InteropServices.COMException)
         {
@@ -152,6 +165,11 @@ public sealed class ScreenCaster : IDisposable
         {
             if (_stop.IsCancellationRequested) return;
             var description = texture.Description;
+            if (_videoDevice is null)
+            {
+                ConvertOnCpu(texture, description, size);
+                return;
+            }
             EnsureProcessor(((int)description.Width, (int)description.Height), size);
             // Work on our own copy: the capture pool's textures are not meant to be bound to the video processor,
             // and go back to the pool as soon as this frame is disposed.
@@ -159,10 +177,10 @@ public sealed class ScreenCaster : IDisposable
             var slot = _nextSlot;
             _nextSlot = (_nextSlot + 1) % RingSize;
             var input = _copyView!;
-            var output = _ringViews[slot] ??= _videoDevice.CreateVideoProcessorOutputView(
+            var output = _ringViews[slot] ??= _videoDevice!.CreateVideoProcessorOutputView(
                 _ring[slot], _processorEnumerator!,
                 new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
-            _videoContext.VideoProcessorBlt(_processor!, output, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = input }]);
+            _videoContext!.VideoProcessorBlt(_processor!, output, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = input }]);
             _pending = (slot, _clock.Elapsed.Ticks);
             System.Threading.Monitor.PulseAll(_frameLock);
         }
@@ -196,7 +214,9 @@ public sealed class ScreenCaster : IDisposable
             BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
         });
 
-        _processorEnumerator = _videoDevice.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription
+        var videoDevice = _videoDevice!;
+        var videoContext = _videoContext!;
+        _processorEnumerator = videoDevice.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription
         {
             InputFrameFormat = VideoFrameFormat.Progressive,
             InputWidth = (uint)input.Width,
@@ -207,8 +227,8 @@ public sealed class ScreenCaster : IDisposable
             OutputFrameRate = new Rational(60, 1),
             Usage = VideoUsage.PlaybackNormal,
         });
-        _processor = _videoDevice.CreateVideoProcessor(_processorEnumerator, 0);
-        _copyView = _videoDevice.CreateVideoProcessorInputView(_copy, _processorEnumerator, new VideoProcessorInputViewDescription
+        _processor = videoDevice.CreateVideoProcessor(_processorEnumerator, 0);
+        _copyView = videoDevice.CreateVideoProcessorInputView(_copy, _processorEnumerator, new VideoProcessorInputViewDescription
         {
             FourCC = 0,
             ViewDimension = VideoProcessorInputViewDimension.Texture2D,
@@ -216,14 +236,14 @@ public sealed class ScreenCaster : IDisposable
         var scale = Math.Min((double)_width / content.Width, (double)_height / content.Height);
         var (w, h) = ((int)(content.Width * scale), (int)(content.Height * scale));
         var target = new Vortice.RawRect((_width - w) / 2, (_height - h) / 2, (_width - w) / 2 + w, (_height - h) / 2 + h);
-        _videoContext.VideoProcessorSetStreamFrameFormat(_processor, 0, VideoFrameFormat.Progressive);
-        _videoContext.VideoProcessorSetStreamAutoProcessingMode(_processor, 0, false);
-        _videoContext.VideoProcessorSetStreamSourceRect(_processor, 0, true, new Vortice.RawRect(0, 0, content.Width, content.Height));
-        _videoContext.VideoProcessorSetStreamDestRect(_processor, 0, true, target);
-        _videoContext.VideoProcessorSetOutputTargetRect(_processor, true, new Vortice.RawRect(0, 0, _width, _height));
+        videoContext.VideoProcessorSetStreamFrameFormat(_processor, 0, VideoFrameFormat.Progressive);
+        videoContext.VideoProcessorSetStreamAutoProcessingMode(_processor, 0, false);
+        videoContext.VideoProcessorSetStreamSourceRect(_processor, 0, true, new Vortice.RawRect(0, 0, content.Width, content.Height));
+        videoContext.VideoProcessorSetStreamDestRect(_processor, 0, true, target);
+        videoContext.VideoProcessorSetOutputTargetRect(_processor, true, new Vortice.RawRect(0, 0, _width, _height));
         // Desktop pixels are full-range RGB; H.264 decoders expect BT.709 limited-range YCbCr.
-        _videoContext.VideoProcessorSetStreamColorSpace(_processor, 0, new VideoProcessorColorSpace { RGB_Range = 0 });
-        _videoContext.VideoProcessorSetOutputColorSpace(_processor, new VideoProcessorColorSpace { YCbCr_Matrix = 1, Nominal_Range = 1 });
+        videoContext.VideoProcessorSetStreamColorSpace(_processor, 0, new VideoProcessorColorSpace { RGB_Range = 0 });
+        videoContext.VideoProcessorSetOutputColorSpace(_processor, new VideoProcessorColorSpace { YCbCr_Matrix = 1, Nominal_Range = 1 });
     }
 
     private ID3D11Texture2D CreateNv12(int width, int height)
@@ -272,15 +292,53 @@ public sealed class ScreenCaster : IDisposable
         return (null, vendorOfDefault);
     }
 
+    /// <summary>CPU fallback: copies the frame to a readable texture and converts it into the next NV12 buffer.</summary>
+    private unsafe void ConvertOnCpu(ID3D11Texture2D texture, Texture2DDescription description, (int Width, int Height) content)
+    {
+        if (_staging is null || _staging.Description.Width != description.Width || _staging.Description.Height != description.Height)
+        {
+            _staging?.Dispose();
+            _staging = _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = description.Width,
+                Height = description.Height,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Staging,
+                CPUAccessFlags = CpuAccessFlags.Read,
+            });
+        }
+        _context.CopyResource(_staging, texture);
+        var mapped = _context.Map(_staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        var slot = _nextSlot;
+        _nextSlot = (_nextSlot + 1) % RingSize;
+        try
+        {
+            Nv12Converter.Convert((byte*)mapped.DataPointer, (int)mapped.RowPitch,
+                Math.Min(content.Width, (int)description.Width), Math.Min(content.Height, (int)description.Height),
+                _cpuRing[slot], _width, _height);
+        }
+        finally
+        {
+            _context.Unmap(_staging, 0);
+        }
+        _pending = (slot, _clock.Elapsed.Ticks);
+        System.Threading.Monitor.PulseAll(_frameLock);
+    }
+
     /// <summary>Blocks until a frame newer than the last one is ready; null when stopping.</summary>
-    private (ID3D11Texture2D Texture, long Time)? NextFrame()
+    private EncoderInput? NextFrame()
     {
         lock (_frameLock)
         {
             while (_pending is null && !_stop.IsCancellationRequested) System.Threading.Monitor.Wait(_frameLock, 100);
             if (_stop.IsCancellationRequested || _pending is not { } pending) return null;
             _pending = null;
-            return (_ring[pending.Slot], pending.Time);
+            return _videoDevice is null
+                ? new EncoderInput(null, (byte[])_cpuRing[pending.Slot].Clone(), pending.Time)
+                : new EncoderInput(_ring[pending.Slot], null, pending.Time);
         }
     }
 
@@ -300,9 +358,10 @@ public sealed class ScreenCaster : IDisposable
             _processor?.Dispose();
             _processorEnumerator?.Dispose();
         }
-        foreach (var texture in _ring) texture.Dispose();
-        _videoContext.Dispose();
-        _videoDevice.Dispose();
+        foreach (var texture in _ring) texture?.Dispose();
+        _staging?.Dispose();
+        _videoContext?.Dispose();
+        _videoDevice?.Dispose();
         _context.Dispose();
         _device.Dispose();
     }
