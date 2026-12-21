@@ -1,7 +1,6 @@
 package top.xueshg.mousesar.cast
 
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
@@ -106,14 +105,14 @@ private class H264Decoder(private val surface: Surface) {
 
     private fun configure(frame: VideoFrame): Boolean {
         val size = format ?: return false
-        if (!frame.keyframe) return false
+        // Start from the first access unit that carries SPS and PPS (the 电脑端 puts them on every keyframe).
         val (csd0, csd1) = H264.parameterSets(frame.data) ?: return false
         val mediaFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height).apply {
             setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
             setByteBuffer("csd-1", ByteBuffer.wrap(csd1))
             setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
             if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, size.width * size.height)
         }
         return try {
             codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {

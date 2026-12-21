@@ -46,12 +46,17 @@ jobs:
           $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
+      - name: Cast probe (capture, convert and encode the screen for 4 s)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.CastProbe -c Release -- ../dist/cast-probe.h264 4
       - uses: actions/upload-artifact@v5
+        if: always()
         with:
           name: MouseSar-windows-portable
           path: |
             dist/*.zip
             dist/screenshot.png
+            dist/cast-probe.h264
           if-no-files-found: error
 
   android:

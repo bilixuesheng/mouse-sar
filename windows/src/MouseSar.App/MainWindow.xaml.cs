@@ -55,7 +55,11 @@ public sealed partial class MainWindow : Window
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(_session.CursorFrame);
         _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
-        _cast.Problem += message => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = message);
+        _cast.Problem += (message, e) =>
+        {
+            CrashReport.Write(e, message);
+            DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{message}（详情见 {CrashReport.LogPath}）");
+        };
         PopupsSwitch.IsOn = _settings.ReceivePopups;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())}\n端口：{_settings.Port}";

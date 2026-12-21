@@ -28,7 +28,9 @@ internal sealed class H264Encoder : IDisposable
     private ID3D11Texture2D? _staging;
 
     /// <param name="device">Must be multithread protected; the textures passed to <see cref="Run"/> come from it.</param>
-    public H264Encoder(ID3D11Device device, int width, int height, int fps, int bitrateKbps)
+    /// <param name="vendorId">PCI vendor of the device's adapter: only that GPU's hardware encoder can take its textures.</param>
+    /// <param name="allowHardware">False forces Microsoft's software encoder.</param>
+    public H264Encoder(ID3D11Device device, uint vendorId, int width, int height, int fps, int bitrateKbps, bool allowHardware = true)
     {
         _device = device;
         _width = width;
@@ -38,8 +40,8 @@ internal sealed class H264Encoder : IDisposable
 
         var output = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.H264 };
         var input = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.NV12 };
-        (_transform, IsHardware) = Create(HardwareFlags, input, output, hardware: true)
-            ?? Create(SyncFlags, input, output, hardware: false)
+        (_transform, IsHardware) = (allowHardware ? Create(HardwareFlags, input, output, vendorId) : null)
+            ?? Create(SyncFlags, input, output, null)
             ?? throw new NotSupportedException("这台电脑没有可用的 H.264 编码器");
 
         if (IsHardware)
@@ -240,15 +242,50 @@ internal sealed class H264Encoder : IDisposable
         return sample;
     }
 
-    private static (IMFTransform, bool)? Create(int flags, RegisterTypeInfo input, RegisterTypeInfo output, bool hardware)
+    /// <summary>The first encoder that activates; for hardware ones (<paramref name="vendorId"/> set), only that GPU vendor's.</summary>
+    private static (IMFTransform, bool)? Create(int flags, RegisterTypeInfo input, RegisterTypeInfo output, uint? vendorId)
     {
         using var found = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)flags, input, output);
         foreach (var activate in found)
         {
-            try { return (activate.ActivateObject<IMFTransform>(), hardware); }
+            if (vendorId is { } vendor && VendorOf(activate) is { } encoderVendor && encoderVendor != vendor) continue;
+            try { return (activate.ActivateObject<IMFTransform>(), vendorId is not null); }
             catch (SharpGenException) { /* try the next one */ }
         }
         return null;
+    }
+
+    /// <summary>The PCI vendor id from MFT_ENUM_HARDWARE_VENDOR_ID_Attribute ("VEN_10DE"), if the encoder has one.</summary>
+    private static uint? VendorOf(IMFActivate activate)
+    {
+        try
+        {
+            var text = activate.GetString(TransformAttributeKeys.MftEnumHardwareVendorIdAttribute);
+            return text.StartsWith("VEN_", StringComparison.OrdinalIgnoreCase) &&
+                uint.TryParse(text.AsSpan(4), System.Globalization.NumberStyles.HexNumber, null, out var id) ? id : null;
+        }
+        catch (SharpGenException) { return null; }
+    }
+
+    /// <summary>Hardware vendors that have an H.264 encoder here, best first (the order Media Foundation ranks them).</summary>
+    public static IReadOnlyList<uint> HardwareVendors()
+    {
+        MediaFactory.MFStartup(true).CheckError();
+        var output = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.H264 };
+        var input = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = VideoFormatGuids.NV12 };
+        using var found = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)HardwareFlags, input, output);
+        return [.. found.Select(VendorOf).OfType<uint>().Distinct()];
+    }
+
+    /// <summary>SPS/PPS from the output media type, when the encoder puts them there (Annex B), else null.</summary>
+    public byte[]? SequenceHeader()
+    {
+        try
+        {
+            using var type = _transform.GetOutputCurrentType(0);
+            return type.GetBlob(MediaTypeAttributeKeys.MpegSequenceHeader);
+        }
+        catch (SharpGenException) { return null; }
     }
 
     private static ICodecAPI? TryCodecApi(IMFTransform transform)
