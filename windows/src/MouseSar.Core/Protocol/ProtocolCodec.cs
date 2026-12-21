@@ -1,0 +1,285 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace MouseSar.Core.Protocol;
+
+/// <summary>
+/// Encodes and decodes protocol frames: u16 length (big-endian, excluding itself) | u8 type | payload.
+/// The byte-level source of truth is protocol/golden-samples.txt.
+/// </summary>
+public static class ProtocolCodec
+{
+    public const int CurrentVersion = 0;
+    public const int DefaultPort = 47800;
+
+    private const byte TypeHandshake = 0x01;
+    private const byte TypeRelativeMove = 0x02;
+    private const byte TypeButtonDown = 0x03;
+    private const byte TypeButtonUp = 0x04;
+    private const byte TypeTextInput = 0x10;
+    private const byte TypeKeyDown = 0x11;
+    private const byte TypeKeyUp = 0x12;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private const byte TypePopupMessage = 0x50;
+    private const byte TypePopupRejected = 0x51;
+    private const byte PopupFlagFullScreen = 0x01;
+    private const byte TypeScroll = 0x05;
+    private const byte TypeZoom = 0x06;
+    private const byte TypeHeartbeat = 0x07;
+    private const byte TypePairRequest = 0x20;
+    private const byte TypePairResult = 0x21;
+    private const byte TypeWelcome = 0x22;
+    private const byte TypeDisconnected = 0x23;
+    private const byte TypeAnnounce = 0x30;
+    private const byte TypeDisplayList = 0x40;
+    private const byte TypeRequestDisplays = 0x41;
+    private const byte TypeStartCast = 0x42;
+    private const byte TypeStopCast = 0x43;
+    private const byte TypeCastStarted = 0x44;
+    private const byte TypeVideoHello = 0x45;
+    private const byte TypeCastStopped = 0x46;
+    private const byte TypeTouchFrame = 0x60;
+    private const byte TypeSetCursorMode = 0x70;
+    private const byte TypeCursorAppearance = 0x71;
+    private const int MaxTouchContacts = 10;
+    private const byte WelcomeFlagPaired = 0x01;
+    private const int HashLength = 32;
+
+    /// <summary>UDP port the 电脑端 sends <see cref="Announce"/> datagrams to.</summary>
+    public const int DiscoveryPort = 47801;
+    private static readonly byte[] Magic = "MSAR"u8.ToArray();
+
+    public static byte[] Encode(Message message)
+    {
+        byte[] body = message switch
+        {
+            Handshake h => [TypeHandshake, .. Magic, checked((byte)h.Version)],
+            RelativeMove m => [TypeRelativeMove, .. Int16(m.Dx), .. Int16(m.Dy)],
+            ButtonDown d => [TypeButtonDown, (byte)d.Button],
+            ButtonUp u => [TypeButtonUp, (byte)u.Button],
+            TextInput t => [TypeTextInput, .. StrictUtf8.GetBytes(t.Text)],
+            KeyDown k => [TypeKeyDown, checked((byte)k.Key)],
+            KeyUp k => [TypeKeyUp, checked((byte)k.Key)],
+            PopupMessage p => [
+                TypePopupMessage, p.FullScreen ? PopupFlagFullScreen : (byte)0,
+                .. UInt16(p.FontSize), .. UInt16(p.AutoCloseSeconds ?? 0),
+                .. Utf8WithLength(p.Title), .. Utf8WithLength(p.Content)],
+            PopupRejected => [TypePopupRejected],
+            Scroll s => [TypeScroll, .. Int16(s.Dx), .. Int16(s.Dy)],
+            Zoom z => [TypeZoom, .. Int16(z.Delta)],
+            Heartbeat => [TypeHeartbeat],
+            PairRequest r => [TypePairRequest, (byte)r.Method, .. Hash(r.Proof), .. Utf8WithLength(r.DeviceName)],
+            PairResult r => [TypePairResult, (byte)r.Result],
+            Welcome w => [TypeWelcome, w.Paired ? WelcomeFlagPaired : (byte)0, .. Utf8WithLength(w.PcName)],
+            Disconnected d => [TypeDisconnected, (byte)d.Reason],
+            DisplayList l => [TypeDisplayList, checked((byte)l.Displays.Count), .. l.Displays.SelectMany(EncodeDisplay)],
+            RequestDisplays => [TypeRequestDisplays],
+            StartCast c => [TypeStartCast, checked((byte)c.DisplayId), .. UInt16(c.MaxHeight), .. UInt16(c.BitrateKbps), checked((byte)c.Fps)],
+            StopCast => [TypeStopCast],
+            CastStarted c => [TypeCastStarted, checked((byte)c.DisplayId), .. UInt16(c.Width), .. UInt16(c.Height)],
+            VideoHello => [TypeVideoHello],
+            CastStopped c => [TypeCastStopped, .. StrictUtf8.GetBytes(c.Reason)],
+            SetCursorMode m => [TypeSetCursorMode, (byte)m.Mode],
+            CursorAppearance a => [TypeCursorAppearance, .. Rgb(a.EdgeRgb), .. Rgb(a.GlowRgb),
+                checked((byte)Math.Clamp(a.GlowStrength, 0, 100)), a.ShowLabel ? (byte)1 : (byte)0],
+            TouchFrame t => [TypeTouchFrame, checked((byte)t.DisplayId), checked((byte)t.Contacts.Count),
+                .. t.Contacts.SelectMany(c => (byte[])[checked((byte)c.Id), (byte)c.Phase, .. UInt16(c.X), .. UInt16(c.Y)])],
+            Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
+            _ => throw new ArgumentException($"Unsupported message {message}"),
+        };
+        if (body.Length > ushort.MaxValue) throw new ArgumentException("Message too large for one frame");
+        var frame = new byte[body.Length + 2];
+        BinaryPrimitives.WriteUInt16BigEndian(frame, (ushort)body.Length);
+        body.CopyTo(frame, 2);
+        return frame;
+    }
+
+    /// <summary>Decodes one complete frame, including its length prefix.</summary>
+    public static Message Decode(ReadOnlySpan<byte> frame)
+    {
+        if (frame.Length < 3 || BinaryPrimitives.ReadUInt16BigEndian(frame) != frame.Length - 2)
+            throw new ProtocolException("Frame length does not match its prefix");
+        return DecodeBody(frame[2..]);
+    }
+
+    /// <summary>Reads the next frame from a stream; returns null when the stream ends cleanly between frames.</summary>
+    public static Message? ReadFrame(Stream stream)
+    {
+        Span<byte> prefix = stackalloc byte[2];
+        var first = stream.ReadAtLeast(prefix, 2, throwOnEndOfStream: false);
+        if (first == 0) return null;
+        if (first < 2) throw new ProtocolException("Stream ended inside a frame");
+        var body = new byte[BinaryPrimitives.ReadUInt16BigEndian(prefix)];
+        stream.ReadExactly(body);
+        return DecodeBody(body);
+    }
+
+    private static Message DecodeBody(ReadOnlySpan<byte> body)
+    {
+        if (body.IsEmpty) throw new ProtocolException("Empty frame");
+        var payload = body[1..];
+        return body[0] switch
+        {
+            TypeHandshake when payload.Length == 5 && payload[..4].SequenceEqual(Magic) => new Handshake(payload[4]),
+            TypeRelativeMove when payload.Length == 4 => new RelativeMove(
+                BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
+            TypeButtonDown when payload.Length == 1 => new ButtonDown(Button(payload[0])),
+            TypeButtonUp when payload.Length == 1 => new ButtonUp(Button(payload[0])),
+            TypeTextInput => new TextInput(Utf8(payload)),
+            TypeKeyDown when payload.Length == 1 => new KeyDown(payload[0]),
+            TypeKeyUp when payload.Length == 1 => new KeyUp(payload[0]),
+            TypePopupMessage => DecodePopup(payload),
+            TypePopupRejected when payload.IsEmpty => new PopupRejected(),
+            TypeScroll when payload.Length == 4 => new Scroll(
+                BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
+            TypeZoom when payload.Length == 2 => new Zoom(BinaryPrimitives.ReadInt16BigEndian(payload)),
+            TypeHeartbeat when payload.IsEmpty => new Heartbeat(),
+            TypePairRequest => DecodePairRequest(payload),
+            TypePairResult when payload.Length == 1 && Enum.IsDefined((PairOutcome)payload[0]) =>
+                new PairResult((PairOutcome)payload[0]),
+            TypeWelcome => DecodeWelcome(payload),
+            TypeDisconnected when payload.Length == 1 && Enum.IsDefined((DisconnectReason)payload[0]) =>
+                new Disconnected((DisconnectReason)payload[0]),
+            TypeAnnounce => DecodeAnnounce(payload),
+            TypeDisplayList => DecodeDisplayList(payload),
+            TypeRequestDisplays when payload.IsEmpty => new RequestDisplays(),
+            TypeStartCast when payload.Length == 6 => new StartCast(
+                payload[0], BinaryPrimitives.ReadUInt16BigEndian(payload[1..]), BinaryPrimitives.ReadUInt16BigEndian(payload[3..]), payload[5]),
+            TypeStopCast when payload.IsEmpty => new StopCast(),
+            TypeCastStarted when payload.Length == 5 => new CastStarted(
+                payload[0], BinaryPrimitives.ReadUInt16BigEndian(payload[1..]), BinaryPrimitives.ReadUInt16BigEndian(payload[3..])),
+            TypeVideoHello when payload.IsEmpty => new VideoHello(),
+            TypeCastStopped => new CastStopped(Utf8(payload)),
+            TypeTouchFrame => DecodeTouchFrame(payload),
+            TypeSetCursorMode when payload.Length == 1 && Enum.IsDefined((CursorMode)payload[0]) => new SetCursorMode((CursorMode)payload[0]),
+            TypeCursorAppearance when payload.Length == 8 && payload[6] <= 100 && (payload[7] & ~1) == 0 => new CursorAppearance(
+                payload[0] << 16 | payload[1] << 8 | payload[2], payload[3] << 16 | payload[4] << 8 | payload[5], payload[6], payload[7] == 1),
+            _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
+        };
+    }
+
+    private static PopupMessage DecodePopup(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 5 || (payload[0] & ~PopupFlagFullScreen) != 0)
+            throw new ProtocolException("Malformed popup message");
+        var fontSize = BinaryPrimitives.ReadUInt16BigEndian(payload[1..]);
+        var autoClose = BinaryPrimitives.ReadUInt16BigEndian(payload[3..]);
+        var rest = payload[5..];
+        var title = ReadUtf8WithLength(ref rest);
+        var content = ReadUtf8WithLength(ref rest);
+        if (fontSize == 0 || !rest.IsEmpty) throw new ProtocolException("Malformed popup message");
+        return new PopupMessage(title, content, fontSize, autoClose == 0 ? null : autoClose, payload[0] == PopupFlagFullScreen);
+    }
+
+    private static PairRequest DecodePairRequest(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 1 + HashLength || !Enum.IsDefined((PairMethod)payload[0]))
+            throw new ProtocolException("Malformed pair request");
+        var rest = payload[(1 + HashLength)..];
+        var name = ReadUtf8WithLength(ref rest);
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed pair request");
+        return new PairRequest((PairMethod)payload[0], Convert.ToHexStringLower(payload.Slice(1, HashLength)), name);
+    }
+
+    private static byte[] EncodeDisplay(DisplayInfo d) =>
+        [checked((byte)d.Id), .. UInt16(d.Width), .. UInt16(d.Height), d.Primary ? (byte)1 : (byte)0, .. Utf8WithLength(d.Name)];
+
+    private static DisplayList DecodeDisplayList(ReadOnlySpan<byte> payload)
+    {
+        if (payload.IsEmpty) throw new ProtocolException("Malformed display list");
+        var count = payload[0];
+        var rest = payload[1..];
+        var displays = new List<DisplayInfo>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (rest.Length < 6 || (rest[5] & ~1) != 0) throw new ProtocolException("Malformed display list");
+            var (id, width, height, primary) = (rest[0], BinaryPrimitives.ReadUInt16BigEndian(rest[1..]),
+                BinaryPrimitives.ReadUInt16BigEndian(rest[3..]), rest[5] == 1);
+            rest = rest[6..];
+            displays.Add(new DisplayInfo(id, ReadUtf8WithLength(ref rest), width, height, primary));
+        }
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed display list");
+        return new DisplayList(displays);
+    }
+
+    private static TouchFrame DecodeTouchFrame(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 2 || payload[1] > MaxTouchContacts || payload.Length != 2 + payload[1] * 6)
+            throw new ProtocolException("Malformed touch frame");
+        var contacts = new List<TouchContact>(payload[1]);
+        for (var i = 0; i < payload[1]; i++)
+        {
+            var c = payload.Slice(2 + i * 6, 6);
+            if (c[0] >= MaxTouchContacts || !Enum.IsDefined((TouchPhase)c[1])) throw new ProtocolException("Malformed touch contact");
+            contacts.Add(new TouchContact(c[0], (TouchPhase)c[1], BinaryPrimitives.ReadUInt16BigEndian(c[2..]), BinaryPrimitives.ReadUInt16BigEndian(c[4..])));
+        }
+        return new TouchFrame(payload[0], contacts);
+    }
+
+    private static Welcome DecodeWelcome(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 1 || (payload[0] & ~WelcomeFlagPaired) != 0) throw new ProtocolException("Malformed welcome");
+        var rest = payload[1..];
+        var name = ReadUtf8WithLength(ref rest);
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed welcome");
+        return new Welcome(payload[0] == WelcomeFlagPaired, name);
+    }
+
+    private static Announce DecodeAnnounce(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 2 + HashLength) throw new ProtocolException("Malformed announce");
+        var rest = payload[(2 + HashLength)..];
+        var name = ReadUtf8WithLength(ref rest);
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed announce");
+        return new Announce(
+            BinaryPrimitives.ReadUInt16BigEndian(payload), Convert.ToHexStringLower(payload.Slice(2, HashLength)), name);
+    }
+
+    private static byte[] Rgb(int rgb) => [(byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb];
+
+    private static byte[] Hash(string hex)
+    {
+        var bytes = Convert.FromHexString(hex);
+        if (bytes.Length != HashLength) throw new ArgumentException($"Expected {HashLength} bytes of hex, got {bytes.Length}");
+        return bytes;
+    }
+
+    private static string ReadUtf8WithLength(ref ReadOnlySpan<byte> span)
+    {
+        if (span.Length < 2) throw new ProtocolException("Malformed text field");
+        var length = BinaryPrimitives.ReadUInt16BigEndian(span);
+        if (span.Length < 2 + length) throw new ProtocolException("Malformed text field");
+        var text = Utf8(span.Slice(2, length));
+        span = span[(2 + length)..];
+        return text;
+    }
+
+    private static byte[] Utf8WithLength(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        return [.. UInt16(bytes.Length), .. bytes];
+    }
+
+    private static byte[] UInt16(int value)
+    {
+        var bytes = new byte[2];
+        BinaryPrimitives.WriteUInt16BigEndian(bytes, checked((ushort)value));
+        return bytes;
+    }
+
+    private static MouseButton Button(byte value) =>
+        Enum.IsDefined((MouseButton)value) ? (MouseButton)value : throw new ProtocolException($"Unknown button {value}");
+
+    private static string Utf8(ReadOnlySpan<byte> bytes)
+    {
+        try { return StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { throw new ProtocolException("Text is not valid UTF-8"); }
+    }
+
+    private static byte[] Int16(int value)
+    {
+        var bytes = new byte[2];
+        BinaryPrimitives.WriteInt16BigEndian(bytes, checked((short)value));
+        return bytes;
+    }
+}

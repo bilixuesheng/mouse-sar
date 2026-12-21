@@ -1,0 +1,64 @@
+# Builds and tests both ends on every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Test core
+        working-directory: windows
+        run: dotnet test tests/MouseSar.Core.Tests
+      - name: Build portable app (x64)
+        shell: pwsh
+        run: ./scripts/release/build-windows.ps1 -Version 0.1.0 -OutDir dist -SkipInstaller
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MouseSar-windows-portable
+          path: dist/*.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Resolve Maven Central through Google's mirror (repo.maven.apache.org rate-limits runners)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          beforeSettings { settings ->
+              def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = mirror }
+              settings.dependencyResolutionManagement.repositories.maven { url = mirror }
+          }
+          GRADLE
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Test and build debug APK
+        working-directory: android
+        run: ./gradlew test assembleDebug
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MouseSar-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s scripts/release

@@ -1,0 +1,107 @@
+package top.xueshg.mousesar.core.protocol
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import java.io.ByteArrayInputStream
+import java.io.File
+
+/** Every line of protocol/golden-samples.txt must encode to its bytes and decode back. */
+class ProtocolGoldenSampleTest {
+    private val samples: List<Pair<String, String>> =
+        File(System.getProperty("mousesar.goldenSamples")).readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { line -> line.split("|").let { it[0].trim() to it[1].trim() } }
+
+    @TestFactory
+    fun `encodes message to golden bytes`() = samples.map { (message, hex) ->
+        DynamicTest.dynamicTest(message) { assertEquals(hex, ProtocolCodec.encode(parseMessage(message)).toHex()) }
+    }
+
+    @TestFactory
+    fun `decodes golden bytes to message`() = samples.map { (message, hex) ->
+        DynamicTest.dynamicTest(message) { assertEquals(parseMessage(message), ProtocolCodec.decode(hex.fromHex())) }
+    }
+
+    @Test
+    fun `reads consecutive frames from a stream`() {
+        val input = ByteArrayInputStream("00 05 02 00 03 FF FE 00 02 03 00".fromHex())
+
+        assertEquals(RelativeMove(3, -2), ProtocolCodec.readFrame(input))
+        assertEquals(ButtonDown(MouseButton.Left), ProtocolCodec.readFrame(input))
+        assertNull(ProtocolCodec.readFrame(input))
+    }
+
+    @Test
+    fun `rejects text that is not valid UTF-8`() {
+        assertThrows(ProtocolException::class.java) { ProtocolCodec.decode("00 02 10 FF".fromHex()) }
+    }
+
+    private fun ByteArray.toHex() = joinToString(" ") { "%02X".format(it) }
+
+    private fun String.fromHex() = split(" ").filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun parseMessage(text: String): Message {
+        val tokens = text.split(" ").filter { it.isNotEmpty() }
+        val fields = tokens.drop(1).associate { it.substringBefore("=") to it.substringAfter("=") }
+        return when (tokens[0]) {
+            "Handshake" -> Handshake(fields.getValue("version").toInt())
+            "RelativeMove" -> RelativeMove(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
+            "ButtonDown" -> ButtonDown(MouseButton.valueOf(fields.getValue("button")))
+            "ButtonUp" -> ButtonUp(MouseButton.valueOf(fields.getValue("button")))
+            "TextInput" -> TextInput(fields.getValue("text"))
+            "KeyDown" -> KeyDown(fields.getValue("key").toInt())
+            "KeyUp" -> KeyUp(fields.getValue("key").toInt())
+            "PopupMessage" -> PopupMessage(
+                title = fields.getValue("title"),
+                content = fields.getValue("content"),
+                fontSize = fields.getValue("fontSize").toInt(),
+                autoCloseSeconds = fields.getValue("autoClose").takeUnless { it == "none" }?.toInt(),
+                fullScreen = fields.getValue("fullScreen").toBooleanStrict(),
+            )
+            "PopupRejected" -> PopupRejected
+            "Scroll" -> Scroll(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
+            "Zoom" -> Zoom(fields.getValue("delta").toInt())
+            "PairRequest" -> PairRequest(
+                PairMethod.valueOf(fields.getValue("method")), fields.getValue("proof"), fields.getValue("deviceName"),
+            )
+            "PairResult" -> PairResult(PairOutcome.valueOf(fields.getValue("result")))
+            "Heartbeat" -> Heartbeat
+            "DisplayList" -> DisplayList(
+                fields.getValue("displays").takeIf { it.isNotEmpty() }?.split(";")?.map { d ->
+                    val p = d.split(":")
+                    val (w, h) = p[1].split("x")
+                    DisplayInfo(p[0].toInt(), p[3], w.toInt(), h.toInt(), p[2] == "primary")
+                } ?: emptyList(),
+            )
+            "RequestDisplays" -> RequestDisplays
+            "StartCast" -> StartCast(
+                fields.getValue("displayId").toInt(), fields.getValue("maxHeight").toInt(),
+                fields.getValue("bitrateKbps").toInt(), fields.getValue("fps").toInt(),
+            )
+            "StopCast" -> StopCast
+            "CastStarted" -> CastStarted(fields.getValue("displayId").toInt(), fields.getValue("width").toInt(), fields.getValue("height").toInt())
+            "VideoHello" -> VideoHello
+            "CastStopped" -> CastStopped(fields.getValue("reason"))
+            "SetCursorMode" -> SetCursorMode(CursorMode.valueOf(fields.getValue("mode")))
+            "CursorAppearance" -> CursorAppearance(
+                fields.getValue("edge").toInt(16), fields.getValue("glow").toInt(16),
+                fields.getValue("glowStrength").toInt(), fields.getValue("showLabel").toBooleanStrict(),
+            )
+            "TouchFrame" -> TouchFrame(
+                fields.getValue("displayId").toInt(),
+                fields.getValue("contacts").takeIf { it.isNotEmpty() }?.split(";")?.map { c ->
+                    val p = c.split(":")
+                    TouchContact(p[0].toInt(), TouchPhase.valueOf(p[1]), p[2].toInt(), p[3].toInt())
+                } ?: emptyList(),
+            )
+            "Disconnected" -> Disconnected(DisconnectReason.valueOf(fields.getValue("reason")))
+            "Welcome" -> Welcome(fields.getValue("paired").toBooleanStrict(), fields.getValue("pcName"))
+            "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))
+            else -> error("Unknown message in golden sample: $text")
+        }
+    }
+}

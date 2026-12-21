@@ -1,0 +1,97 @@
+# Mouse SAR 协议 v0：字节级标准样例。C# 和 Kotlin 的测试都对每一行做编码、解码双向比对。
+#
+# 帧格式：u16 帧长（不含这两个字节）| u8 消息类型 | 负载。所有整数都是大端。
+# 消息类型：
+#   0x01 握手        负载 = ASCII "MSAR" + u8 协议版本（v0 为 0）
+#   0x02 相对移动    负载 = i16 dx + i16 dy
+#   0x03 按键按下    负载 = u8 按键（0 左键、1 右键、2 中键）
+#   0x04 按键抬起    负载同上
+#   0x10 文字输入    负载 = UTF-8 文字（长度由帧长决定），电脑端按 Unicode 字符输入，不经过电脑上的输入法
+#   0x11 键盘键按下  负载 = u8 Windows 虚拟键码（VK_*，例如 0x11 Ctrl、0x12 Alt、0x5B Win）
+#   0x12 键盘键抬起  负载同上
+#   0x50 弹窗消息    手机端 → 电脑端。负载 = u8 标志（bit0 全屏，其余位必须为 0）+ u16 字号（≥1）
+#                    + u16 自动关闭秒数（0 = 不自动关闭，样例里写 none）
+#                    + u16 标题字节数 + UTF-8 标题 + u16 内容字节数 + UTF-8 内容
+#   0x51 弹窗被拒绝  电脑端 → 手机端，电脑端已关闭接收弹窗。负载为空
+#   0x05 滚动        负载 = i16 dx + i16 dy，单位是 Windows 滚轮刻度（120 = 一格）；dy 正 = 向上滚，dx 正 = 向右滚
+#   0x06 缩放        负载 = i16 delta，等价于按住 Ctrl 滚动滚轮 delta；正 = 放大
+#   0x07 心跳        负载为空。手机端每 5 秒发一次，电脑端每收到一个就回一个；任一方 15 秒没收到任何数据就断开
+#   0x20 配对请求    手机端 → 电脑端。负载 = u8 方式（0 扫码、1 PIN）+ 32 字节配对证明（算法见 pairing-samples.txt）
+#                    + u16 设备名字节数 + UTF-8 设备名
+#   0x21 配对结果    电脑端 → 手机端。负载 = u8 结果（0 已允许、1 电脑端拒绝、2 配对码错误）
+#   0x22 欢迎        电脑端 → 手机端，回应握手。负载 = u8 标志（bit0 已配对，其余位必须为 0）+ u16 电脑名字节数 + UTF-8 电脑名
+#                    未配对的手机端只能发配对请求；发任何输入，电脑端都会断开连接
+#   0x23 断开通知    电脑端 → 手机端，电脑端主动断开前发送，手机端收到后不自动重连。负载 = u8 原因
+#                    （0 电脑端断开了这台、1 一键断开、2 移除了配对，手机端应忘记这台电脑）
+#   0x30 广播        电脑端 → 局域网，UDP 端口 47801，一个数据报就是一帧。负载 = u16 控制端口 + 32 字节证书指纹
+#                    + u16 电脑名字节数 + UTF-8 电脑名
+#   0x40 显示器列表  电脑端 → 手机端。负载 = u8 个数，每块显示器：u8 编号 + u16 宽 + u16 高 + u8 标志（bit0 主显示器）
+#                    + u16 名称字节数 + UTF-8 名称。样例写法：编号:宽x高:primary或空:名称，多块用分号隔开
+#   0x41 请求显示器列表 手机端 → 电脑端。负载为空
+#   0x42 开始投屏    手机端 → 电脑端，投屏中再发一次就是改设置。负载 = u8 显示器编号 + u16 最大高度（0 = 原始分辨率）
+#                    + u16 码率 kbps（0 = 自动）+ u8 帧率
+#   0x43 停止投屏    手机端 → 电脑端。负载为空
+#   0x44 投屏已开始  电脑端 → 手机端，手机端随后打开视频连接。负载 = u8 显示器编号 + u16 显示器宽 + u16 显示器高
+#   0x45 视频连接问候 手机端 → 电脑端，视频连接上的第一帧（代替握手）。负载为空
+#   0x46 投屏已停止  电脑端 → 手机端。负载 = UTF-8 原因
+#   0x60 触摸帧      手机端 → 电脑端，触屏输入。每当有手指按下、移动或抬起，就发一帧，带上所有在屏幕上的手指。
+#                    负载 = u8 显示器编号 + u8 手指数（≤10）+ 每个手指：u8 编号（0~9）+ u8 阶段（0 按下、1 移动、2 抬起）
+#                    + u16 x + u16 y。坐标是显示器上的比例，0~65535 从左／上边到右／下边。样例写法：编号:阶段:x:y，用分号隔开
+#   0x70 光标模式    手机端 → 电脑端。负载 = u8 模式（0 接管光标、1 独立光标）
+#   0x71 光标外观    手机端 → 电脑端，独立光标的样子，连接后和每次修改后发送。负载 = 3 字节边缘色 RGB + 3 字节发光色 RGB
+#                    + u8 发光强度（0~100）+ u8 标志（bit0 显示设备名标签）。填充色固定为黑色，协议里没有
+#
+# 视频连接：手机端为投屏另开一条 TLS 连接（同一端口），先发视频连接问候，之后只收电脑端的视频包，格式见 video-samples.txt。
+#
+# 连接：控制连接是 TLS（1.2 或以上）上的 TCP，双方都出示自签名证书，靠配对时记下的证书指纹互相认证。
+#
+# 每行格式：消息 | 十六进制字节。消息写法：类型名 后跟 字段=值（样例里的文字字段不含空格）。
+Handshake version=0 | 00 06 01 4D 53 41 52 00
+RelativeMove dx=3 dy=-2 | 00 05 02 00 03 FF FE
+RelativeMove dx=0 dy=0 | 00 05 02 00 00 00 00
+RelativeMove dx=-32768 dy=32767 | 00 05 02 80 00 7F FF
+ButtonDown button=Left | 00 02 03 00
+ButtonUp button=Left | 00 02 04 00
+ButtonDown button=Right | 00 02 03 01
+ButtonUp button=Middle | 00 02 04 02
+TextInput text=A | 00 02 10 41
+TextInput text=你好😀 | 00 0B 10 E4 BD A0 E5 A5 BD F0 9F 98 80
+KeyDown key=17 | 00 02 11 11
+KeyUp key=17 | 00 02 12 11
+KeyDown key=91 | 00 02 11 5B
+KeyUp key=115 | 00 02 12 73
+PopupMessage title=提醒 content=开会了 fontSize=32 autoClose=10 fullScreen=false | 00 19 50 00 00 20 00 0A 00 06 E6 8F 90 E9 86 92 00 09 E5 BC 80 E4 BC 9A E4 BA 86
+PopupMessage title= content=下班 fontSize=200 autoClose=none fullScreen=true | 00 10 50 01 00 C8 00 00 00 00 00 06 E4 B8 8B E7 8F AD
+PopupRejected | 00 01 51
+Scroll dx=0 dy=-120 | 00 05 05 00 00 FF 88
+Scroll dx=30 dy=0 | 00 05 05 00 1E 00 00
+Scroll dx=-1 dy=1 | 00 05 05 FF FF 00 01
+Zoom delta=120 | 00 03 06 00 78
+Zoom delta=-240 | 00 03 06 FF 10
+PairRequest method=Pin proof=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f deviceName=Pixel8 | 00 2A 20 01 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 00 06 50 69 78 65 6C 38
+PairRequest method=QrCode proof=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf deviceName=小米14 | 00 2C 20 00 A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC AD AE AF B0 B1 B2 B3 B4 B5 B6 B7 B8 B9 BA BB BC BD BE BF 00 08 E5 B0 8F E7 B1 B3 31 34
+PairResult result=Accepted | 00 02 21 00
+PairResult result=Rejected | 00 02 21 01
+PairResult result=WrongCode | 00 02 21 02
+Welcome paired=true pcName=DESKTOP-1 | 00 0D 22 01 00 09 44 45 53 4B 54 4F 50 2D 31
+Welcome paired=false pcName=书房电脑 | 00 10 22 00 00 0C E4 B9 A6 E6 88 BF E7 94 B5 E8 84 91
+Announce port=47800 fingerprint=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf pcName=书房电脑 | 00 31 30 BA B8 A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC AD AE AF B0 B1 B2 B3 B4 B5 B6 B7 B8 B9 BA BB BC BD BE BF 00 0C E4 B9 A6 E6 88 BF E7 94 B5 E8 84 91
+Heartbeat | 00 01 07
+Disconnected reason=ByUser | 00 02 23 00
+Disconnected reason=All | 00 02 23 01
+Disconnected reason=Removed | 00 02 23 02
+DisplayList displays=0:2560x1440:primary:显示器1;1:1920x1080::显示器2 | 00 26 40 02 00 0A 00 05 A0 01 00 0A E6 98 BE E7 A4 BA E5 99 A8 31 01 07 80 04 38 00 00 0A E6 98 BE E7 A4 BA E5 99 A8 32
+DisplayList displays= | 00 02 40 00
+RequestDisplays | 00 01 41
+StartCast displayId=1 maxHeight=720 bitrateKbps=0 fps=60 | 00 07 42 01 02 D0 00 00 3C
+StartCast displayId=0 maxHeight=0 bitrateKbps=8000 fps=30 | 00 07 42 00 00 00 1F 40 1E
+StopCast | 00 01 43
+CastStarted displayId=0 width=2560 height=1440 | 00 06 44 00 0A 00 05 A0
+VideoHello | 00 01 45
+CastStopped reason=找不到显示器 | 00 13 46 E6 89 BE E4 B8 8D E5 88 B0 E6 98 BE E7 A4 BA E5 99 A8
+TouchFrame displayId=1 contacts=0:Down:0:65535;3:Move:32768:1234 | 00 0F 60 01 02 00 00 00 00 FF FF 03 01 80 00 04 D2
+TouchFrame displayId=0 contacts=9:Up:100:200 | 00 09 60 00 01 09 02 00 64 00 C8
+SetCursorMode mode=Independent | 00 02 70 01
+SetCursorMode mode=Takeover | 00 02 70 00
+CursorAppearance edge=FFFFFF glow=3B82F6 glowStrength=70 showLabel=true | 00 09 71 FF FF FF 3B 82 F6 46 01
+CursorAppearance edge=FF5722 glow=000000 glowStrength=0 showLabel=false | 00 09 71 FF 57 22 00 00 00 00 00

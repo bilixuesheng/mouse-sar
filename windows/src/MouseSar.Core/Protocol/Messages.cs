@@ -1,0 +1,167 @@
+namespace MouseSar.Core.Protocol;
+
+/// <summary>A protocol message between 手机端 and 电脑端. Byte layout: protocol/golden-samples.txt.</summary>
+public abstract record Message;
+
+public sealed record Handshake(int Version) : Message;
+
+public sealed record RelativeMove(int Dx, int Dy) : Message;
+
+public sealed record ButtonDown(MouseButton Button) : Message;
+
+public sealed record ButtonUp(MouseButton Button) : Message;
+
+/// <summary>Text typed on the 手机端 input method; the 电脑端 enters it as Unicode characters.</summary>
+public sealed record TextInput(string Text) : Message;
+
+/// <summary>Keyboard key pressed; <see cref="Key"/> is a Windows virtual-key code (VK_*).</summary>
+public sealed record KeyDown(int Key) : Message;
+
+/// <summary>Keyboard key released; <see cref="Key"/> is a Windows virtual-key code (VK_*).</summary>
+public sealed record KeyUp(int Key) : Message;
+
+/// <summary>弹窗消息 from a 手机端. <paramref name="AutoCloseSeconds"/> null means it stays until dismissed.</summary>
+public sealed record PopupMessage(string Title, string Content, int FontSize, int? AutoCloseSeconds, bool FullScreen) : Message;
+
+/// <summary>Sent to the 手机端 when the 电脑端 has turned off receiving 弹窗消息.</summary>
+public sealed record PopupRejected : Message;
+/// <summary>Wheel scroll in Windows wheel units (120 = one notch). <c>Dy</c> &gt; 0 scrolls up, <c>Dx</c> &gt; 0 scrolls right.</summary>
+public sealed record Scroll(int Dx, int Dy) : Message;
+
+/// <summary>
+/// 心跳: the 手机端 sends one every few seconds and the 电脑端 answers each, so both notice a dead link and the
+/// 手机端 can reconnect.
+/// </summary>
+public sealed record Heartbeat : Message;
+
+/// <summary>Zoom, equivalent to Ctrl + wheel by <c>Delta</c> wheel units. Positive zooms in.</summary>
+public sealed record Zoom(int Delta) : Message;
+
+/// <summary>
+/// 配对请求 from an unpaired 手机端. <see cref="Proof"/> is the 32-byte pairing proof as lowercase hex
+/// (see protocol/pairing-samples.txt); <see cref="DeviceName"/> is how the 电脑端 will show this 手机端.
+/// </summary>
+public sealed record PairRequest(PairMethod Method, string Proof, string DeviceName) : Message;
+
+/// <summary>The 电脑端's answer to a <see cref="PairRequest"/>.</summary>
+public sealed record PairResult(PairOutcome Result) : Message;
+
+/// <summary>The 电脑端's reply to a valid handshake: whether this 手机端 is already paired, and the 电脑端's name.</summary>
+public sealed record Welcome(bool Paired, string PcName) : Message;
+
+/// <summary>
+/// UDP 广播 announcing a running 电脑端 on the LAN. <see cref="Fingerprint"/> is its certificate's SHA-256 as
+/// lowercase hex, so a 手机端 can recognise a paired 电脑端 whatever its current IP.
+/// </summary>
+public sealed record Announce(int Port, string Fingerprint, string PcName) : Message;
+
+/// <summary>
+/// Sent right before the 电脑端 drops a 手机端 on purpose, so it does not reconnect on its own (and, when its
+/// pairing was removed, forgets this 电脑端).
+/// </summary>
+public sealed record Disconnected(DisconnectReason Reason) : Message;
+
+/// <summary>A display of the 电脑端 that can be cast. <see cref="Id"/> is stable while the display layout does not change.</summary>
+public sealed record DisplayInfo(int Id, string Name, int Width, int Height, bool Primary);
+
+/// <summary>The 电脑端's displays, answering <see cref="RequestDisplays"/>.</summary>
+public sealed record DisplayList(IReadOnlyList<DisplayInfo> Displays) : Message
+{
+    public bool Equals(DisplayList? other) => other is not null && Displays.SequenceEqual(other.Displays);
+
+    public override int GetHashCode() => Displays.Aggregate(0, HashCode.Combine);
+}
+
+/// <summary>Asks for the <see cref="DisplayList"/>.</summary>
+public sealed record RequestDisplays : Message;
+
+/// <summary>
+/// Starts 投屏 of a display, or switches an ongoing one to new settings. <see cref="MaxHeight"/> 0 keeps the native
+/// resolution; <see cref="BitrateKbps"/> 0 lets the 电脑端 adapt the bitrate (and resolution) to the network.
+/// </summary>
+public sealed record StartCast(int DisplayId, int MaxHeight, int BitrateKbps, int Fps) : Message;
+
+public sealed record StopCast : Message;
+
+/// <summary>The 投屏 is set up: the 手机端 should open (or keep) the video connection. Width and height are the display's own.</summary>
+public sealed record CastStarted(int DisplayId, int Width, int Height) : Message;
+
+/// <summary>First frame on a video connection, instead of a handshake; the 手机端 is identified by its certificate.</summary>
+public sealed record VideoHello : Message;
+
+/// <summary>The 投屏 could not start or has ended on the 电脑端's side.</summary>
+public sealed record CastStopped(string Reason) : Message;
+
+/// <summary>
+/// 触屏输入: every finger currently on the 投屏 picture, sent whenever any of them goes down, moves or lifts.
+/// Coordinates are fractions of the display, 0..65535 from its left/top edge to its right/bottom edge.
+/// </summary>
+public sealed record TouchFrame(int DisplayId, IReadOnlyList<TouchContact> Contacts) : Message
+{
+    public bool Equals(TouchFrame? other) => other is not null && DisplayId == other.DisplayId && Contacts.SequenceEqual(other.Contacts);
+
+    public override int GetHashCode() => Contacts.Aggregate(DisplayId, HashCode.Combine);
+}
+
+/// <param name="Id">Stable for one finger while it touches, 0..9, chosen by the 手机端.</param>
+public sealed record TouchContact(int Id, TouchPhase Phase, int X, int Y);
+
+public enum TouchPhase : byte
+{
+    Down = 0,
+    Move = 1,
+    Up = 2,
+}
+
+/// <summary>光标模式 of the sending 手机端: <see cref="CursorMode.Takeover"/> drives the system cursor, <see cref="CursorMode.Independent"/> its own.</summary>
+public sealed record SetCursorMode(CursorMode Mode) : Message;
+
+public enum CursorMode : byte
+{
+    Takeover = 0,
+    Independent = 1,
+}
+
+/// <summary>
+/// How the sending 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, and whether its
+/// device name label shows. The fill is always black.
+/// </summary>
+public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength, bool ShowLabel) : Message
+{
+    /// <summary>Codex-like: white edge, blue glow, name label on.</summary>
+    public static readonly CursorAppearance Default = new(0xFFFFFF, 0x3B82F6, 70, true);
+}
+
+public enum DisconnectReason : byte
+{
+    /// <summary>The user disconnected this one 手机端 from the main window.</summary>
+    ByUser = 0,
+
+    /// <summary>一键断开.</summary>
+    All = 1,
+
+    /// <summary>The user removed this 手机端's pairing.</summary>
+    Removed = 2,
+}
+
+public enum PairMethod : byte
+{
+    QrCode = 0,
+    Pin = 1,
+}
+
+public enum PairOutcome : byte
+{
+    Accepted = 0,
+    Rejected = 1,
+    WrongCode = 2,
+}
+
+public enum MouseButton : byte
+{
+    Left = 0,
+    Right = 1,
+    Middle = 2,
+}
+
+public sealed class ProtocolException(string message) : Exception(message);

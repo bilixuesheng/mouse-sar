@@ -1,0 +1,171 @@
+package top.xueshg.mousesar.settings
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.connection.ConnectionManager
+import top.xueshg.mousesar.core.protocol.CursorAppearance
+import android.graphics.Color as AndroidColor
+
+/** The 8 预设色 offered for both the edge and the glow. */
+private val Presets = listOf(0xFFFFFF, 0x3B82F6, 0x06B6D4, 0x22C55E, 0xEAB308, 0xF97316, 0xEF4444, 0xA855F7)
+
+/**
+ * 独立光标 look: edge colour, glow colour (each a preset or any colour from the picker), glow strength and the name
+ * label. The fill is always black, so there is deliberately no setting for it. Every change reaches the 电脑端 at once.
+ */
+@Composable
+fun CursorSettingsSection() {
+    val settings = AppSettings.get(LocalContext.current)
+    var picking by remember { mutableStateOf<String?>(null) }
+
+    fun sync() = ConnectionManager.send(
+        listOf(CursorAppearance(settings.cursorEdgeRgb, settings.cursorGlowRgb, settings.cursorGlowStrength, settings.cursorShowLabel)),
+    )
+
+    SectionTitle("独立光标")
+    Text("光标填充固定为黑色。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ColorRow("边缘颜色", settings.cursorEdgeRgb, onPreset = { settings.cursorEdgeRgb = it; sync() }, onCustom = { picking = "edge" })
+    ColorRow("发光颜色", settings.cursorGlowRgb, onPreset = { settings.cursorGlowRgb = it; sync() }, onCustom = { picking = "glow" })
+    Text("发光强度：${settings.cursorGlowStrength}%", style = MaterialTheme.typography.bodyLarge)
+    Slider(
+        value = settings.cursorGlowStrength.toFloat(),
+        onValueChange = { settings.cursorGlowStrength = it.toInt(); sync() },
+        valueRange = 0f..100f,
+    )
+    SwitchRow("显示设备名标签", "在光标旁显示这台手机的名字，方便区分是谁的光标", settings.cursorShowLabel) {
+        settings.cursorShowLabel = it
+        sync()
+    }
+
+    when (picking) {
+        "edge" -> ColorPickerDialog(settings.cursorEdgeRgb, onDismiss = { picking = null }) {
+            settings.cursorEdgeRgb = it
+            sync()
+            picking = null
+        }
+        "glow" -> ColorPickerDialog(settings.cursorGlowRgb, onDismiss = { picking = null }) {
+            settings.cursorGlowRgb = it
+            sync()
+            picking = null
+        }
+    }
+}
+
+@Composable
+private fun ColorRow(title: String, selected: Int, onPreset: (Int) -> Unit, onCustom: () -> Unit) {
+    Text(title, style = MaterialTheme.typography.bodyLarge)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Presets.forEach { rgb -> Swatch(rgb, selected == rgb) { onPreset(rgb) } }
+        // 自由取色: a rainbow swatch, ringed when the current colour is not a preset.
+        Box(
+            Modifier.size(36.dp).clip(CircleShape)
+                .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
+                .border(if (selected !in Presets) 3.dp else 1.dp, MaterialTheme.colorScheme.primary.takeIf { selected !in Presets } ?: MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                .clickable(onClick = onCustom),
+        )
+    }
+}
+
+@Composable
+private fun Swatch(rgb: Int, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp).clip(CircleShape).background(rgbColor(rgb))
+            .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clickable(onClick = onClick),
+    )
+}
+
+/** 取色盘: saturation/brightness square plus a hue bar. */
+@Composable
+private fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    val start = remember { FloatArray(3).also { AndroidColor.colorToHSV(AndroidColor.rgb(initial shr 16 and 0xFF, initial shr 8 and 0xFF, initial and 0xFF), it) } }
+    var hue by remember { mutableFloatStateOf(start[0]) }
+    var saturation by remember { mutableFloatStateOf(start[1]) }
+    var value by remember { mutableFloatStateOf(start[2]) }
+    val rgb = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, value)) and 0xFFFFFF
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择颜色") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val pure = Color.hsv(hue, 1f, 1f)
+                Canvas(
+                    Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(12.dp))
+                        .pointerInput(Unit) { trackFraction { x, y -> saturation = x; value = 1f - y } },
+                ) {
+                    drawRect(Brush.horizontalGradient(listOf(Color.White, pure)))
+                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                    drawCircle(Color.White, 10.dp.toPx(), Offset(saturation * size.width, (1f - value) * size.height), style = Stroke(3.dp.toPx()))
+                }
+                Canvas(
+                    Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(14.dp))
+                        .pointerInput(Unit) { trackFraction { x, _ -> hue = x * 360f } },
+                ) {
+                    drawRect(Brush.horizontalGradient((0..6).map { Color.hsv(it * 60f % 360f, 1f, 1f) }))
+                    drawCircle(Color.White, size.height / 2 - 2.dp.toPx(), Offset(hue / 360f * size.width, size.height / 2), style = Stroke(3.dp.toPx()))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(rgbColor(rgb)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                    Text("#%06X".format(rgb), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(rgb) }) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/** Reports the finger's position as fractions 0..1 of the area while it presses or drags. */
+private suspend fun PointerInputScope.trackFraction(onChange: (Float, Float) -> Unit) {
+    awaitEachGesture {
+        var change = awaitFirstDown()
+        while (true) {
+            onChange((change.position.x / size.width).coerceIn(0f, 1f), (change.position.y / size.height).coerceIn(0f, 1f))
+            change.consume()
+            val event = awaitPointerEvent()
+            change = event.changes.firstOrNull { it.id == change.id } ?: break
+            if (!change.pressed) break
+        }
+    }
+}
+
+private fun rgbColor(rgb: Int) = Color(0xFF000000.toInt() or rgb)

@@ -1,0 +1,305 @@
+package top.xueshg.mousesar.overlay
+
+import android.content.Intent
+import android.view.MotionEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.MainActivity
+import top.xueshg.mousesar.TouchpadScreen
+import top.xueshg.mousesar.connection.ConnectionManager
+import top.xueshg.mousesar.keyboard.KeyboardScreen
+import top.xueshg.mousesar.settings.AppSettings
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val TitleBarHeight = 40.dp
+private val MinWidth = 220.dp
+private val MinHeight = 200.dp
+private val BallSize = 52.dp
+private val EdgeGrip = 14.dp
+private val CornerGrip = 28.dp
+
+/**
+ * 悬浮窗 content. Expanded: a title bar (drag to move; 触控板 / 键盘 tabs; 透明度, 收起, 关闭), the mode screen,
+ * and grips on the left, right and bottom edges and corners to resize. Collapsed: a ball parked at a screen edge;
+ * tap to expand, drag to move. Position, size, mode, opacity and collapsed state are remembered in [AppSettings].
+ *
+ * [rect] reads the window's current place (the service owns it); [onRect] moves or resizes the window.
+ */
+@Composable
+fun FloatingWindow(
+    rect: () -> WindowRect,
+    screen: () -> Pair<Int, Int>,
+    onRect: (WindowRect) -> Unit,
+    onFocusable: (Boolean) -> Unit,
+    onAlpha: (Float) -> Unit,
+    onClose: () -> Unit,
+) {
+    val settings = AppSettings.get(LocalContext.current)
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val geometry = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
+        val (width, height) = screen()
+        with(density) { FloatingGeometry(width, height, MinWidth.roundToPx(), MinHeight.roundToPx()) }
+    }
+    val ballPx = with(density) { BallSize.roundToPx() }
+    val collapsed = settings.floatingCollapsed
+    val keyboard = settings.floatingKeyboard
+
+    fun expandedRect(): WindowRect = if (settings.floatingWidth > 0) {
+        geometry.restore(WindowRect(settings.floatingX, settings.floatingY, settings.floatingWidth, settings.floatingHeight))
+    } else {
+        geometry.initial()
+    }
+
+    fun saveExpanded(r: WindowRect) {
+        settings.floatingX = r.x; settings.floatingY = r.y
+        settings.floatingWidth = r.width; settings.floatingHeight = r.height
+    }
+
+    // Lay the window out whenever it collapses or expands, and when the screen rotates.
+    LaunchedEffect(collapsed, geometry) {
+        if (collapsed) {
+            val start = expandedRect()
+            val centerX = if (settings.floatingBallX >= 0) settings.floatingBallX + ballPx / 2 else start.x + start.width / 2
+            val centerY = if (settings.floatingBallY >= 0) settings.floatingBallY + ballPx / 2 else start.y + start.height / 2
+            val (x, y) = geometry.parkBall(centerX, centerY, ballPx)
+            onRect(WindowRect(x, y, ballPx, ballPx))
+        } else {
+            onRect(expandedRect().also(::saveExpanded))
+        }
+    }
+    LaunchedEffect(collapsed, keyboard) { onFocusable(keyboard && !collapsed) }
+
+    if (collapsed) {
+        Ball(
+            onDrag = { dx, dy -> rect().let { onRect(it.copy(x = it.x + dx.roundToInt(), y = it.y + dy.roundToInt())) } },
+            onDragEnd = {
+                val r = rect()
+                val (x, y) = geometry.parkBall(r.x + r.width / 2, r.y + r.height / 2, ballPx)
+                onRect(r.copy(x = x, y = y))
+                settings.floatingBallX = x; settings.floatingBallY = y
+            },
+            onTap = { settings.floatingCollapsed = false },
+        )
+        return
+    }
+
+    var showAlpha by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainer)
+                .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(TitleBarHeight)
+                    .windowDrag(onDrag = { dx, dy -> onRect(geometry.move(rect(), dx, dy)) }, onEnd = { saveExpanded(rect()) })
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Tab("触控板", selected = !keyboard) { settings.floatingKeyboard = false }
+                Tab("键盘", selected = keyboard) { settings.floatingKeyboard = true }
+                Box(Modifier.weight(1f))
+                TitleButton("◐", "透明度") { showAlpha = !showAlpha }
+                TitleButton("–", "收起") {
+                    val r = rect()
+                    val (x, y) = geometry.parkBall(r.x + r.width / 2, r.y + r.height / 2, ballPx)
+                    settings.floatingBallX = x; settings.floatingBallY = y
+                    settings.floatingCollapsed = true
+                }
+                TitleButton("✕", "关闭", onClose)
+            }
+            if (showAlpha) {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("透明度", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = settings.floatingAlpha,
+                        onValueChange = { settings.floatingAlpha = it; onAlpha(it) },
+                        valueRange = AppSettings.MIN_FLOATING_ALPHA..1f,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                    )
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+                if (keyboard) {
+                    KeyboardScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), fitHeight = true)
+                } else {
+                    TouchpadScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), compact = true)
+                }
+                ConnectionCover()
+            }
+        }
+        ResizeGrips(onResize = { edge, dx, dy -> onRect(geometry.resize(rect(), edge, dx, dy)) }, onEnd = { saveExpanded(rect()) })
+    }
+}
+
+/** Covers the controls when there is no connection, with a way back into the app. */
+@Composable
+private fun BoxScope.ConnectionCover() {
+    val state by ConnectionManager.state.collectAsState()
+    if (state is ConnectionManager.State.Connected) return
+    val context = LocalContext.current
+    Surface(Modifier.matchParentSize(), color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)) {
+        Column(
+            Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val text = when (val s = state) {
+                is ConnectionManager.State.Reconnecting -> "与“${s.pc.name}”的连接断开了，正在重连…"
+                is ConnectionManager.State.Connecting -> "正在连接 ${s.pcName}…"
+                else -> "还没有连接电脑"
+            }
+            Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+            if (state == ConnectionManager.State.Idle) {
+                Button(onClick = {
+                    context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("打开 Mouse SAR") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) colors.secondaryContainer else colors.surfaceContainer,
+        contentColor = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+    ) {
+        Text(label, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun TitleButton(glyph: String, description: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Text(glyph, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ResizeGrips(onResize: (ResizeEdge, Float, Float) -> Unit, onEnd: () -> Unit) {
+    @Composable
+    fun Modifier.grip(edge: ResizeEdge) = windowDrag(onDrag = { dx, dy -> onResize(edge, dx, dy) }, onEnd = { onEnd() })
+    Box(Modifier.align(Alignment.CenterStart).padding(top = TitleBarHeight).width(EdgeGrip).fillMaxHeight().grip(ResizeEdge.Left))
+    Box(Modifier.align(Alignment.CenterEnd).padding(top = TitleBarHeight).width(EdgeGrip).fillMaxHeight().grip(ResizeEdge.Right))
+    Box(Modifier.align(Alignment.BottomCenter).height(EdgeGrip).fillMaxWidth().grip(ResizeEdge.Bottom))
+    val corner = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    Box(
+        Modifier.align(Alignment.BottomStart).size(CornerGrip).grip(ResizeEdge.BottomLeft)
+            .padding(6.dp).clip(RoundedCornerShape(bottomStart = 14.dp)).border(2.dp, corner, RoundedCornerShape(bottomStart = 14.dp)),
+    )
+    Box(
+        Modifier.align(Alignment.BottomEnd).size(CornerGrip).grip(ResizeEdge.BottomRight)
+            .padding(6.dp).clip(RoundedCornerShape(bottomEnd = 14.dp)).border(2.dp, corner, RoundedCornerShape(bottomEnd = 14.dp)),
+    )
+}
+
+@Composable
+private fun Ball(onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit, onTap: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clip(CircleShape)
+            .background(colors.primaryContainer)
+            .border(1.dp, colors.outlineVariant, CircleShape)
+            .windowDrag(onDrag = onDrag, onEnd = { moved -> if (moved) onDragEnd() else onTap() }, slopPx = 12f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("SAR", color = colors.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+private class DragTracker {
+    var lastX = 0f
+    var lastY = 0f
+    var startX = 0f
+    var startY = 0f
+    var moving = false
+    var moved = false
+}
+
+/**
+ * Drags the window itself. Uses the raw screen coordinates of the touch: the window moves under the finger, so
+ * coordinates relative to the window would chase themselves. Movement below [slopPx] is ignored until exceeded;
+ * [onEnd] is told whether the finger moved at all (else it was a tap).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Modifier.windowDrag(onDrag: (dx: Float, dy: Float) -> Unit, onEnd: (moved: Boolean) -> Unit, slopPx: Float = 0f): Modifier {
+    val tracker = remember { DragTracker() }
+    val drag by rememberUpdatedState(onDrag)
+    val end by rememberUpdatedState(onEnd)
+    return pointerInteropFilter { event ->
+        with(tracker) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.rawX; startY = event.rawY
+                    lastX = startX; lastY = startY
+                    moving = slopPx == 0f
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!moving && (abs(event.rawX - startX) > slopPx || abs(event.rawY - startY) > slopPx)) moving = true
+                    if (moving && (event.rawX != lastX || event.rawY != lastY)) {
+                        moved = true
+                        drag(event.rawX - lastX, event.rawY - lastY)
+                        lastX = event.rawX; lastY = event.rawY
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> end(moved)
+            }
+        }
+        true
+    }
+}

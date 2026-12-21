@@ -1,0 +1,13 @@
+# Mouse SAR 配对标准样例。C# 和 Kotlin 的测试都逐行验证。
+#
+# PairingProof：配对证明 = HMAC-SHA256(密钥 = 配对密钥, 数据 = ASCII "MSAR-PAIR" + 手机端证书指纹 32 字节 + 电脑端证书指纹 32 字节)。
+#   配对密钥：扫码配对用二维码里的令牌（16 字节），PIN 配对用 6 位 PIN 的 ASCII 字节。
+#   证书指纹 = 证书 DER 编码的 SHA-256。证明把双方证书绑在一起，中间人换了证书，证明就对不上。
+# PairingUri：电脑端主窗口二维码的内容。参数顺序固定：v 协议版本、n 电脑名（RFC 3986 百分号编码，只保留 A-Z a-z 0-9 - _ . ~）、
+#   h 电脑端 IPv4 地址（逗号分隔）、p 控制端口、f 电脑端证书指纹（小写十六进制）、t 令牌（小写十六进制）。
+#   解析时参数顺序不限，未知参数忽略。
+#
+# 每行格式：样例 | 结果。样例字段里的 %20 表示一个空格。
+PairingProof secret=pin:123456 client=101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f server=404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f | 50f3b4bf6ad01f11f3b6b77af0e2717b3ba627fa504dd7244cf409465b9164a4
+PairingProof secret=token:808182838485868788898a8b8c8d8e8f client=101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f server=404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f | 4de68f704767431268fbaa1b5623a41f008f365ed0b0c4df78d730c72d7e46c6
+PairingUri pcName=书房%20电脑 hosts=192.168.1.5,10.0.0.2 port=47800 fingerprint=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf token=808182838485868788898a8b8c8d8e8f | msar://pair?v=0&n=%E4%B9%A6%E6%88%BF%20%E7%94%B5%E8%84%91&h=192.168.1.5,10.0.0.2&p=47800&f=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf&t=808182838485868788898a8b8c8d8e8f

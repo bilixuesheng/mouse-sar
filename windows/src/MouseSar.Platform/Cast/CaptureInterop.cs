@@ -1,0 +1,108 @@
+using System.Runtime.InteropServices;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX.Direct3D11;
+using WinRT;
+
+namespace MouseSar.Platform.Cast;
+
+/// <summary>COM interop that Windows.Graphics.Capture needs from desktop apps.</summary>
+internal static class CaptureInterop
+{
+    private static readonly Guid GraphicsCaptureItemIid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+    private static readonly Guid Texture2DIid = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+
+    public static GraphicsCaptureItem ItemForMonitor(nint monitor)
+    {
+        var factory = ActivationFactory.Get("Windows.Graphics.Capture.GraphicsCaptureItem");
+        var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factory.ThisPtr);
+        var iid = GraphicsCaptureItemIid;
+        var pointer = interop.CreateForMonitor(monitor, ref iid);
+        try { return GraphicsCaptureItem.FromAbi(pointer); }
+        finally { Marshal.Release(pointer); }
+    }
+
+    /// <summary>Wraps a D3D11 device (its IDXGIDevice) as the WinRT device the capture frame pool needs.</summary>
+    public static IDirect3DDevice WinRtDevice(nint dxgiDevice)
+    {
+        Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice, out var pointer));
+        try { return MarshalInterface<IDirect3DDevice>.FromAbi(pointer); }
+        finally { Marshal.Release(pointer); }
+    }
+
+    /// <summary>The WinRT device for a D3D11 device.</summary>
+    public static IDirect3DDevice WinRtDeviceOf(Vortice.Direct3D11.ID3D11Device device)
+    {
+        using var dxgi = device.QueryInterface<Vortice.DXGI.IDXGIDevice>();
+        return WinRtDevice(dxgi.NativePointer);
+    }
+
+    /// <summary>The ID3D11Texture2D behind a captured frame's surface (an AddRef'd pointer).</summary>
+    public static nint Texture(IDirect3DSurface surface)
+    {
+        var unknown = MarshalInterface<IDirect3DSurface>.FromManaged(surface);
+        try
+        {
+            var access = (IDirect3DDxgiInterfaceAccess)Marshal.GetObjectForIUnknown(unknown);
+            var iid = Texture2DIid;
+            return access.GetInterface(ref iid);
+        }
+        finally
+        {
+            Marshal.Release(unknown);
+        }
+    }
+
+    [ComImport]
+    [Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IGraphicsCaptureItemInterop
+    {
+        nint CreateForWindow(nint window, ref Guid iid);
+        nint CreateForMonitor(nint monitor, ref Guid iid);
+    }
+
+    [ComImport]
+    [Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDirect3DDxgiInterfaceAccess
+    {
+        nint GetInterface(ref Guid iid);
+    }
+
+    [DllImport("d3d11.dll")]
+    private static extern int CreateDirect3D11DeviceFromDXGIDevice(nint dxgiDevice, out nint graphicsDevice);
+}
+
+/// <summary>ICodecAPI (strmif.h): runtime encoder settings such as bitrate and forced keyframes.</summary>
+[ComImport]
+[Guid("901db4c7-31ce-41a2-85dc-8fa0bf41b8da")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface ICodecAPI
+{
+    [PreserveSig] int IsSupported(ref Guid api);
+    [PreserveSig] int IsModifiable(ref Guid api);
+    [PreserveSig] int GetParameterRange(ref Guid api, nint valueMin, nint valueMax, nint steppingDelta);
+    [PreserveSig] int GetParameterValues(ref Guid api, out nint values, out uint count);
+    [PreserveSig] int GetDefaultValue(ref Guid api, nint value);
+    [PreserveSig] int GetValue(ref Guid api, nint value);
+    [PreserveSig] int SetValue(ref Guid api, [In, MarshalAs(UnmanagedType.Struct)] ref object value);
+}
+
+internal static class CodecApi
+{
+    public static readonly Guid LowLatencyMode = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
+    public static readonly Guid RateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
+    public static readonly Guid MeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    public static readonly Guid GopSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+    public static readonly Guid BPictureCount = new("8d390aac-dc5c-4200-b57f-814d04babab2");
+    public static readonly Guid ForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
+
+    public const uint RateControlCbr = 0;
+
+    /// <summary>Sets a value; encoders that do not support it are left alone (returns false).</summary>
+    public static bool TrySet(this ICodecAPI codec, Guid api, object value)
+    {
+        try { return codec.SetValue(ref api, ref value) >= 0; }
+        catch (Exception e) when (e is COMException or InvalidCastException or ArgumentException) { return false; }
+    }
+}

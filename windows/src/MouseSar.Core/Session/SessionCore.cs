@@ -1,0 +1,560 @@
+using System.Security.Cryptography;
+using MouseSar.Core.Cast;
+using MouseSar.Core.Pairing;
+using MouseSar.Core.Protocol;
+
+namespace MouseSar.Core.Session;
+
+/// <summary>Everything the 会话核心 needs from its host besides the 桌面端口.</summary>
+public sealed class SessionOptions
+{
+    /// <summary>How 手机端 see this 电脑端.</summary>
+    public string PcName { get; init; } = "电脑端";
+
+    /// <summary>SHA-256 fingerprint (lowercase hex) of this 电脑端's TLS certificate; pairing proofs are bound to it.</summary>
+    public string ServerFingerprint { get; init; } = new('0', 64);
+
+    public IPairedDeviceStore PairedDeviceStore { get; init; } = new InMemoryPairedDeviceStore();
+
+    /// <summary>Source of PINs and QR tokens; tests make it deterministic.</summary>
+    public Func<int, byte[]> RandomBytes { get; init; } = RandomNumberGenerator.GetBytes;
+
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>Monotonic time for 独立光标 animations; tests use a fake clock.</summary>
+    public Func<TimeSpan> Clock { get; init; } = DefaultClock;
+
+    private static readonly System.Diagnostics.Stopwatch Stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+    private static TimeSpan DefaultClock() => Stopwatch.Elapsed;
+
+    /// <summary>投屏; null when this 电脑端 cannot cast.</summary>
+    public IScreenCastPort? ScreenCast { get; init; }
+}
+
+/// <summary>The PIN and QR token a new 手机端 must prove it knows to pair. Both change after every pairing.</summary>
+public sealed record PairingCode(string Pin, string Token);
+
+/// <summary>A paired 手机端 that is connected right now. <see cref="Id"/> is unique for the life of the process.</summary>
+public sealed record ConnectedDevice(int Id, string Name, string Fingerprint);
+
+/// <summary>
+/// 会话核心: pairs 手机端, tracks connected ones and turns their protocol messages into desktop port actions.
+/// Thread-safe: each connection may deliver messages from its own thread.
+/// </summary>
+/// <remarks>
+/// A connection must handshake first. A paired 手机端 (its certificate fingerprint is in the paired list) is then
+/// ready for input. Any other 手机端 may only send a <see cref="PairRequest"/>: a correct QR token pairs it at
+/// once (scanning the code on this screen is the confirmation); a correct PIN asks the user to allow it.
+/// Input from a 手机端 that is not paired drops the connection.
+/// </remarks>
+public sealed class SessionCore
+{
+    /// <summary>Wrong codes allowed before the PIN and token are replaced, so they cannot be guessed.</summary>
+    public const int MaxWrongCodes = 5;
+
+    private const int MaxDeviceNameLength = 64;
+
+    private readonly IDesktopPort _desktop;
+    private readonly SessionOptions _options;
+    private readonly Lock _lock = new();
+    private readonly List<PairedDevice> _paired;
+    private readonly List<DeviceConnection> _ready = [];
+    private readonly List<DeviceConnection> _all = [];
+    private readonly Dictionary<(int Device, int Contact), TouchPoint> _touches = [];
+    private readonly CursorField _cursors;
+    private const int MaxTouchPointers = 10;
+    private int _wrongCodes;
+    private PairingCode _code;
+    private volatile bool _popupsEnabled = true;
+
+    public SessionCore(IDesktopPort desktop, SessionOptions? options = null)
+    {
+        _desktop = desktop;
+        _options = options ?? new SessionOptions();
+        _cursors = new CursorField(desktop, _options.Clock);
+        _paired = [.. _options.PairedDeviceStore.Load()];
+        _code = NewCode();
+    }
+
+    /// <summary>Raised (on the calling thread) whenever <see cref="ConnectedDeviceCount"/> changes.</summary>
+    public event Action? ConnectionsChanged;
+
+    /// <summary>Raised (on the calling thread) whenever <see cref="CurrentPairingCode"/> changes.</summary>
+    public event Action? PairingCodeChanged;
+
+    /// <summary>Raised (on the calling thread) whenever <see cref="PairedDevices"/> changes.</summary>
+    public event Action? PairedDevicesChanged;
+
+    public int ConnectedDeviceCount
+    {
+        get { lock (_lock) return _ready.Count; }
+    }
+
+    /// <summary>Paired 手机端 connected right now, in connection order.</summary>
+    public IReadOnlyList<ConnectedDevice> ConnectedDevices
+    {
+        get { lock (_lock) return [.. _ready.Select(d => new ConnectedDevice(d.Id, d.Name, d.Fingerprint!))]; }
+    }
+
+    public PairingCode CurrentPairingCode
+    {
+        get { lock (_lock) return _code; }
+    }
+
+    public IReadOnlyList<PairedDevice> PairedDevices
+    {
+        get { lock (_lock) return [.. _paired]; }
+    }
+
+    public string PcName => _options.PcName;
+
+    public string ServerFingerprint => _options.ServerFingerprint;
+
+    /// <summary>电脑端 setting: when off, 弹窗消息 are not shown and the sender gets <see cref="PopupRejected"/>.</summary>
+    public bool PopupsEnabled
+    {
+        get => _popupsEnabled;
+        set => _popupsEnabled = value;
+    }
+
+    /// <summary>Starts tracking a new transport connection; it counts as connected once it is paired and handshaken.</summary>
+    /// <param name="clientFingerprint">SHA-256 of the 手机端's TLS client certificate (lowercase hex); null if it sent none.</param>
+    /// <param name="send">Delivers a message back to this 手机端; must not block.</param>
+    /// <param name="drop">Closes the transport connection; the session core calls it to kick a 手机端. Must not block.</param>
+    public DeviceConnection Accept(string? clientFingerprint, Action<Message>? send = null, Action? drop = null) =>
+        new(this, clientFingerprint, send ?? (_ => { }), drop ?? (() => { }));
+
+    /// <summary>Disconnects one connected 手机端; it may reconnect on its own.</summary>
+    public void Disconnect(int deviceId)
+    {
+        DeviceConnection? device;
+        lock (_lock) device = _ready.Find(d => d.Id == deviceId);
+        if (device is not null) Kick(device, DisconnectReason.ByUser);
+    }
+
+    /// <summary>
+    /// 一键断开: drops every 手机端 connection at once, releasing any keys and buttons they hold, and ignores
+    /// whatever input they still had in flight.
+    /// </summary>
+    public void DisconnectAll()
+    {
+        List<DeviceConnection> all;
+        lock (_lock) all = [.. _all];
+        foreach (var device in all) Kick(device, DisconnectReason.All);
+    }
+
+    /// <summary>Forgets a paired 手机端 and drops it if connected: it has to pair again to get back in.</summary>
+    public void RemovePairedDevice(string fingerprint)
+    {
+        List<DeviceConnection> connected;
+        lock (_lock)
+        {
+            if (_paired.RemoveAll(p => p.Fingerprint == fingerprint) == 0) return;
+            _options.PairedDeviceStore.Save([.. _paired]);
+            connected = [.. _all.Where(d => d.Fingerprint == fingerprint)];
+        }
+        PairedDevicesChanged?.Invoke();
+        foreach (var device in connected) Kick(device, DisconnectReason.Removed);
+    }
+
+    private void Kick(DeviceConnection device, DisconnectReason reason)
+    {
+        Close(device);
+        device.Send(new Disconnected(reason));
+        device.Drop();
+    }
+
+    internal void Handle(DeviceConnection device, Message message)
+    {
+        var events = new Events();
+        Message? reply = null;
+        string? askToPair = null;
+        lock (_lock)
+        {
+            switch (message)
+            {
+                case Handshake h when device.State == DeviceState.New:
+                    if (h.Version != ProtocolCodec.CurrentVersion)
+                        throw new ProtocolException($"Unsupported protocol version {h.Version}");
+                    var paired = FindPaired(device.Fingerprint);
+                    if (paired is not null)
+                    {
+                        device.Name = paired.Name;
+                        MakeReady(device, ref events);
+                    }
+                    else
+                    {
+                        device.State = DeviceState.Unpaired;
+                    }
+                    reply = new Welcome(paired is not null, _options.PcName);
+                    break;
+                case not Handshake when device.State == DeviceState.New:
+                    throw new ProtocolException("Expected handshake first");
+                case not Handshake when device.State == DeviceState.Closed:
+                    throw new ProtocolException("Connection closed");
+                case Heartbeat:
+                    reply = new Heartbeat();
+                    break;
+                case PairRequest r when device.State == DeviceState.Unpaired:
+                    reply = HandlePairRequest(device, r, ref events, out askToPair);
+                    break;
+                case PairRequest:
+                    throw new ProtocolException("Unexpected pair request");
+                case not Handshake when device.State != DeviceState.Ready:
+                    throw new ProtocolException("This device is not paired");
+                case SetCursorMode { Mode: CursorMode.Independent }:
+                    _cursors.Add(device.Id, device.Name, device.Appearance);
+                    break;
+                case SetCursorMode:
+                    _cursors.Remove(device.Id);
+                    break;
+                case CursorAppearance a:
+                    device.Appearance = a;
+                    _cursors.SetAppearance(device.Id, a);
+                    break;
+                case RelativeMove m when _cursors.Has(device.Id):
+                    _cursors.MoveBy(device.Id, m.Dx, m.Dy);
+                    break;
+                case ButtonDown d when _cursors.Has(device.Id):
+                    _cursors.Press(device.Id, d.Button);
+                    break;
+                case ButtonUp u when _cursors.Has(device.Id):
+                    _cursors.Release(device.Id, u.Button);
+                    break;
+                case Scroll sc when _cursors.Has(device.Id):
+                    _cursors.Wheel(device.Id, () => _desktop.ScrollWheel(sc.Dx, sc.Dy));
+                    break;
+                case Zoom z when _cursors.Has(device.Id):
+                    _cursors.Wheel(device.Id, () => _desktop.CtrlScrollWheel(z.Delta));
+                    break;
+                case RelativeMove m:
+                    _desktop.MoveCursorBy(m.Dx, m.Dy);
+                    break;
+                case ButtonDown d:
+                    _desktop.PressButton(d.Button);
+                    if (!device.HeldButtons.Contains(d.Button)) device.HeldButtons.Add(d.Button);
+                    break;
+                case ButtonUp u:
+                    _desktop.ReleaseButton(u.Button);
+                    device.HeldButtons.Remove(u.Button);
+                    break;
+                case TextInput t:
+                    _desktop.TypeText(t.Text);
+                    break;
+                case KeyDown k:
+                    _desktop.PressKey(k.Key);
+                    if (!device.HeldKeys.Contains(k.Key)) device.HeldKeys.Add(k.Key);
+                    break;
+                case KeyUp k:
+                    _desktop.ReleaseKey(k.Key);
+                    device.HeldKeys.Remove(k.Key);
+                    break;
+                case PopupMessage p when _popupsEnabled:
+                    _desktop.ShowPopup(device.Name, p);
+                    break;
+                case PopupMessage:
+                    reply = new PopupRejected();
+                    break;
+                case RequestDisplays:
+                    reply = new DisplayList([.. (_options.ScreenCast?.GetDisplays() ?? []).Select(d => d.Info)]);
+                    break;
+                case TouchFrame t:
+                    Touch(device, t);
+                    break;
+                case StartCast c:
+                    reply = StartCast(device, c);
+                    break;
+                case StopCast:
+                    if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
+                    device.Casting = false;
+                    break;
+                case Scroll sc:
+                    _desktop.ScrollWheel(sc.Dx, sc.Dy);
+                    break;
+                case Zoom z:
+                    _desktop.CtrlScrollWheel(z.Delta);
+                    break;
+                default:
+                    throw new ProtocolException($"Unexpected message {message}");
+            }
+        }
+        if (reply is not null) device.Send(reply);
+        if (askToPair is not null) _desktop.AskToPair(askToPair, allowed => Decide(device, allowed));
+        events.Raise(this);
+    }
+
+    private Message StartCast(DeviceConnection device, StartCast request)
+    {
+        if (_options.ScreenCast is not { } cast) return new CastStopped("这台电脑不支持投屏");
+        var display = cast.GetDisplays().FirstOrDefault(d => d.Info.Id == request.DisplayId)?.Info;
+        if (display is null) return new CastStopped("找不到这块显示器，可能已经拔掉了");
+        if (request.Fps is < 1 or > 120) throw new ProtocolException($"Bad frame rate {request.Fps}");
+        cast.StartCast(device.Id, display, request);
+        device.Casting = true;
+        return new CastStarted(display.Id, display.Width, display.Height);
+    }
+
+    /// <summary>
+    /// 触屏输入: maps the 手机端's contacts onto the display and injects one frame holding every contact touching
+    /// now, this device's and other devices'. Each finger gets a pointer id no other finger is using.
+    /// </summary>
+    private void Touch(DeviceConnection device, TouchFrame frame)
+    {
+        var display = _options.ScreenCast?.GetDisplays().FirstOrDefault(d => d.Info.Id == frame.DisplayId);
+        if (display is null) return;
+        var points = new List<TouchPoint>();
+        foreach (var contact in frame.Contacts)
+        {
+            var key = (device.Id, contact.Id);
+            var known = _touches.TryGetValue(key, out var touch);
+            if (!known && contact.Phase != TouchPhase.Down) continue; // a finger we never saw land
+            if (!known)
+            {
+                var free = Enumerable.Range(0, MaxTouchPointers).Where(id => _touches.Values.All(t => t.PointerId != id)).ToList();
+                if (free.Count == 0) continue;
+                touch = new TouchPoint(free[0], TouchPhase.Down, 0, 0);
+            }
+            var x = display.Left + (int)Math.Round(contact.X / 65535.0 * (display.Info.Width - 1));
+            var y = display.Top + (int)Math.Round(contact.Y / 65535.0 * (display.Info.Height - 1));
+            var phase = known && contact.Phase == TouchPhase.Down ? TouchPhase.Move : contact.Phase;
+            var point = new TouchPoint(touch!.PointerId, phase, x, y);
+            points.Add(point);
+            if (phase == TouchPhase.Up) _touches.Remove(key);
+            else _touches[key] = point with { Phase = TouchPhase.Move };
+        }
+        if (points.Count == 0) return;
+        // An 独立光标 flies to where the finger landed (the touch itself does not wait for it).
+        if (points.FirstOrDefault(p => p.Phase == TouchPhase.Down) is { } landed) _cursors.FlyTo(device.Id, landed.X, landed.Y);
+        // Windows wants every contact in each frame: add the fingers that did not change.
+        var changed = points.Select(p => p.PointerId).ToHashSet();
+        points.AddRange(_touches.Values.Where(t => !changed.Contains(t.PointerId)));
+        _desktop.InjectTouch(points);
+    }
+
+    /// <summary>Lifts every finger a departing device still has down.</summary>
+    private void LiftTouches(DeviceConnection device)
+    {
+        var mine = _touches.Where(t => t.Key.Device == device.Id).ToList();
+        if (mine.Count == 0) return;
+        foreach (var t in mine) _touches.Remove(t.Key);
+        _desktop.InjectTouch([.. mine.Select(t => t.Value with { Phase = TouchPhase.Up }), .. _touches.Values]);
+    }
+
+    /// <summary>What to draw for every 独立光标 right now (positions mid-animation included).</summary>
+    public IReadOnlyList<CursorVisual> CursorFrame()
+    {
+        lock (_lock) return _cursors.Frame();
+    }
+
+    /// <summary>
+    /// Works out the style under 独立光标 that came to rest. Call a few times a second, off the UI thread. The (slow)
+    /// inference runs outside the lock, so input is never held up by it.
+    /// </summary>
+    public void InferCursorStyles()
+    {
+        IReadOnlyList<(int DeviceId, double X, double Y)> todo;
+        lock (_lock) todo = _cursors.StylesToInfer();
+        foreach (var (deviceId, x, y) in todo)
+        {
+            var style = _desktop.InferCursorStyle((int)Math.Round(x), (int)Math.Round(y));
+            lock (_lock) _cursors.ApplyInferredStyle(deviceId, x, y, style);
+        }
+    }
+
+    /// <summary>
+    /// Whose 投屏 a new video connection belongs to: the connected, paired 手机端 with this certificate that has
+    /// started a cast. Null means the video connection must be closed.
+    /// </summary>
+    public int? AuthorizeVideo(string? fingerprint)
+    {
+        if (fingerprint is null) return null;
+        lock (_lock) return _ready.LastOrDefault(d => d.Fingerprint == fingerprint && d.Casting)?.Id;
+    }
+
+    private Message? HandlePairRequest(DeviceConnection device, PairRequest request, ref Events events, out string? askToPair)
+    {
+        askToPair = null;
+        if (device.Fingerprint is null) return new PairResult(PairOutcome.Rejected);
+        var secret = request.Method == PairMethod.QrCode
+            ? Convert.FromHexString(_code.Token)
+            : PairingCrypto.PinSecret(_code.Pin);
+        var expected = PairingCrypto.Proof(secret, device.Fingerprint, _options.ServerFingerprint);
+        if (!PairingCrypto.ProofsEqual(expected, request.Proof))
+        {
+            if (++_wrongCodes >= MaxWrongCodes) RotateCode(ref events);
+            return new PairResult(PairOutcome.WrongCode);
+        }
+        var name = CleanName(request.DeviceName);
+        RotateCode(ref events);
+        if (request.Method == PairMethod.QrCode)
+        {
+            Trust(device, name, ref events);
+            return new PairResult(PairOutcome.Accepted);
+        }
+        device.State = DeviceState.AwaitingConfirmation;
+        device.Name = name;
+        askToPair = name;
+        return null;
+    }
+
+    /// <summary>The user's answer to <see cref="IDesktopPort.AskToPair"/>; ignored if the device has gone meanwhile.</summary>
+    private void Decide(DeviceConnection device, bool allowed)
+    {
+        var events = new Events();
+        lock (_lock)
+        {
+            if (device.State != DeviceState.AwaitingConfirmation) return;
+            if (allowed) Trust(device, device.Name, ref events);
+            else device.State = DeviceState.Unpaired;
+        }
+        device.Send(new PairResult(allowed ? PairOutcome.Accepted : PairOutcome.Rejected));
+        events.Raise(this);
+    }
+
+    private void Trust(DeviceConnection device, string name, ref Events events)
+    {
+        _paired.RemoveAll(p => p.Fingerprint == device.Fingerprint);
+        _paired.Add(new PairedDevice(device.Fingerprint!, name, _options.Time.GetUtcNow()));
+        _options.PairedDeviceStore.Save([.. _paired]);
+        device.Name = name;
+        events.PairedDevices = true;
+        MakeReady(device, ref events);
+    }
+
+    private void MakeReady(DeviceConnection device, ref Events events)
+    {
+        device.State = DeviceState.Ready;
+        _ready.Add(device);
+        events.Connections = true;
+    }
+
+    private PairedDevice? FindPaired(string? fingerprint) =>
+        fingerprint is null ? null : _paired.Find(p => p.Fingerprint == fingerprint);
+
+    private void RotateCode(ref Events events)
+    {
+        _code = NewCode();
+        _wrongCodes = 0;
+        events.PairingCode = true;
+    }
+
+    private PairingCode NewCode()
+    {
+        var pin = (BitConverter.ToUInt32(_options.RandomBytes(4)) % 1_000_000).ToString("D6");
+        return new PairingCode(pin, Convert.ToHexStringLower(_options.RandomBytes(16)));
+    }
+
+    private static string CleanName(string name)
+    {
+        var trimmed = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (trimmed.Length > MaxDeviceNameLength) trimmed = trimmed[..MaxDeviceNameLength];
+        return trimmed.Length == 0 ? "手机端" : trimmed;
+    }
+
+    internal void Register(DeviceConnection device)
+    {
+        lock (_lock) _all.Add(device);
+    }
+
+    internal void Close(DeviceConnection device)
+    {
+        lock (_lock)
+        {
+            _all.Remove(device);
+            var wasReady = device.State == DeviceState.Ready;
+            device.State = DeviceState.Closed;
+            if (!wasReady) return;
+            _ready.Remove(device);
+            if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
+            device.Casting = false;
+            LiftTouches(device);
+            _cursors.Remove(device.Id);
+            // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
+            for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
+            device.HeldKeys.Clear();
+            foreach (var button in device.HeldButtons) _desktop.ReleaseButton(button);
+            device.HeldButtons.Clear();
+        }
+        ConnectionsChanged?.Invoke();
+    }
+
+    /// <summary>Which change events to raise once the lock is released.</summary>
+    private struct Events
+    {
+        public bool Connections;
+        public bool PairingCode;
+        public bool PairedDevices;
+
+        public readonly void Raise(SessionCore session)
+        {
+            if (PairedDevices) session.PairedDevicesChanged?.Invoke();
+            if (PairingCode) session.PairingCodeChanged?.Invoke();
+            if (Connections) session.ConnectionsChanged?.Invoke();
+        }
+    }
+}
+
+internal enum DeviceState
+{
+    /// <summary>Waiting for the handshake.</summary>
+    New,
+
+    /// <summary>Handshaken but not paired: only a pair request is allowed.</summary>
+    Unpaired,
+
+    /// <summary>Sent the right PIN; waiting for the user to allow it on the 电脑端.</summary>
+    AwaitingConfirmation,
+
+    /// <summary>Paired and handshaken: its input reaches the desktop.</summary>
+    Ready,
+
+    Closed,
+}
+
+/// <summary>One 手机端 transport connection as seen by the session core.</summary>
+public sealed class DeviceConnection
+{
+    private static int _nextId;
+    private readonly SessionCore _session;
+
+    internal DeviceConnection(SessionCore session, string? fingerprint, Action<Message> send, Action drop)
+    {
+        _session = session;
+        Fingerprint = fingerprint;
+        Send = send;
+        Drop = drop;
+        session.Register(this);
+    }
+
+    public int Id { get; } = Interlocked.Increment(ref _nextId);
+
+    /// <summary>How the user sees this 手机端: its paired name, or "手机端" until it is paired.</summary>
+    public string Name { get; internal set; } = "手机端";
+
+    /// <summary>SHA-256 of the 手机端's TLS client certificate, or null if it presented none.</summary>
+    public string? Fingerprint { get; }
+
+    internal Action<Message> Send { get; }
+
+    internal Action Drop { get; }
+
+    internal DeviceState State { get; set; }
+
+    /// <summary>Keys this device pressed and has not released yet, in press order.</summary>
+    internal List<int> HeldKeys { get; } = [];
+
+    /// <summary>The 独立光标 look this device asked for (kept while it is in 接管光标 too).</summary>
+    internal CursorAppearance Appearance { get; set; } = CursorAppearance.Default;
+
+    /// <summary>Whether this device has a 投屏 going.</summary>
+    internal bool Casting { get; set; }
+
+    /// <summary>Mouse buttons this device pressed and has not released yet.</summary>
+    internal List<MouseButton> HeldButtons { get; } = [];
+
+    /// <summary>Handles one message; throws <see cref="ProtocolException"/> when the connection should be dropped.</summary>
+    public void Receive(Message message) => _session.Handle(this, message);
+
+    public void Close() => _session.Close(this);
+}

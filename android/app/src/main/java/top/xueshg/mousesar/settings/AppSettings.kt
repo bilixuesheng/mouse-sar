@@ -1,0 +1,102 @@
+package top.xueshg.mousesar.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.mutableStateOf
+import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.core.protocol.CursorMode
+import top.xueshg.mousesar.core.protocol.Message
+import top.xueshg.mousesar.core.protocol.SetCursorMode
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+/**
+ * 手机端 settings: persisted in SharedPreferences and observable from Compose (reading a property inside a
+ * composable recomposes it when the value changes). One instance per process, shared by the Activity and the
+ * 悬浮窗 service: use [AppSettings.get].
+ */
+class AppSettings private constructor(prefs: SharedPreferences) {
+    /** 光标灵敏度: cursor travel per finger travel on the 触控板. */
+    var sensitivity by prefs.float("sensitivity", 1f)
+
+    /** 自然滚动: the content follows the fingers. */
+    var naturalScroll by prefs.boolean("natural_scroll", true)
+
+    /** 光标模式: true for 独立光标, false for 接管光标. Each 手机端 chooses its own. */
+    var independentCursor by prefs.boolean("independent_cursor", false)
+
+    // 独立光标 look (0xRRGGBB colours). The fill is always black and has no setting.
+    var cursorEdgeRgb by prefs.int("cursor_edge", CursorAppearance.Default.edgeRgb)
+    var cursorGlowRgb by prefs.int("cursor_glow", CursorAppearance.Default.glowRgb)
+    var cursorGlowStrength by prefs.int("cursor_glow_strength", CursorAppearance.Default.glowStrength)
+    var cursorShowLabel by prefs.boolean("cursor_label", CursorAppearance.Default.showLabel)
+
+    /** What to tell the 电脑端 about this phone's cursor, on every connection and after every change. */
+    fun cursorMessages(): List<Message> = listOf(
+        CursorAppearance(cursorEdgeRgb, cursorGlowRgb, cursorGlowStrength, cursorShowLabel),
+        SetCursorMode(if (independentCursor) CursorMode.Independent else CursorMode.Takeover),
+    )
+
+    // 悬浮窗: remembered between uses and app restarts. Position and size are window pixels; -1 means not set yet.
+    var floatingX by prefs.int("floating_x", -1)
+    var floatingY by prefs.int("floating_y", -1)
+    var floatingWidth by prefs.int("floating_width", -1)
+    var floatingHeight by prefs.int("floating_height", -1)
+    var floatingAlpha by prefs.float("floating_alpha", 0.92f)
+    var floatingCollapsed by prefs.boolean("floating_collapsed", false)
+    var floatingBallX by prefs.int("floating_ball_x", -1)
+    var floatingBallY by prefs.int("floating_ball_y", -1)
+
+    // 投屏: the display (-1 = the primary one), resolution limit (0 = 原始) and bitrate (0 = 自动) last chosen.
+    var castDisplayId by prefs.int("cast_display", -1)
+    var castMaxHeight by prefs.int("cast_max_height", 0)
+    var castBitrateKbps by prefs.int("cast_bitrate", 0)
+
+    /** 悬浮窗 mode: true for 键盘模式, false for 触控板模式. */
+    var floatingKeyboard by prefs.boolean("floating_keyboard", false)
+
+    companion object {
+        const val MIN_SENSITIVITY = 0.3f
+        const val MAX_SENSITIVITY = 3f
+        const val MIN_FLOATING_ALPHA = 0.3f
+
+        @Volatile
+        private var instance: AppSettings? = null
+
+        fun get(context: Context): AppSettings = instance ?: synchronized(this) {
+            instance ?: AppSettings(
+                context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE),
+            ).also { instance = it }
+        }
+    }
+}
+
+/** A SharedPreferences value mirrored in Compose state; writes go to both. */
+internal class Pref<T>(
+    private val prefs: SharedPreferences,
+    private val key: String,
+    default: T,
+    read: SharedPreferences.(String, T) -> T,
+    private val write: SharedPreferences.Editor.(String, T) -> Unit,
+) : ReadWriteProperty<Any?, T> {
+    private val state = mutableStateOf(prefs.read(key, default))
+
+    override fun getValue(thisRef: Any?, property: KProperty<*>): T = state.value
+
+    override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        state.value = value
+        prefs.edit().apply { write(key, value) }.apply()
+    }
+}
+
+internal fun SharedPreferences.float(key: String, default: Float) =
+    Pref(this, key, default, { k, d -> getFloat(k, d) }, { k, v -> putFloat(k, v) })
+
+internal fun SharedPreferences.boolean(key: String, default: Boolean) =
+    Pref(this, key, default, { k, d -> getBoolean(k, d) }, { k, v -> putBoolean(k, v) })
+
+internal fun SharedPreferences.int(key: String, default: Int) =
+    Pref(this, key, default, { k, d -> getInt(k, d) }, { k, v -> putInt(k, v) })
+
+internal fun SharedPreferences.string(key: String, default: String) =
+    Pref(this, key, default, { k, d -> getString(k, d) ?: d }, { k, v -> putString(k, v) })
