@@ -10,6 +10,12 @@
         <TextBlock x:Name="AddressText" Style="{StaticResource BodyTextBlockStyle}" IsTextSelectionEnabled="True" />
         <TextBlock x:Name="StatusText" Style="{StaticResource SubtitleTextBlockStyle}" />
 
+        <TextBlock Text="已连接的手机" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+        <StackPanel x:Name="ConnectedList" Spacing="4" />
+
+        <TextBlock Text="已配对的手机" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+        <StackPanel x:Name="PairedList" Spacing="4" />
+
         <TextBlock Text="配对新手机" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
         <StackPanel Orientation="Horizontal" Spacing="20">
             <Border Background="White" CornerRadius="8" Padding="8">
@@ -29,6 +35,11 @@
         <StackPanel Orientation="Horizontal" Spacing="8">
             <NumberBox x:Name="PortBox" Header="监听端口" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Hidden" Width="160" />
             <Button Content="保存" VerticalAlignment="Bottom" Click="OnSavePortClicked" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBox x:Name="HotkeyBox" Header="一键断开所有手机端（点这里后按下新的组合键）" Width="300" IsReadOnly="True"
+                     PreviewKeyDown="OnHotkeyKeyDown" />
+            <Button Content="保存" VerticalAlignment="Bottom" Click="OnSaveHotkeyClicked" />
         </StackPanel>
         <TextBlock x:Name="SettingsHint" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
 

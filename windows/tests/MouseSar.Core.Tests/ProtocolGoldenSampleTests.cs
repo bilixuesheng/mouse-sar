@@ -69,6 +69,8 @@ public class ProtocolGoldenSampleTests
             "PopupRejected" => new PopupRejected(),
             "Scroll" => new Scroll(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
             "Zoom" => new Zoom(int.Parse(fields["delta"])),
+            "Heartbeat" => new Heartbeat(),
+            "Disconnected" => new Disconnected(Enum.Parse<DisconnectReason>(fields["reason"])),
             "PairRequest" => new PairRequest(Enum.Parse<PairMethod>(fields["method"]), fields["proof"], fields["deviceName"]),
             "PairResult" => new PairResult(Enum.Parse<PairOutcome>(fields["result"])),
             "Welcome" => new Welcome(bool.Parse(fields["paired"]), fields["pcName"]),

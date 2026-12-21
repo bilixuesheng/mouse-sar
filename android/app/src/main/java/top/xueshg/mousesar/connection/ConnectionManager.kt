@@ -5,36 +5,54 @@ import android.os.Build
 import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import top.xueshg.mousesar.core.pairing.PairingCrypto
 import top.xueshg.mousesar.core.pairing.PairingInvite
 import top.xueshg.mousesar.core.pairing.hexToBytes
+import top.xueshg.mousesar.core.protocol.DisconnectReason
+import top.xueshg.mousesar.core.protocol.Disconnected
+import top.xueshg.mousesar.core.protocol.Heartbeat
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.PairMethod
 import top.xueshg.mousesar.core.protocol.PairOutcome
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.min
 
 /**
  * 连接层: the one control connection this 手机端 has, shared by the Activity and the 悬浮窗. Connects to 已配对
- * 电脑端, pairs new ones by QR code or PIN, and reports the state for the UI to follow.
+ * 电脑端, pairs new ones by QR code or PIN, reconnects on its own when the link drops, and reports the state for
+ * the UI to follow.
  */
 object ConnectionManager {
     sealed interface State {
         data object Idle : State
         data class Connecting(val pcName: String) : State
         data class Connected(val pc: PairedPc, val connection: PcConnection) : State
+
+        /** The link dropped; trying again until it is back, the user gives up, or the 电脑端 refuses. */
+        data class Reconnecting(val pc: PairedPc) : State
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<State>(State.Idle)
     private val _incoming = MutableSharedFlow<Message>(extraBufferCapacity = 64)
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private var reconnectJob: Job? = null
+
+    /** Whether the automatic connection at app start was already tried; it happens once per process. */
+    @Volatile
+    var autoConnectTried = false
 
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -83,8 +101,12 @@ object ConnectionManager {
         (_state.value as? State.Connected)?.connection?.send(messages)
     }
 
+    /** The user disconnects (or gives up reconnecting): back to the 首页, no automatic reconnection. */
     fun disconnect() {
-        (_state.value as? State.Connected)?.connection?.close()
+        reconnectJob?.cancel()
+        val current = _state.value
+        _state.value = State.Idle
+        (current as? State.Connected)?.connection?.close()
     }
 
     private suspend fun pairAndAttach(
@@ -121,17 +143,80 @@ object ConnectionManager {
         PairedPcs.get(context).save(pc)
         val connected = State.Connected(pc, connection)
         _state.value = connected
+        val kicked = AtomicReference<DisconnectReason?>(null)
         connection.start(
             scope,
-            onMessage = { _incoming.tryEmit(it) },
+            onMessage = { message ->
+                when (message) {
+                    is Disconnected -> kicked.set(message.reason)
+                    Heartbeat -> Unit
+                    else -> _incoming.tryEmit(message)
+                }
+            },
             onClosed = {
-                if (_state.compareAndSet(connected, State.Idle)) _notices.tryEmit("与“${pc.name}”的连接已断开")
+                val reason = kicked.get()
+                when {
+                    reason == null -> if (_state.compareAndSet(connected, State.Reconnecting(pc))) reconnect(context, pc)
+                    _state.compareAndSet(connected, State.Idle) -> {
+                        if (reason == DisconnectReason.Removed) PairedPcs.get(context).remove(pc.fingerprint)
+                        _notices.tryEmit(
+                            when (reason) {
+                                DisconnectReason.ByUser -> "“${pc.name}”断开了这台手机"
+                                DisconnectReason.All -> "“${pc.name}”断开了所有手机"
+                                DisconnectReason.Removed -> "“${pc.name}”移除了这台手机，需要重新配对"
+                            },
+                        )
+                    }
+                }
             },
         )
     }
 
+    /** 自动重连: retries with growing pauses, using the 电脑端's current address when it is heard on the LAN. */
+    private fun reconnect(context: Context, pc: PairedPc) {
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            val discovery = Discovery.pcs(context)
+            val keepListening = launch { discovery.collect {} }
+            var pause = 1_000L
+            try {
+                while (isActive && _state.value == State.Reconnecting(pc)) {
+                    val host = discovery.value.firstOrNull { it.fingerprint == pc.fingerprint }?.host ?: pc.host
+                    val connection = try {
+                        PcConnection.open(host, pc.port, pc.fingerprint)
+                    } catch (e: PcIdentityMismatchException) {
+                        giveUp(pc, "“${pc.name}”的身份和配对时不一样，已停止重连")
+                        return@launch
+                    } catch (e: IOException) {
+                        delay(pause)
+                        pause = min(pause * 2, 10_000)
+                        continue
+                    }
+                    if (_state.value != State.Reconnecting(pc)) {
+                        connection.close() // the user gave up meanwhile
+                    } else if (!connection.welcome.paired) {
+                        connection.close()
+                        PairedPcs.get(context).remove(pc.fingerprint)
+                        giveUp(pc, "“${pc.name}”已经移除了这台手机，请重新配对")
+                    } else {
+                        attach(context, connection, host, pc.port)
+                        _notices.tryEmit("已重新连接“${pc.name}”")
+                    }
+                    return@launch
+                }
+            } finally {
+                keepListening.cancel()
+            }
+        }
+    }
+
+    private fun giveUp(pc: PairedPc, notice: String) {
+        if (_state.compareAndSet(State.Reconnecting(pc), State.Idle)) _notices.tryEmit(notice)
+    }
+
     /** Runs one connect or pair attempt, keeping [state] right and turning failures into text for the user. */
     private suspend fun attempt(label: String, block: suspend () -> String?): String? {
+        autoConnectTried = true
         disconnect()
         _state.value = State.Connecting(label)
         return try {

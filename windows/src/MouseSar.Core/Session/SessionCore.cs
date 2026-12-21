@@ -24,6 +24,9 @@ public sealed class SessionOptions
 /// <summary>The PIN and QR token a new 手机端 must prove it knows to pair. Both change after every pairing.</summary>
 public sealed record PairingCode(string Pin, string Token);
 
+/// <summary>A paired 手机端 that is connected right now. <see cref="Id"/> is unique for the life of the process.</summary>
+public sealed record ConnectedDevice(int Id, string Name, string Fingerprint);
+
 /// <summary>
 /// 会话核心: pairs 手机端, tracks connected ones and turns their protocol messages into desktop port actions.
 /// Thread-safe: each connection may deliver messages from its own thread.
@@ -45,7 +48,8 @@ public sealed class SessionCore
     private readonly SessionOptions _options;
     private readonly Lock _lock = new();
     private readonly List<PairedDevice> _paired;
-    private int _connectedDeviceCount;
+    private readonly List<DeviceConnection> _ready = [];
+    private readonly List<DeviceConnection> _all = [];
     private int _wrongCodes;
     private PairingCode _code;
     private volatile bool _popupsEnabled = true;
@@ -69,7 +73,13 @@ public sealed class SessionCore
 
     public int ConnectedDeviceCount
     {
-        get { lock (_lock) return _connectedDeviceCount; }
+        get { lock (_lock) return _ready.Count; }
+    }
+
+    /// <summary>Paired 手机端 connected right now, in connection order.</summary>
+    public IReadOnlyList<ConnectedDevice> ConnectedDevices
+    {
+        get { lock (_lock) return [.. _ready.Select(d => new ConnectedDevice(d.Id, d.Name, d.Fingerprint!))]; }
     }
 
     public PairingCode CurrentPairingCode
@@ -96,8 +106,49 @@ public sealed class SessionCore
     /// <summary>Starts tracking a new transport connection; it counts as connected once it is paired and handshaken.</summary>
     /// <param name="clientFingerprint">SHA-256 of the 手机端's TLS client certificate (lowercase hex); null if it sent none.</param>
     /// <param name="send">Delivers a message back to this 手机端; must not block.</param>
-    public DeviceConnection Accept(string? clientFingerprint, Action<Message>? send = null) =>
-        new(this, clientFingerprint, send ?? (_ => { }));
+    /// <param name="drop">Closes the transport connection; the session core calls it to kick a 手机端. Must not block.</param>
+    public DeviceConnection Accept(string? clientFingerprint, Action<Message>? send = null, Action? drop = null) =>
+        new(this, clientFingerprint, send ?? (_ => { }), drop ?? (() => { }));
+
+    /// <summary>Disconnects one connected 手机端; it may reconnect on its own.</summary>
+    public void Disconnect(int deviceId)
+    {
+        DeviceConnection? device;
+        lock (_lock) device = _ready.Find(d => d.Id == deviceId);
+        if (device is not null) Kick(device, DisconnectReason.ByUser);
+    }
+
+    /// <summary>
+    /// 一键断开: drops every 手机端 connection at once, releasing any keys and buttons they hold, and ignores
+    /// whatever input they still had in flight.
+    /// </summary>
+    public void DisconnectAll()
+    {
+        List<DeviceConnection> all;
+        lock (_lock) all = [.. _all];
+        foreach (var device in all) Kick(device, DisconnectReason.All);
+    }
+
+    /// <summary>Forgets a paired 手机端 and drops it if connected: it has to pair again to get back in.</summary>
+    public void RemovePairedDevice(string fingerprint)
+    {
+        List<DeviceConnection> connected;
+        lock (_lock)
+        {
+            if (_paired.RemoveAll(p => p.Fingerprint == fingerprint) == 0) return;
+            _options.PairedDeviceStore.Save([.. _paired]);
+            connected = [.. _all.Where(d => d.Fingerprint == fingerprint)];
+        }
+        PairedDevicesChanged?.Invoke();
+        foreach (var device in connected) Kick(device, DisconnectReason.Removed);
+    }
+
+    private void Kick(DeviceConnection device, DisconnectReason reason)
+    {
+        Close(device);
+        device.Send(new Disconnected(reason));
+        device.Drop();
+    }
 
     internal void Handle(DeviceConnection device, Message message)
     {
@@ -125,6 +176,11 @@ public sealed class SessionCore
                     break;
                 case not Handshake when device.State == DeviceState.New:
                     throw new ProtocolException("Expected handshake first");
+                case not Handshake when device.State == DeviceState.Closed:
+                    throw new ProtocolException("Connection closed");
+                case Heartbeat:
+                    reply = new Heartbeat();
+                    break;
                 case PairRequest r when device.State == DeviceState.Unpaired:
                     reply = HandlePairRequest(device, r, ref events, out askToPair);
                     break;
@@ -137,9 +193,11 @@ public sealed class SessionCore
                     break;
                 case ButtonDown d:
                     _desktop.PressButton(d.Button);
+                    if (!device.HeldButtons.Contains(d.Button)) device.HeldButtons.Add(d.Button);
                     break;
                 case ButtonUp u:
                     _desktop.ReleaseButton(u.Button);
+                    device.HeldButtons.Remove(u.Button);
                     break;
                 case TextInput t:
                     _desktop.TypeText(t.Text);
@@ -226,7 +284,7 @@ public sealed class SessionCore
     private void MakeReady(DeviceConnection device, ref Events events)
     {
         device.State = DeviceState.Ready;
-        _connectedDeviceCount++;
+        _ready.Add(device);
         events.Connections = true;
     }
 
@@ -253,17 +311,25 @@ public sealed class SessionCore
         return trimmed.Length == 0 ? "手机端" : trimmed;
     }
 
+    internal void Register(DeviceConnection device)
+    {
+        lock (_lock) _all.Add(device);
+    }
+
     internal void Close(DeviceConnection device)
     {
         lock (_lock)
         {
+            _all.Remove(device);
             var wasReady = device.State == DeviceState.Ready;
             device.State = DeviceState.Closed;
             if (!wasReady) return;
-            _connectedDeviceCount--;
-            // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) stuck down on the 电脑端.
+            _ready.Remove(device);
+            // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
             device.HeldKeys.Clear();
+            foreach (var button in device.HeldButtons) _desktop.ReleaseButton(button);
+            device.HeldButtons.Clear();
         }
         ConnectionsChanged?.Invoke();
     }
@@ -304,14 +370,19 @@ internal enum DeviceState
 /// <summary>One 手机端 transport connection as seen by the session core.</summary>
 public sealed class DeviceConnection
 {
+    private static int _nextId;
     private readonly SessionCore _session;
 
-    internal DeviceConnection(SessionCore session, string? fingerprint, Action<Message> send)
+    internal DeviceConnection(SessionCore session, string? fingerprint, Action<Message> send, Action drop)
     {
         _session = session;
         Fingerprint = fingerprint;
         Send = send;
+        Drop = drop;
+        session.Register(this);
     }
+
+    public int Id { get; } = Interlocked.Increment(ref _nextId);
 
     /// <summary>How the user sees this 手机端: its paired name, or "手机端" until it is paired.</summary>
     public string Name { get; internal set; } = "手机端";
@@ -321,10 +392,15 @@ public sealed class DeviceConnection
 
     internal Action<Message> Send { get; }
 
+    internal Action Drop { get; }
+
     internal DeviceState State { get; set; }
 
     /// <summary>Keys this device pressed and has not released yet, in press order.</summary>
     internal List<int> HeldKeys { get; } = [];
+
+    /// <summary>Mouse buttons this device pressed and has not released yet.</summary>
+    internal List<MouseButton> HeldButtons { get; } = [];
 
     /// <summary>Handles one message; throws <see cref="ProtocolException"/> when the connection should be dropped.</summary>
     public void Receive(Message message) => _session.Handle(this, message);

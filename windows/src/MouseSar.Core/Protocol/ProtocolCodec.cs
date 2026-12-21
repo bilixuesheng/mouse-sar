@@ -25,9 +25,11 @@ public static class ProtocolCodec
     private const byte PopupFlagFullScreen = 0x01;
     private const byte TypeScroll = 0x05;
     private const byte TypeZoom = 0x06;
+    private const byte TypeHeartbeat = 0x07;
     private const byte TypePairRequest = 0x20;
     private const byte TypePairResult = 0x21;
     private const byte TypeWelcome = 0x22;
+    private const byte TypeDisconnected = 0x23;
     private const byte TypeAnnounce = 0x30;
     private const byte WelcomeFlagPaired = 0x01;
     private const int HashLength = 32;
@@ -54,9 +56,11 @@ public static class ProtocolCodec
             PopupRejected => [TypePopupRejected],
             Scroll s => [TypeScroll, .. Int16(s.Dx), .. Int16(s.Dy)],
             Zoom z => [TypeZoom, .. Int16(z.Delta)],
+            Heartbeat => [TypeHeartbeat],
             PairRequest r => [TypePairRequest, (byte)r.Method, .. Hash(r.Proof), .. Utf8WithLength(r.DeviceName)],
             PairResult r => [TypePairResult, (byte)r.Result],
             Welcome w => [TypeWelcome, w.Paired ? WelcomeFlagPaired : (byte)0, .. Utf8WithLength(w.PcName)],
+            Disconnected d => [TypeDisconnected, (byte)d.Reason],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
@@ -106,10 +110,13 @@ public static class ProtocolCodec
             TypeScroll when payload.Length == 4 => new Scroll(
                 BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
             TypeZoom when payload.Length == 2 => new Zoom(BinaryPrimitives.ReadInt16BigEndian(payload)),
+            TypeHeartbeat when payload.IsEmpty => new Heartbeat(),
             TypePairRequest => DecodePairRequest(payload),
             TypePairResult when payload.Length == 1 && Enum.IsDefined((PairOutcome)payload[0]) =>
                 new PairResult((PairOutcome)payload[0]),
             TypeWelcome => DecodeWelcome(payload),
+            TypeDisconnected when payload.Length == 1 && Enum.IsDefined((DisconnectReason)payload[0]) =>
+                new Disconnected((DisconnectReason)payload[0]),
             TypeAnnounce => DecodeAnnounce(payload),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };

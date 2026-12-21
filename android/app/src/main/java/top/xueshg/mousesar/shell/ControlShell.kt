@@ -73,6 +73,7 @@ fun ControlShell(
     onCursorModeChange: (CursorMode) -> Unit,
     onDisconnect: () -> Unit,
     onSendPopup: (PopupMessage) -> Unit,
+    banner: String? = null,
     content: @Composable (mode: ControlMode, contentPadding: PaddingValues) -> Unit,
 ) {
     var dialog by rememberSaveable { mutableStateOf<ShellDialog?>(null) }
@@ -109,6 +110,19 @@ fun ControlShell(
                 CapsuleButton(cursorMode.label) { click { onCursorModeChange(cursorMode.toggled()) } }
                 CapsuleButton("弹窗消息") { click { dialog = ShellDialog.PopupMessage } }
                 CapsuleButton("设置") { click { dialog = ShellDialog.Settings } }
+            }
+        }
+
+        // Connection status, e.g. 正在重连: tap to give up and go back to the 首页.
+        if (banner != null) {
+            Surface(
+                onClick = { click(onDisconnect) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp),
+            ) {
+                Text("$banner 点按断开", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
             }
         }
 

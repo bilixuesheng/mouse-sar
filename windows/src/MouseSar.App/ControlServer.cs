@@ -16,6 +16,9 @@ namespace MouseSar.App;
 internal sealed class ControlServer(SessionCore session, X509Certificate2 certificate, int port) : IDisposable
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>The 手机端 sends a 心跳 every 5 s; this long without any data means the link is dead.</summary>
+    private const int ReadTimeoutMillis = 15_000;
     private readonly TcpListener _listener = new(IPAddress.Any, port);
     private readonly CancellationTokenSource _cts = new();
 
@@ -60,15 +63,20 @@ internal sealed class ControlServer(SessionCore session, X509Certificate2 certif
         }
 
         var fingerprint = tls.RemoteCertificate is { } remote ? PairingCrypto.Fingerprint(remote.GetRawCertData()) : null;
+        tls.ReadTimeout = ReadTimeoutMillis;
         var writeLock = new Lock();
-        var device = session.Accept(fingerprint, message =>
-        {
-            lock (writeLock)
+        var device = session.Accept(
+            fingerprint,
+            message =>
             {
-                try { tls.Write(ProtocolCodec.Encode(message)); }
-                catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
-            }
-        });
+                lock (writeLock)
+                {
+                    try { tls.Write(ProtocolCodec.Encode(message)); }
+                    catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+                }
+            },
+            // Kicked by the 会话核心 (断开, 一键断开, 移除): closing the socket ends the read loop below.
+            () => client.Dispose());
         try
         {
             while (ProtocolCodec.ReadFrame(tls) is { } message)

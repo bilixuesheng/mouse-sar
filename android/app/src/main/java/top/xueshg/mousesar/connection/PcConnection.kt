@@ -3,10 +3,14 @@ package top.xueshg.mousesar.connection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.core.pairing.PairingCrypto
 import top.xueshg.mousesar.core.protocol.Handshake
+import top.xueshg.mousesar.core.protocol.Heartbeat
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.PairMethod
 import top.xueshg.mousesar.core.protocol.PairOutcome
@@ -49,15 +53,36 @@ class PcConnection private constructor(
     suspend fun pair(method: PairMethod, secret: ByteArray, deviceName: String): PairOutcome = withContext(Dispatchers.IO) {
         val proof = PairingCrypto.proof(secret, PhoneIdentity.fingerprint, serverFingerprint)
         socket.soTimeout = PAIR_TIMEOUT_MILLIS
-        socket.outputStream.write(ProtocolCodec.encode(PairRequest(method, proof, deviceName)))
-        readUntil<PairResult>(input).result
+        val output = socket.outputStream
+        output.write(ProtocolCodec.encode(PairRequest(method, proof, deviceName)))
+        coroutineScope {
+            // Keep the link alive while the user decides; the 电脑端 drops connections that go quiet.
+            val heartbeat = launch {
+                while (isActive) {
+                    delay(HEARTBEAT_MILLIS)
+                    runCatching { output.write(ProtocolCodec.encode(Heartbeat)) }
+                }
+            }
+            try {
+                readUntil<PairResult>(input).result
+            } finally {
+                heartbeat.cancel()
+            }
+        }
     }
 
     /** Starts the reader and writer; [onMessage] runs on a background thread, [onClosed] once when it ends. */
     fun start(scope: CoroutineScope, onMessage: (Message) -> Unit, onClosed: () -> Unit) {
         this.onClosed = onClosed
-        socket.soTimeout = 0
+        // The 电脑端 answers every 心跳, so this long without data means the link is dead: drop it and reconnect.
+        socket.soTimeout = READ_TIMEOUT_MILLIS
         val output = socket.outputStream
+        scope.launch {
+            while (!closed.get()) {
+                outgoing.trySend(Heartbeat)
+                delay(HEARTBEAT_MILLIS)
+            }
+        }
         scope.launch(Dispatchers.IO) {
             try {
                 for (message in outgoing) output.write(ProtocolCodec.encode(message))
@@ -92,6 +117,8 @@ class PcConnection private constructor(
         private const val CONNECT_TIMEOUT_MILLIS = 3_000
         private const val HANDSHAKE_TIMEOUT_MILLIS = 10_000
         private const val PAIR_TIMEOUT_MILLIS = 90_000
+        private const val HEARTBEAT_MILLIS = 5_000L
+        private const val READ_TIMEOUT_MILLIS = 15_000
 
         /**
          * Connects over TLS and handshakes. With [expectedFingerprint] the 电脑端 must present that certificate

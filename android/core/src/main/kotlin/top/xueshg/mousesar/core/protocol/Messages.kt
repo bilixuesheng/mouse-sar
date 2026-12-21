@@ -34,6 +34,23 @@ data object PopupRejected : Message
 /** Wheel scroll in Windows wheel units (120 = one notch). [dy] > 0 scrolls up, [dx] > 0 scrolls right. */
 data class Scroll(val dx: Int, val dy: Int) : Message
 
+/** 心跳: the 手机端 sends one every few seconds and the 电脑端 answers each, so both notice a dead link. */
+data object Heartbeat : Message
+
+/** Sent right before the 电脑端 drops this 手机端 on purpose: do not reconnect on its own. */
+data class Disconnected(val reason: DisconnectReason) : Message
+
+enum class DisconnectReason(val code: Int) {
+    /** The user disconnected this 手机端 from the 电脑端's main window. */
+    ByUser(0),
+
+    /** 一键断开. */
+    All(1),
+
+    /** The user removed this 手机端's pairing: forget the 电脑端. */
+    Removed(2),
+}
+
 /** Zoom, equivalent to Ctrl + wheel by [delta] wheel units. Positive zooms in. */
 data class Zoom(val delta: Int) : Message
 

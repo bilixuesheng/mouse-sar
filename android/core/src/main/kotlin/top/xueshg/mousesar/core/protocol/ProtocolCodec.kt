@@ -36,6 +36,8 @@ object ProtocolCodec {
     private const val TYPE_PAIR_REQUEST: Byte = 0x20
     private const val TYPE_PAIR_RESULT: Byte = 0x21
     private const val TYPE_WELCOME: Byte = 0x22
+    private const val TYPE_DISCONNECTED: Byte = 0x23
+    private const val TYPE_HEARTBEAT: Byte = 0x07
     private const val TYPE_ANNOUNCE: Byte = 0x30
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
@@ -59,6 +61,8 @@ object ProtocolCodec {
             is PairRequest -> byteArrayOf(TYPE_PAIR_REQUEST, message.method.code.toByte()) +
                 hash(message.proof) + utf8WithLength(message.deviceName)
             is PairResult -> byteArrayOf(TYPE_PAIR_RESULT, message.result.code.toByte())
+            Heartbeat -> byteArrayOf(TYPE_HEARTBEAT)
+            is Disconnected -> byteArrayOf(TYPE_DISCONNECTED, message.reason.code.toByte())
             is Welcome -> byteArrayOf(TYPE_WELCOME, if (message.paired) WELCOME_FLAG_PAIRED.toByte() else 0) +
                 utf8WithLength(message.pcName)
             is Announce -> ByteBuffer.allocate(3).put(TYPE_ANNOUNCE).putShort(message.port.toU16Checked()).array() +
@@ -112,6 +116,10 @@ object ProtocolCodec {
             body[0] == TYPE_PAIR_RESULT && size == 1 ->
                 PairResult(PairOutcome.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown pair result"))
             body[0] == TYPE_WELCOME -> decodeWelcome(payload)
+            body[0] == TYPE_HEARTBEAT && size == 0 -> Heartbeat
+            body[0] == TYPE_DISCONNECTED && size == 1 -> Disconnected(
+                DisconnectReason.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown disconnect reason"),
+            )
             body[0] == TYPE_ANNOUNCE -> decodeAnnounce(payload)
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }

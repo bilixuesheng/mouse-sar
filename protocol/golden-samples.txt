@@ -15,11 +15,14 @@
 #   0x51 弹窗被拒绝  电脑端 → 手机端，电脑端已关闭接收弹窗。负载为空
 #   0x05 滚动        负载 = i16 dx + i16 dy，单位是 Windows 滚轮刻度（120 = 一格）；dy 正 = 向上滚，dx 正 = 向右滚
 #   0x06 缩放        负载 = i16 delta，等价于按住 Ctrl 滚动滚轮 delta；正 = 放大
+#   0x07 心跳        负载为空。手机端每 5 秒发一次，电脑端每收到一个就回一个；任一方 15 秒没收到任何数据就断开
 #   0x20 配对请求    手机端 → 电脑端。负载 = u8 方式（0 扫码、1 PIN）+ 32 字节配对证明（算法见 pairing-samples.txt）
 #                    + u16 设备名字节数 + UTF-8 设备名
 #   0x21 配对结果    电脑端 → 手机端。负载 = u8 结果（0 已允许、1 电脑端拒绝、2 配对码错误）
 #   0x22 欢迎        电脑端 → 手机端，回应握手。负载 = u8 标志（bit0 已配对，其余位必须为 0）+ u16 电脑名字节数 + UTF-8 电脑名
 #                    未配对的手机端只能发配对请求；发任何输入，电脑端都会断开连接
+#   0x23 断开通知    电脑端 → 手机端，电脑端主动断开前发送，手机端收到后不自动重连。负载 = u8 原因
+#                    （0 电脑端断开了这台、1 一键断开、2 移除了配对，手机端应忘记这台电脑）
 #   0x30 广播        电脑端 → 局域网，UDP 端口 47801，一个数据报就是一帧。负载 = u16 控制端口 + 32 字节证书指纹
 #                    + u16 电脑名字节数 + UTF-8 电脑名
 #
@@ -56,3 +59,7 @@ PairResult result=WrongCode | 00 02 21 02
 Welcome paired=true pcName=DESKTOP-1 | 00 0D 22 01 00 09 44 45 53 4B 54 4F 50 2D 31
 Welcome paired=false pcName=书房电脑 | 00 10 22 00 00 0C E4 B9 A6 E6 88 BF E7 94 B5 E8 84 91
 Announce port=47800 fingerprint=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf pcName=书房电脑 | 00 31 30 BA B8 A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC AD AE AF B0 B1 B2 B3 B4 B5 B6 B7 B8 B9 BA BB BC BD BE BF 00 0C E4 B9 A6 E6 88 BF E7 94 B5 E8 84 91
+Heartbeat | 00 01 07
+Disconnected reason=ByUser | 00 02 23 00
+Disconnected reason=All | 00 02 23 01
+Disconnected reason=Removed | 00 02 23 02

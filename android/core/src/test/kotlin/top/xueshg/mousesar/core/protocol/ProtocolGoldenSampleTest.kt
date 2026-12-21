@@ -69,6 +69,8 @@ class ProtocolGoldenSampleTest {
                 PairMethod.valueOf(fields.getValue("method")), fields.getValue("proof"), fields.getValue("deviceName"),
             )
             "PairResult" -> PairResult(PairOutcome.valueOf(fields.getValue("result")))
+            "Heartbeat" -> Heartbeat
+            "Disconnected" -> Disconnected(DisconnectReason.valueOf(fields.getValue("reason")))
             "Welcome" -> Welcome(fields.getValue("paired").toBooleanStrict(), fields.getValue("pcName"))
             "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))
             else -> error("Unknown message in golden sample: $text")

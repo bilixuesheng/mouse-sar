@@ -2,13 +2,18 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
 using QRCoder;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace MouseSar.App;
 
@@ -23,6 +28,8 @@ public sealed partial class MainWindow : Window
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
     private readonly TrayIcon _tray;
+    private readonly GlobalHotkey _hotkey;
+    private Hotkey? _pendingHotkey;
     private readonly Autostart _autostart =
         new(new SchtasksAutostartPort(), Environment.ProcessPath!, WindowsIdentity.GetCurrent().Name);
     private PcSettings _settings = PcSettings.Load(SettingsPath);
@@ -55,7 +62,14 @@ public sealed partial class MainWindow : Window
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         ShowPairingCode();
 
-        _tray = new TrayIcon(WinRT.Interop.WindowNative.GetWindowHandle(this), "Mouse SAR", ShowMainWindow, ExitApp);
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        _tray = new TrayIcon(hwnd, "Mouse SAR", ShowMainWindow, ExitApp);
+        _hotkey = new GlobalHotkey(hwnd, _session.DisconnectAll);
+        HotkeyBox.Text = _settings.DisconnectHotkey().ToString();
+        if (!_hotkey.Register(_settings.DisconnectHotkey()))
+            SettingsHint.Text = $"快捷键 {_settings.DisconnectHotkey()} 被其他程序占用，请换一个。";
+        _session.PairedDevicesChanged += () => DispatcherQueue.TryEnqueue(ShowPairedDevices);
+        ShowPairedDevices();
         // 关闭主窗口只是缩到托盘；只有托盘菜单的“退出”真正退出。
         AppWindow.Closing += (_, e) =>
         {
@@ -66,6 +80,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+            _hotkey.Dispose();
             _tray.Dispose();
             _broadcaster.Dispose();
             _server.Dispose();
@@ -171,8 +186,90 @@ public sealed partial class MainWindow : Window
 
     private void ShowStatus()
     {
-        var count = _session.ConnectedDeviceCount;
-        StatusText.Text = count == 0 ? "等待手机端连接…" : $"已连接（{count} 台手机端）";
+        var devices = _session.ConnectedDevices;
+        StatusText.Text = devices.Count == 0 ? "等待手机端连接…" : $"已连接（{devices.Count} 台手机端）";
+        ConnectedList.Children.Clear();
+        if (devices.Count == 0) ConnectedList.Children.Add(Caption("没有手机端连接。"));
+        foreach (var device in devices)
+            ConnectedList.Children.Add(DeviceRow(device.Name, null, "断开", () => _session.Disconnect(device.Id)));
+    }
+
+    private void ShowPairedDevices()
+    {
+        PairedList.Children.Clear();
+        var devices = _session.PairedDevices;
+        if (devices.Count == 0) PairedList.Children.Add(Caption("还没有配对的手机。"));
+        foreach (var device in devices)
+        {
+            PairedList.Children.Add(DeviceRow(
+                device.Name, $"配对于 {device.PairedAt.ToLocalTime():yyyy-MM-dd HH:mm}", "移除", () => ConfirmRemove(device)));
+        }
+    }
+
+    private async void ConfirmRemove(PairedDevice device)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = $"移除“{device.Name}”？",
+            Content = "移除后它会立刻断开，以后要重新配对才能连接。",
+            PrimaryButtonText = "移除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) _session.RemovePairedDevice(device.Fingerprint);
+    }
+
+    private static Grid DeviceRow(string name, string? detail, string action, Action onClick)
+    {
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        if (detail is not null) text.Children.Add(Caption(detail));
+        var button = new Button { Content = action, HorizontalAlignment = HorizontalAlignment.Right };
+        button.Click += (_, _) => onClick();
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(button, 1);
+        row.Children.Add(text);
+        row.Children.Add(button);
+        return row;
+    }
+
+    private static TextBlock Caption(string text) =>
+        new() { Text = text, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], TextWrapping = TextWrapping.Wrap };
+
+    /// <summary>Records the combination pressed in the hotkey box; it takes effect on 保存.</summary>
+    private void OnHotkeyKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        e.Handled = true;
+        static bool Down(VirtualKey key) =>
+            InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+        var modifiers = HotkeyModifiers.None;
+        if (Down(VirtualKey.Control)) modifiers |= HotkeyModifiers.Ctrl;
+        if (Down(VirtualKey.Menu)) modifiers |= HotkeyModifiers.Alt;
+        if (Down(VirtualKey.Shift)) modifiers |= HotkeyModifiers.Shift;
+        if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) modifiers |= HotkeyModifiers.Win;
+        var hotkey = Hotkey.FromKeyPress(modifiers, (int)e.Key);
+        if (hotkey is null) return; // still holding modifiers only, or not a usable combination
+        _pendingHotkey = hotkey;
+        HotkeyBox.Text = hotkey.ToString();
+    }
+
+    private void OnSaveHotkeyClicked(object sender, RoutedEventArgs e)
+    {
+        if (_pendingHotkey is not { } hotkey) return;
+        if (!_hotkey.Register(hotkey))
+        {
+            SettingsHint.Text = $"{hotkey} 被其他程序占用，请换一个。";
+            _hotkey.Register(_settings.DisconnectHotkey());
+            HotkeyBox.Text = _settings.DisconnectHotkey().ToString();
+            return;
+        }
+        _settings = _settings with { DisconnectAllHotkey = hotkey.ToString() };
+        _settings.Save(SettingsPath);
+        _pendingHotkey = null;
+        SettingsHint.Text = $"已保存：按 {hotkey} 断开所有手机端。";
     }
 
     private static IEnumerable<string> LocalIPv4Addresses() =>

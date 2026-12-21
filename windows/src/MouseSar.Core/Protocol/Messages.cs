@@ -28,6 +28,12 @@ public sealed record PopupRejected : Message;
 /// <summary>Wheel scroll in Windows wheel units (120 = one notch). <c>Dy</c> &gt; 0 scrolls up, <c>Dx</c> &gt; 0 scrolls right.</summary>
 public sealed record Scroll(int Dx, int Dy) : Message;
 
+/// <summary>
+/// 心跳: the 手机端 sends one every few seconds and the 电脑端 answers each, so both notice a dead link and the
+/// 手机端 can reconnect.
+/// </summary>
+public sealed record Heartbeat : Message;
+
 /// <summary>Zoom, equivalent to Ctrl + wheel by <c>Delta</c> wheel units. Positive zooms in.</summary>
 public sealed record Zoom(int Delta) : Message;
 
@@ -48,6 +54,24 @@ public sealed record Welcome(bool Paired, string PcName) : Message;
 /// lowercase hex, so a 手机端 can recognise a paired 电脑端 whatever its current IP.
 /// </summary>
 public sealed record Announce(int Port, string Fingerprint, string PcName) : Message;
+
+/// <summary>
+/// Sent right before the 电脑端 drops a 手机端 on purpose, so it does not reconnect on its own (and, when its
+/// pairing was removed, forgets this 电脑端).
+/// </summary>
+public sealed record Disconnected(DisconnectReason Reason) : Message;
+
+public enum DisconnectReason : byte
+{
+    /// <summary>The user disconnected this one 手机端 from the main window.</summary>
+    ByUser = 0,
+
+    /// <summary>一键断开.</summary>
+    All = 1,
+
+    /// <summary>The user removed this 手机端's pairing.</summary>
+    Removed = 2,
+}
 
 public enum PairMethod : byte
 {

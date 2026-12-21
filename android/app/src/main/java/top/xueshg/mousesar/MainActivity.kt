@@ -70,7 +70,11 @@ private fun MouseSarApp() {
         }
         ConnectionManager.notices.collect { toast(context, it) }
     }
-    if (state is ConnectionManager.State.Connected) ControlPage() else HomeScreen()
+    when (val current = state) {
+        is ConnectionManager.State.Connected -> ControlPage(banner = null)
+        is ConnectionManager.State.Reconnecting -> ControlPage(banner = "与“${current.pc.name}”的连接断开了，正在重连…")
+        else -> HomeScreen()
+    }
 }
 
 private suspend fun toast(context: Context, text: String) = withContext(Dispatchers.Main) {
@@ -79,7 +83,7 @@ private suspend fun toast(context: Context, text: String) = withContext(Dispatch
 
 /** 控制页: the [ControlShell] with one screen per 模式. Mode screens plug in here. */
 @Composable
-private fun ControlPage() {
+private fun ControlPage(banner: String?) {
     var mode by rememberSaveable { mutableStateOf(ControlMode.Touchpad) }
     var cursorMode by rememberSaveable { mutableStateOf(CursorMode.Takeover) }
     ControlShell(
@@ -89,6 +93,7 @@ private fun ControlPage() {
         onCursorModeChange = { cursorMode = it },
         onDisconnect = ConnectionManager::disconnect,
         onSendPopup = { ConnectionManager.send(listOf(it)) },
+        banner = banner,
     ) { current, contentPadding ->
         when (current) {
             ControlMode.Touchpad -> TouchpadScreen(

@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,14 @@ fun HomeScreen() {
     var pinTarget by remember { mutableStateOf<PinTarget?>(null) }
     var removing by remember { mutableStateOf<PairedPc?>(null) }
     val busy = state is ConnectionManager.State.Connecting
+
+    // 自动连接: once per app start, connect to the most recently used 已配对 电脑端 as soon as it is heard on the LAN.
+    LaunchedEffect(discovered, paired) {
+        if (ConnectionManager.autoConnectTried || state != ConnectionManager.State.Idle) return@LaunchedEffect
+        val pc = paired.firstOrNull { p -> discovered.any { it.fingerprint == p.fingerprint } } ?: return@LaunchedEffect
+        val host = discovered.first { it.fingerprint == pc.fingerprint }.host
+        run { ConnectionManager.connect(context, pc, host) }
+    }
 
     fun run(action: suspend () -> String?) {
         error = null
