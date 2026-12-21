@@ -39,11 +39,11 @@ import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.settings.AppSettings
 
 /**
- * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it.
- * Every outgoing message goes to [onMessages]; the phone vibrates on every click (any [ButtonDown]).
+ * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it ([compact] makes them smaller,
+ * for the 悬浮窗). Every outgoing message goes to [onMessages]; the phone vibrates on every click (any [ButtonDown]).
  */
 @Composable
-fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Modifier) {
+fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     val view = LocalView.current
     val currentOnMessages by rememberUpdatedState(onMessages)
     val send: (List<Message>) -> Unit = remember(view) {
@@ -52,26 +52,28 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
             currentOnMessages(messages)
         }
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TouchArea(send, Modifier.weight(1f).fillMaxWidth())
-        Row(Modifier.fillMaxWidth().height(64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MouseKey("左键", MouseButton.Left, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, 28.dp))
+    val gap = if (compact) 4.dp else 8.dp
+    val outer = if (compact) 16.dp else 28.dp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+        TouchArea(send, Modifier.weight(1f).fillMaxWidth(), RoundedCornerShape(outer))
+        Row(Modifier.fillMaxWidth().height(if (compact) 36.dp else 64.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            MouseKey("左键", MouseButton.Left, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, outer))
             MouseKey("中键", MouseButton.Middle, send, Modifier.weight(0.6f), RoundedCornerShape(8.dp))
-            MouseKey("右键", MouseButton.Right, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 28.dp, 8.dp))
+            MouseKey("右键", MouseButton.Right, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, outer, 8.dp))
         }
     }
 }
 
 /** 触控区: feeds raw pointer events into the 手势识别器 and forwards the resulting messages. */
 @Composable
-private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier) {
+private fun TouchArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, shape: RoundedCornerShape) {
     val settings = AppSettings.get(LocalContext.current)
     val recognizer = remember(settings.sensitivity, settings.naturalScroll) {
         GestureRecognizer(sensitivity = settings.sensitivity, naturalScroll = settings.naturalScroll)
     }
     Box(
         modifier
-            .clip(RoundedCornerShape(28.dp))
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .pointerInput(recognizer) {
                 awaitPointerEventScope {

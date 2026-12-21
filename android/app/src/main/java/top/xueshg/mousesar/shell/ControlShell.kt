@@ -74,6 +74,7 @@ fun ControlShell(
     onDisconnect: () -> Unit,
     onSendPopup: (PopupMessage) -> Unit,
     banner: String? = null,
+    onOpenFloating: () -> Unit = {},
     content: @Composable (mode: ControlMode, contentPadding: PaddingValues) -> Unit,
 ) {
     var dialog by rememberSaveable { mutableStateOf<ShellDialog?>(null) }
@@ -109,6 +110,7 @@ fun ControlShell(
             Row(Modifier.padding(4.dp)) {
                 CapsuleButton(cursorMode.label) { click { onCursorModeChange(cursorMode.toggled()) } }
                 CapsuleButton("弹窗消息") { click { dialog = ShellDialog.PopupMessage } }
+                CapsuleButton("悬浮窗") { click(onOpenFloating) }
                 CapsuleButton("设置") { click { dialog = ShellDialog.Settings } }
             }
         }

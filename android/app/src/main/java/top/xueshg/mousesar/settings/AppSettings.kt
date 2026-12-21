@@ -18,9 +18,23 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 自然滚动: the content follows the fingers. */
     var naturalScroll by prefs.boolean("natural_scroll", true)
 
+    // 悬浮窗: remembered between uses and app restarts. Position and size are window pixels; -1 means not set yet.
+    var floatingX by prefs.int("floating_x", -1)
+    var floatingY by prefs.int("floating_y", -1)
+    var floatingWidth by prefs.int("floating_width", -1)
+    var floatingHeight by prefs.int("floating_height", -1)
+    var floatingAlpha by prefs.float("floating_alpha", 0.92f)
+    var floatingCollapsed by prefs.boolean("floating_collapsed", false)
+    var floatingBallX by prefs.int("floating_ball_x", -1)
+    var floatingBallY by prefs.int("floating_ball_y", -1)
+
+    /** 悬浮窗 mode: true for 键盘模式, false for 触控板模式. */
+    var floatingKeyboard by prefs.boolean("floating_keyboard", false)
+
     companion object {
         const val MIN_SENSITIVITY = 0.3f
         const val MAX_SENSITIVITY = 3f
+        const val MIN_FLOATING_ALPHA = 0.3f
 
         @Volatile
         private var instance: AppSettings? = null

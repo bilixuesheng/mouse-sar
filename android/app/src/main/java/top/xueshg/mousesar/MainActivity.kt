@@ -1,6 +1,7 @@
 package top.xueshg.mousesar
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.connection.ConnectionManager
+import top.xueshg.mousesar.overlay.rememberFloatingWindowOpener
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.core.protocol.PopupRejected
 import top.xueshg.mousesar.shell.ControlMode
@@ -40,16 +42,40 @@ import top.xueshg.mousesar.shell.ControlShell
 import top.xueshg.mousesar.shell.CursorMode
 
 class MainActivity : ComponentActivity() {
+    /** Set when the 悬浮窗 tile opened the app because the overlay permission is missing. */
+    private var openFloatingRequested by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MouseSarTheme { MouseSarApp() } }
+        openFloatingRequested = intent?.getBooleanExtra(EXTRA_OPEN_FLOATING, false) == true
+        setContent {
+            MouseSarTheme {
+                val openFloating = rememberFloatingWindowOpener()
+                LaunchedEffect(openFloatingRequested) {
+                    if (openFloatingRequested) {
+                        openFloatingRequested = false
+                        openFloating()
+                    }
+                }
+                MouseSarApp(openFloating)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_FLOATING, false)) openFloatingRequested = true
+    }
+
+    companion object {
+        const val EXTRA_OPEN_FLOATING = "top.xueshg.mousesar.OPEN_FLOATING"
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MouseSarTheme(content: @Composable () -> Unit) {
+internal fun MouseSarTheme(content: @Composable () -> Unit) {
     val colorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         dynamicLightColorScheme(LocalContext.current)
     } else {
@@ -59,7 +85,7 @@ private fun MouseSarTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun MouseSarApp() {
+private fun MouseSarApp(openFloating: () -> Unit) {
     val context = LocalContext.current
     val state by ConnectionManager.state.collectAsState()
     LaunchedEffect(Unit) {
@@ -71,8 +97,8 @@ private fun MouseSarApp() {
         ConnectionManager.notices.collect { toast(context, it) }
     }
     when (val current = state) {
-        is ConnectionManager.State.Connected -> ControlPage(banner = null)
-        is ConnectionManager.State.Reconnecting -> ControlPage(banner = "与“${current.pc.name}”的连接断开了，正在重连…")
+        is ConnectionManager.State.Connected -> ControlPage(banner = null, openFloating)
+        is ConnectionManager.State.Reconnecting -> ControlPage(banner = "与“${current.pc.name}”的连接断开了，正在重连…", openFloating)
         else -> HomeScreen()
     }
 }
@@ -83,7 +109,7 @@ private suspend fun toast(context: Context, text: String) = withContext(Dispatch
 
 /** 控制页: the [ControlShell] with one screen per 模式. Mode screens plug in here. */
 @Composable
-private fun ControlPage(banner: String?) {
+private fun ControlPage(banner: String?, openFloating: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(ControlMode.Touchpad) }
     var cursorMode by rememberSaveable { mutableStateOf(CursorMode.Takeover) }
     ControlShell(
@@ -94,6 +120,7 @@ private fun ControlPage(banner: String?) {
         onDisconnect = ConnectionManager::disconnect,
         onSendPopup = { ConnectionManager.send(listOf(it)) },
         banner = banner,
+        onOpenFloating = openFloating,
     ) { current, contentPadding ->
         when (current) {
             ControlMode.Touchpad -> TouchpadScreen(

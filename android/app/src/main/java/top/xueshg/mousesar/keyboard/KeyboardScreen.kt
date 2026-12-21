@@ -44,10 +44,11 @@ import top.xueshg.mousesar.core.protocol.TextInput
  * 键盘模式: text typed with the phone's input method is sent as Unicode text; key buttons send Windows virtual keys.
  * Portrait shows a row of common function and modifier keys; landscape (wider than tall) shows a full PC keyboard.
  * Modifiers: hold while pressing another key, tap once for the next key only, tap twice to lock.
- * Self-contained: the host only forwards [onMessages] to the 电脑端.
+ * Self-contained: the host only forwards [onMessages] to the 电脑端. [fitHeight] squeezes the key rows into whatever
+ * height is left (the 悬浮窗) instead of giving each row a comfortable fixed height.
  */
 @Composable
-fun KeyboardScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Modifier) {
+fun KeyboardScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Modifier, fitHeight: Boolean = false) {
     val send by rememberUpdatedState(onMessages)
     val translator = remember { KeyboardTranslator() }
     var modifierStates by remember { mutableStateOf(KeyboardTranslator.MODIFIERS.associateWith { ModifierState.Off }) }
@@ -75,9 +76,9 @@ fun KeyboardScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     BoxWithConstraints(modifier) {
         val landscape = maxWidth > maxHeight
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DraftField(draft, { draft = it }, ::sendDraft, compact = landscape)
+            DraftField(draft, { draft = it }, ::sendDraft, compact = landscape || fitHeight)
             val rows = if (landscape) FULL_KEYBOARD else FUNCTION_ROWS
-            val keysModifier = if (landscape) Modifier.weight(1f) else Modifier.height((rows.size * 56).dp)
+            val keysModifier = if (landscape || fitHeight) Modifier.weight(1f) else Modifier.height((rows.size * 56).dp)
             KeyRows(rows, keys, keysModifier.fillMaxWidth())
         }
     }
