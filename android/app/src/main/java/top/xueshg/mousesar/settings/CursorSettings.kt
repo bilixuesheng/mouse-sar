@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.ui.SwitchRow
 import android.graphics.Color as AndroidColor
 
 /** The 8 预设色 offered for both the edge and the glow. */
@@ -60,8 +61,11 @@ fun CursorSettingsSection() {
         listOf(CursorAppearance(settings.cursorEdgeRgb, settings.cursorGlowRgb, settings.cursorGlowStrength, settings.cursorShowLabel)),
     )
 
-    SectionTitle("独立光标")
-    Text("光标填充固定为黑色。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    CursorPreview(
+        settings.cursorEdgeRgb, settings.cursorGlowRgb, settings.cursorGlowStrength,
+        if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
+    )
+    Text("拖动试试，轻点是点击。光标填充固定为黑色。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     ColorRow("边缘颜色", settings.cursorEdgeRgb, onPreset = { settings.cursorEdgeRgb = it; sync() }, onCustom = { picking = "edge" })
     ColorRow("发光颜色", settings.cursorGlowRgb, onPreset = { settings.cursorGlowRgb = it; sync() }, onCustom = { picking = "glow" })
     Text("发光强度：${settings.cursorGlowStrength}%", style = MaterialTheme.typography.bodyLarge)

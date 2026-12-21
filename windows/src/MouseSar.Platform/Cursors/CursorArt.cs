@@ -107,10 +107,17 @@ internal static class CursorArt
     public static (RectangleF Ring, float Start)? Spinner(CursorStyle style, double seconds) =>
         style == CursorStyle.Wait ? (R(-0.29, -0.29, 0.58, 0.58), (float)(seconds * 360 % 360)) : null;
 
-    /// <summary>The 独立光标 arrow: tip, lower point, notch, right point (one unit tall), as in assets/icon/mouse-sar.svg.</summary>
-    public static readonly PointF[] Dart = Pts(0, 0, 0.052, 0.999, 0.291, 0.547, 0.799, 0.602);
+    /// <summary>
+    /// The 独立光标 arrow, measured from Codex's cursor: a full rounded triangle with a clearly curved-in back. Tip (hotspot),
+    /// right point, notch, bottom point; edges one unit long at 19° and 74° below horizontal, as in
+    /// assets/icon/mouse-sar.svg and the phone's preview.
+    /// </summary>
+    public static readonly PointF[] Dart = Pts(0, 0, 0.946, 0.326, 0.413, 0.435, 0.276, 0.961);
 
-    private static readonly float[] DartRadii = [0.07f, 0.11f, 0.08f, 0.11f];
+    private static readonly float[] DartRadii = [0.11f, 0.21f, 0.18f, 0.21f];
+
+    /// <summary>Middle of the arrow, where its halo is centred.</summary>
+    public static readonly PointF DartCentre = new(0.42f, 0.45f);
 
     /// <summary>A closed polygon whose corners are rounded with the given radii (convex or concave alike).</summary>
     public static GraphicsPath RoundedPolygon(PointF[] points, float[] radii)

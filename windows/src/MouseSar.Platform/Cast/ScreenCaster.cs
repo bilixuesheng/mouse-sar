@@ -37,7 +37,9 @@ public sealed class ScreenCaster : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _stop = new();
     private readonly Thread _encoderThread;
-    private readonly Lock _frameLock = new();
+    // A plain object, not System.Threading.Lock: frames are handed over with Monitor.Wait/PulseAll, which need the
+    // Monitor that `lock` only takes on ordinary objects.
+    private readonly object _frameLock = new();
     private ID3D11VideoProcessorEnumerator? _processorEnumerator;
     private ID3D11VideoProcessor? _processor;
     private (int Width, int Height) _inputSize;

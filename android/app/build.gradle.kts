@@ -64,6 +64,8 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.zxing.android.embedded)
+    implementation(libs.kyant.backdrop)
+    implementation(libs.kyant.shapes)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

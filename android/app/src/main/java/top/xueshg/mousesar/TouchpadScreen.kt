@@ -26,7 +26,12 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import top.xueshg.mousesar.connection.ConnectionManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.core.gesture.GestureRecognizer
@@ -55,17 +60,56 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     val gap = if (compact) 4.dp else 8.dp
     val outer = if (compact) 16.dp else 28.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+        val colors = MaterialTheme.colorScheme
         TouchpadArea(
             send,
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(outer)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(outer))
+                .background(Brush.verticalGradient(listOf(colors.surfaceContainerHigh, colors.surfaceContainer)))
+                .drawBehind {
+                    // A faint dot grid, like a real touchpad's texture.
+                    val step = 22.dp.toPx()
+                    val dot = colors.onSurfaceVariant.copy(alpha = 0.10f)
+                    var y = step / 2
+                    while (y < size.height) {
+                        var x = step / 2
+                        while (x < size.width) {
+                            drawCircle(dot, 1.3.dp.toPx(), Offset(x, y))
+                            x += step
+                        }
+                        y += step
+                    }
+                },
         ) {
-            Text("触控区", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!compact) TouchpadHint()
         }
         Row(Modifier.fillMaxWidth().height(if (compact) 36.dp else 64.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
             MouseKey("左键", MouseButton.Left, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, outer))
             MouseKey("中键", MouseButton.Middle, send, Modifier.weight(0.6f), RoundedCornerShape(8.dp))
             MouseKey("右键", MouseButton.Right, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, outer, 8.dp))
         }
+    }
+}
+
+@Composable
+private fun TouchpadHint() {
+    val state by ConnectionManager.state.collectAsState()
+    val settings = AppSettings.get(LocalContext.current)
+    val colors = MaterialTheme.colorScheme
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        val (title, color) = when (val s = state) {
+            is ConnectionManager.State.Connected -> s.pc.name to colors.onSurfaceVariant
+            is ConnectionManager.State.Reconnecting -> "正在重连 ${s.pc.name}…" to colors.error
+            else -> "未连接" to colors.onSurfaceVariant
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium, color = color.copy(alpha = 0.55f))
+        Text(
+            (if (settings.independentCursor) "独立光标" else "接管光标") + " · 单指移动 · 轻点左键 · 双指滚动",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant.copy(alpha = 0.45f),
+        )
     }
 }
 
@@ -76,8 +120,11 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
 @Composable
 fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, content: @Composable () -> Unit = {}) {
     val settings = AppSettings.get(LocalContext.current)
-    val recognizer = remember(settings.sensitivity, settings.naturalScroll) {
-        GestureRecognizer(sensitivity = settings.sensitivity, naturalScroll = settings.naturalScroll)
+    // Each 光标模式 has its own 灵敏度; 独立光标 also gets Mouse SAR's acceleration (Windows adds its own to 接管光标).
+    val independent = settings.independentCursor
+    val sensitivity = if (independent) settings.sensitivityIndependent else settings.sensitivityTakeover
+    val recognizer = remember(sensitivity, independent, settings.naturalScroll) {
+        GestureRecognizer(sensitivity = sensitivity, naturalScroll = settings.naturalScroll, acceleration = if (independent) 0.8f else 0f)
     }
     Box(
         modifier

@@ -13,7 +13,8 @@ namespace MouseSar.Platform.Cursors;
 /// <item>the cursor itself (black body, edge colour), scaled by the click animation and tilted around its tip;</item>
 /// <item>motion blur: the cursor averaged along the distance it travelled during the exposure, so movement reads as
 /// one smooth streak, with the newest position kept the strongest;</item>
-/// <item>a soft drop shadow and a glow, both real blurs of the (blurred) cursor's alpha;</item>
+/// <item>a soft drop shadow (a real blur of the cursor's alpha) and, like Codex, a wide round halo of the glow colour
+/// centred on the cursor;</item>
 /// <item>the device name label, upright and sharp.</item>
 /// </list>
 /// </summary>
@@ -46,7 +47,7 @@ internal sealed class CursorPainter
             using var shape = CursorArt.Shape(v.Style, seconds);
             using var badge = CursorArt.Badge(v.Style, seconds);
             using var body = new SolidBrush(Color.FromArgb(255, 12, 12, 16));
-            using var edge = new Pen(Rgb(v.EdgeRgb), 1.7f * dpi / (unit * (float)v.Scale)) { LineJoin = LineJoin.Round };
+            using var edge = new Pen(Rgb(v.EdgeRgb), 0.09f) { LineJoin = LineJoin.Round };
             g.FillPath(body, shape);
             g.DrawPath(edge, shape);
             if (badge is not null)
@@ -68,11 +69,24 @@ internal sealed class CursorPainter
         // 2. Motion blur.
         var image = MotionBlur(v.BlurX, v.BlurY);
 
-        // 3. Shadow and glow from the cursor's alpha.
+        // 3. Shadow from the cursor's alpha; the halo is round, centred on the arrow (rotated and scaled with it).
         for (var i = 0; i < _alpha.Length; i++) _alpha[i] = image[i * 4 + 3] / 255f;
         Blur(_alpha, _shadow, (int)(3 * dpi));
-        Blur(_alpha, _glow, (int)(7 * dpi));
         var shadowDrop = (int)Math.Round(2 * dpi);
+        var (sin, cos) = Math.SinCos(v.Angle * Math.PI / 180);
+        var centre = (X: CursorArt.DartCentre.X * unit * v.Scale, Y: CursorArt.DartCentre.Y * unit * v.Scale);
+        var haloX = (float)(origin + centre.X * cos - centre.Y * sin);
+        var haloY = (float)(origin + centre.X * sin + centre.Y * cos);
+        var haloRadius = 2.8f * unit;
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var r = MathF.Sqrt((x - haloX) * (x - haloX) + (y - haloY) * (y - haloY)) / haloRadius;
+                // Bright near the arrow, fading smoothly to nothing at the rim.
+                _glow[y * width + x] = r >= 1 ? 0 : MathF.Pow(1 - r * r, 2.2f);
+            }
+        }
         var glow = Rgb(v.GlowRgb);
         var glowStrength = Math.Clamp(v.GlowStrength, 0, 100) / 100f;
         var target = (byte*)destination;
@@ -81,8 +95,8 @@ internal sealed class CursorPainter
             for (var x = 0; x < width; x++)
             {
                 var i = y * width + x;
-                var shadowAlpha = y >= shadowDrop ? _shadow[i - shadowDrop * width] * 0.42f : 0f;
-                var glowAlpha = Math.Min(1f, _glow[i] * 1.8f) * glowStrength * 0.85f;
+                var shadowAlpha = y >= shadowDrop ? _shadow[i - shadowDrop * width] * 0.34f : 0f;
+                var glowAlpha = _glow[i] * glowStrength * 0.62f;
                 // Glow over shadow (premultiplied "over"), then the cursor over both.
                 float b = glow.B * glowAlpha, gr = glow.G * glowAlpha, r = glow.R * glowAlpha, a = glowAlpha * 255;
                 var keep = 1 - glowAlpha;
@@ -108,27 +122,48 @@ internal sealed class CursorPainter
         }
     }
 
-    /// <summary>The cursor averaged over its recent path (blur points back along the motion), newest copy strongest.</summary>
+    /// <summary>
+    /// Motion blur: a smooth streak behind the cursor, made of one faded copy per pixel or so of the distance it covered
+    /// during the exposure (blur points back along the motion), with the cursor itself sharp and opaque on top.
+    /// </summary>
     private byte[] MotionBlur(double blurX, double blurY)
     {
-        if (Math.Abs(blurX) < 1.5 && Math.Abs(blurY) < 1.5) return _crisp;
-        Array.Clear(_accumulator);
-        float totalWeight = 0;
-        for (var k = 0; k < MotionSamples; k++)
+        var length = Math.Sqrt(blurX * blurX + blurY * blurY);
+        if (length < 1.5) return _crisp;
+
+        // Only the cursor's own pixels need copying.
+        int minX = _width, minY = _height, maxX = -1, maxY = -1;
+        for (var y = 0; y < _height; y++)
         {
-            var t = k / (float)(MotionSamples - 1); // 0 = now, 1 = a full exposure ago
-            var weight = 1 - 0.75f * t;
-            var (dx, dy) = ((int)Math.Round(-blurX * t), (int)Math.Round(-blurY * t));
-            totalWeight += weight;
-            for (var y = Math.Max(0, dy); y < Math.Min(_height, _height + dy); y++)
+            for (var x = 0; x < _width; x++)
             {
-                var source = (y - dy) * _width;
-                var row = y * _width;
-                for (var x = Math.Max(0, dx); x < Math.Min(_width, _width + dx); x++)
+                if (_crisp[(y * _width + x) * 4 + 3] == 0) continue;
+                minX = Math.Min(minX, x); maxX = Math.Max(maxX, x);
+                minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
+            }
+        }
+        if (maxX < 0) return _crisp;
+
+        Array.Clear(_accumulator);
+        var samples = Math.Clamp((int)(length / 1.1), 8, 140);
+        float totalWeight = 0;
+        for (var k = 1; k <= samples; k++)
+        {
+            var t = k / (float)samples; // 0 = now, 1 = a full exposure ago
+            var weight = MathF.Pow(1 - t, 1.4f);
+            totalWeight += weight;
+            var (dx, dy) = ((int)Math.Round(-blurX * t), (int)Math.Round(-blurY * t));
+            for (var y = minY; y <= maxY; y++)
+            {
+                var ty = y + dy;
+                if (ty < 0 || ty >= _height) continue;
+                for (var x = minX; x <= maxX; x++)
                 {
-                    var from = (source + x - dx) * 4;
+                    var tx = x + dx;
+                    if (tx < 0 || tx >= _width) continue;
+                    var from = (y * _width + x) * 4;
                     if (_crisp[from + 3] == 0) continue;
-                    var to = (row + x) * 4;
+                    var to = (ty * _width + tx) * 4;
                     _accumulator[to] += _crisp[from] * weight;
                     _accumulator[to + 1] += _crisp[from + 1] * weight;
                     _accumulator[to + 2] += _crisp[from + 2] * weight;
@@ -136,9 +171,14 @@ internal sealed class CursorPainter
                 }
             }
         }
-        // Keep the newest position readable: a third of the sharp cursor on top of the streak.
-        for (var i = 0; i < _moving.Length; i++)
-            _moving[i] = (byte)Math.Min(255f, _accumulator[i] / totalWeight * 0.7f + _crisp[i] * 0.3f);
+        // The streak at about half strength, with the sharp cursor over it (premultiplied "over").
+        var streakScale = 0.55f / totalWeight * Math.Min(samples / 4f, 6f);
+        for (var i = 0; i < _moving.Length; i += 4)
+        {
+            var under = 1 - _crisp[i + 3] / 255f;
+            for (var c = 0; c < 4; c++)
+                _moving[i + c] = (byte)Math.Min(255f, _crisp[i + c] + Math.Min(255f, _accumulator[i + c] * streakScale) * under);
+        }
         return _moving;
     }
 

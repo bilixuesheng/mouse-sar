@@ -20,20 +20,23 @@ class ShellPolicyTest {
     }
 
     @Test
-    fun `Android 13 and above get real blur`() {
-        assertEquals(GlassStyle.Blur, glassStyle(sdkInt = 33))
-        assertEquals(GlassStyle.Blur, glassStyle(sdkInt = 36))
-    }
-
-    @Test
-    fun `below Android 13 glass falls back to translucent`() {
-        assertEquals(GlassStyle.Translucent, glassStyle(sdkInt = 32))
+    fun `glass gets lens refraction on Android 13, blur on 12, and is a plain tint below`() {
+        assertEquals(GlassStyle.Liquid, glassStyle(sdkInt = 33))
+        assertEquals(GlassStyle.Liquid, glassStyle(sdkInt = 36))
+        assertEquals(GlassStyle.Blur, glassStyle(sdkInt = 31))
+        assertEquals(GlassStyle.Translucent, glassStyle(sdkInt = 30))
         assertEquals(GlassStyle.Translucent, glassStyle(sdkInt = 28))
     }
 
     @Test
-    fun `modes are listed in nav bar order with Chinese labels`() {
-        assertEquals(listOf("触控板", "键盘", "投屏"), ControlMode.entries.map { it.label })
+    fun `tabs are listed in bar order with Chinese labels`() {
+        assertEquals(listOf("主页", "触控板", "键盘", "投屏", "设置"), AppTab.entries.map { it.label })
+    }
+
+    @Test
+    fun `without a connection only home and settings are offered`() {
+        assertEquals(listOf(AppTab.Home, AppTab.Settings), visibleTabs(connected = false))
+        assertEquals(AppTab.entries, visibleTabs(connected = true))
     }
 
     @Test

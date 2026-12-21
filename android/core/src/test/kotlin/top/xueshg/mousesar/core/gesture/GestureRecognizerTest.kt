@@ -308,6 +308,16 @@ class GestureRecognizerTest {
     }
 
     @Test
+    fun `with acceleration slow strokes stay exact and fast strokes go further`() {
+        // Held past the tap timeout so neither counts as a tap.
+        val slow = listOf(down(0f, 0f, 0), move(10f, 0f, 80), move(20f, 0f, 160), up(20f, 0f, 400)) // 0.125 px/ms
+        val fast = listOf(down(0f, 0f, 0), move(40f, 0f, 16), up(40f, 0f, 400))                      // 2.5 px/ms
+
+        assertEquals(listOf(RelativeMove(10, 0), RelativeMove(10, 0)), slow.flatMap(GestureRecognizer(acceleration = 1f)::onTouch))
+        assertEquals(listOf(RelativeMove(80, 0)), fast.flatMap(GestureRecognizer(acceleration = 1f)::onTouch))
+    }
+
+    @Test
     fun `turning natural scrolling off reverses the scroll direction`() {
         val traditional = GestureRecognizer(scrollUnitsPerPx = 2f, naturalScroll = false)
 
