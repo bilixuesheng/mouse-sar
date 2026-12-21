@@ -55,6 +55,7 @@ fun SettingsDialog(onDismiss: () -> Unit, extraSections: @Composable ColumnScope
                 SwitchRow("自然滚动", "内容跟着手指走；关闭后双指下滑向下滚动", settings.naturalScroll) {
                     settings.naturalScroll = it
                 }
+                CursorSettingsSection()
                 extraSections()
             }
         }

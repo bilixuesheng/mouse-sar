@@ -47,6 +47,8 @@ object ProtocolCodec {
     private const val TYPE_VIDEO_HELLO: Byte = 0x45
     private const val TYPE_CAST_STOPPED: Byte = 0x46
     private const val TYPE_TOUCH_FRAME: Byte = 0x60
+    private const val TYPE_SET_CURSOR_MODE: Byte = 0x70
+    private const val TYPE_CURSOR_APPEARANCE: Byte = 0x71
     private const val MAX_TOUCH_CONTACTS = 10
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
@@ -88,6 +90,9 @@ object ProtocolCodec {
                 .putShort(message.width.toU16Checked()).putShort(message.height.toU16Checked()).array()
             VideoHello -> byteArrayOf(TYPE_VIDEO_HELLO)
             is CastStopped -> byteArrayOf(TYPE_CAST_STOPPED) + message.reason.toByteArray(Charsets.UTF_8)
+            is SetCursorMode -> byteArrayOf(TYPE_SET_CURSOR_MODE, message.mode.code.toByte())
+            is CursorAppearance -> byteArrayOf(TYPE_CURSOR_APPEARANCE) + rgb(message.edgeRgb) + rgb(message.glowRgb) +
+                byteArrayOf(message.glowStrength.coerceIn(0, 100).toByte(), if (message.showLabel) 1 else 0)
             is TouchFrame -> {
                 require(message.contacts.size <= MAX_TOUCH_CONTACTS) { "Too many touch contacts" }
                 val buffer = ByteBuffer.allocate(3 + message.contacts.size * 6).put(TYPE_TOUCH_FRAME)
@@ -166,6 +171,10 @@ object ProtocolCodec {
             body[0] == TYPE_VIDEO_HELLO && size == 0 -> VideoHello
             body[0] == TYPE_CAST_STOPPED -> CastStopped(utf8(payload))
             body[0] == TYPE_TOUCH_FRAME -> decodeTouchFrame(payload, size)
+            body[0] == TYPE_SET_CURSOR_MODE && size == 1 ->
+                SetCursorMode(CursorMode.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown cursor mode"))
+            body[0] == TYPE_CURSOR_APPEARANCE && size == 8 && body[7] in 0..100 && (body[8].toInt() and 1.inv()) == 0 ->
+                CursorAppearance(rgbAt(body, 1), rgbAt(body, 4), body[7].toInt(), body[8].toInt() == 1)
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }
@@ -217,6 +226,11 @@ object ProtocolCodec {
         if (flags and WELCOME_FLAG_PAIRED.inv() != 0 || payload.hasRemaining()) throw ProtocolException("Malformed welcome")
         Welcome(flags == WELCOME_FLAG_PAIRED, name)
     }
+
+    private fun rgb(value: Int) = byteArrayOf((value shr 16).toByte(), (value shr 8).toByte(), value.toByte())
+
+    private fun rgbAt(body: ByteArray, at: Int) =
+        (body[at].toInt() and 0xFF shl 16) or (body[at + 1].toInt() and 0xFF shl 8) or (body[at + 2].toInt() and 0xFF)
 
     private fun decodeTouchFrame(payload: ByteBuffer, size: Int): TouchFrame {
         if (size < 2) throw ProtocolException("Malformed touch frame")

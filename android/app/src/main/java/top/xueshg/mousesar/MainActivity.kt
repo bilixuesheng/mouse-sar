@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.cast.CastScreen
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.overlay.rememberFloatingWindowOpener
+import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.core.protocol.PopupRejected
 import top.xueshg.mousesar.shell.ControlMode
@@ -112,12 +113,16 @@ private suspend fun toast(context: Context, text: String) = withContext(Dispatch
 @Composable
 private fun ControlPage(banner: String?, openFloating: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(ControlMode.Touchpad) }
-    var cursorMode by rememberSaveable { mutableStateOf(CursorMode.Takeover) }
+    val settings = AppSettings.get(LocalContext.current)
+    val cursorMode = if (settings.independentCursor) CursorMode.Independent else CursorMode.Takeover
     ControlShell(
         mode = mode,
         onModeChange = { mode = it },
         cursorMode = cursorMode,
-        onCursorModeChange = { cursorMode = it },
+        onCursorModeChange = {
+            settings.independentCursor = it == CursorMode.Independent
+            ConnectionManager.send(settings.cursorMessages())
+        },
         onDisconnect = ConnectionManager::disconnect,
         onSendPopup = { ConnectionManager.send(listOf(it)) },
         banner = banner,

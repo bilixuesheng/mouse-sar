@@ -86,6 +86,11 @@ class ProtocolGoldenSampleTest {
             "CastStarted" -> CastStarted(fields.getValue("displayId").toInt(), fields.getValue("width").toInt(), fields.getValue("height").toInt())
             "VideoHello" -> VideoHello
             "CastStopped" -> CastStopped(fields.getValue("reason"))
+            "SetCursorMode" -> SetCursorMode(CursorMode.valueOf(fields.getValue("mode")))
+            "CursorAppearance" -> CursorAppearance(
+                fields.getValue("edge").toInt(16), fields.getValue("glow").toInt(16),
+                fields.getValue("glowStrength").toInt(), fields.getValue("showLabel").toBooleanStrict(),
+            )
             "TouchFrame" -> TouchFrame(
                 fields.getValue("displayId").toInt(),
                 fields.getValue("contacts").takeIf { it.isNotEmpty() }?.split(";")?.map { c ->

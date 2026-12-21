@@ -3,6 +3,10 @@ package top.xueshg.mousesar.settings
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateOf
+import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.core.protocol.CursorMode
+import top.xueshg.mousesar.core.protocol.Message
+import top.xueshg.mousesar.core.protocol.SetCursorMode
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -17,6 +21,21 @@ class AppSettings private constructor(prefs: SharedPreferences) {
 
     /** 自然滚动: the content follows the fingers. */
     var naturalScroll by prefs.boolean("natural_scroll", true)
+
+    /** 光标模式: true for 独立光标, false for 接管光标. Each 手机端 chooses its own. */
+    var independentCursor by prefs.boolean("independent_cursor", false)
+
+    // 独立光标 look (0xRRGGBB colours). The fill is always black and has no setting.
+    var cursorEdgeRgb by prefs.int("cursor_edge", CursorAppearance.Default.edgeRgb)
+    var cursorGlowRgb by prefs.int("cursor_glow", CursorAppearance.Default.glowRgb)
+    var cursorGlowStrength by prefs.int("cursor_glow_strength", CursorAppearance.Default.glowStrength)
+    var cursorShowLabel by prefs.boolean("cursor_label", CursorAppearance.Default.showLabel)
+
+    /** What to tell the 电脑端 about this phone's cursor, on every connection and after every change. */
+    fun cursorMessages(): List<Message> = listOf(
+        CursorAppearance(cursorEdgeRgb, cursorGlowRgb, cursorGlowStrength, cursorShowLabel),
+        SetCursorMode(if (independentCursor) CursorMode.Independent else CursorMode.Takeover),
+    )
 
     // 悬浮窗: remembered between uses and app restarts. Position and size are window pixels; -1 means not set yet.
     var floatingX by prefs.int("floating_x", -1)

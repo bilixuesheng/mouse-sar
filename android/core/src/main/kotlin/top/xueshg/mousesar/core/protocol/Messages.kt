@@ -77,6 +77,22 @@ data class TouchContact(val id: Int, val phase: TouchPhase, val x: Int, val y: I
 
 enum class TouchPhase(val code: Int) { Down(0), Move(1), Up(2) }
 
+/** 光标模式 of this 手机端: [CursorMode.Takeover] drives the system cursor, [CursorMode.Independent] its own. */
+data class SetCursorMode(val mode: CursorMode) : Message
+
+enum class CursorMode(val code: Int) { Takeover(0), Independent(1) }
+
+/**
+ * How this 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, and whether the device
+ * name label shows. The fill is always black.
+ */
+data class CursorAppearance(val edgeRgb: Int, val glowRgb: Int, val glowStrength: Int, val showLabel: Boolean) : Message {
+    companion object {
+        /** Codex-like: white edge, blue glow, name label on. */
+        val Default = CursorAppearance(0xFFFFFF, 0x3B82F6, 70, true)
+    }
+}
+
 enum class DisconnectReason(val code: Int) {
     /** The user disconnected this 手机端 from the 电脑端's main window. */
     ByUser(0),
