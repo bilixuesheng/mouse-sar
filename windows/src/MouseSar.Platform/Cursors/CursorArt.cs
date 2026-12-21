@@ -64,8 +64,8 @@ internal static class CursorArt
                 path.FillMode = FillMode.Alternate;
                 break;
             default:
-                // Arrow (also the base of AppStarting, Help, Pin and Person).
-                path.AddPolygon(Pts(0, 0, 0, 0.82, 0.21, 0.63, 0.35, 0.95, 0.48, 0.89, 0.34, 0.58, 0.6, 0.58));
+                // Arrow (also the base of AppStarting, Help, Pin and Person): a tailless dart with rounded corners.
+                path.AddPath(RoundedPolygon(Dart, DartRadii), false);
                 break;
         }
         return path;
@@ -106,6 +106,38 @@ internal static class CursorArt
     /// <summary>The Wait spinner's moving arc, drawn in the glow colour on top of the ring.</summary>
     public static (RectangleF Ring, float Start)? Spinner(CursorStyle style, double seconds) =>
         style == CursorStyle.Wait ? (R(-0.29, -0.29, 0.58, 0.58), (float)(seconds * 360 % 360)) : null;
+
+    /// <summary>The 独立光标 arrow: tip, lower point, notch, right point (one unit tall), as in assets/icon/mouse-sar.svg.</summary>
+    public static readonly PointF[] Dart = Pts(0, 0, 0.052, 0.999, 0.291, 0.547, 0.799, 0.602);
+
+    private static readonly float[] DartRadii = [0.07f, 0.11f, 0.08f, 0.11f];
+
+    /// <summary>A closed polygon whose corners are rounded with the given radii (convex or concave alike).</summary>
+    public static GraphicsPath RoundedPolygon(PointF[] points, float[] radii)
+    {
+        var path = new GraphicsPath();
+        var n = points.Length;
+        PointF Along(PointF from, PointF to, float distance)
+        {
+            var (dx, dy) = (to.X - from.X, to.Y - from.Y);
+            var length = MathF.Sqrt(dx * dx + dy * dy);
+            var t = Math.Min(distance / length, 0.5f);
+            return new PointF(from.X + dx * t, from.Y + dy * t);
+        }
+        for (var i = 0; i < n; i++)
+        {
+            var (previous, corner, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+            var start = Along(corner, previous, radii[i]);
+            var end = Along(corner, next, radii[i]);
+            // A quadratic curve through the corner, written as the equivalent cubic.
+            var c1 = new PointF(start.X + 2f / 3 * (corner.X - start.X), start.Y + 2f / 3 * (corner.Y - start.Y));
+            var c2 = new PointF(end.X + 2f / 3 * (corner.X - end.X), end.Y + 2f / 3 * (corner.Y - end.Y));
+            if (i > 0) path.AddLine(path.GetLastPoint(), start);
+            path.AddBezier(start, c1, c2, end);
+        }
+        path.CloseFigure();
+        return path;
+    }
 
     private static PointF[] DoubleArrow(double degrees)
     {

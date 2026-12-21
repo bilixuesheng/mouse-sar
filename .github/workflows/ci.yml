@@ -46,6 +46,9 @@ jobs:
           $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
+      - name: Cursor sheet (what the 独立光标 looks like)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.CursorSheet -c Release -- ../dist/cursors.png 2
       - name: Cast probe (capture, convert and encode the screen for 4 s)
         working-directory: windows
         run: dotnet run --project tools/MouseSar.CastProbe -c Release -- ../dist/cast-probe.h264 4
@@ -57,6 +60,7 @@ jobs:
             dist/*.zip
             dist/screenshot.png
             dist/cast-probe.h264
+            dist/cursors.png
           if-no-files-found: error
 
   android:

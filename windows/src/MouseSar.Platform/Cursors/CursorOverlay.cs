@@ -102,6 +102,7 @@ public sealed class CursorOverlay : IDisposable
         private Size _size;
         private int _pad;
         private object? _drawnKey;
+        private readonly CursorPainter _painter = new();
 
         public CursorWindow()
         {
@@ -114,10 +115,11 @@ public sealed class CursorOverlay : IDisposable
         {
             var scale = DpiScale((int)Math.Round(v.X), (int)Math.Round(v.Y));
             var unit = CursorArt.Unit * scale;
-            var pad = (int)Math.Max(4 * unit, 100 * scale);
-            var size = new Size(pad * 2 + (int)(12 * unit), pad * 2 + (int)(2 * unit));
+            var pad = (int)Math.Max(4 * unit, 150 * scale); // room for the longest motion streak and the glow
+            var size = CanvasSize(unit, scale, pad);
             var animated = v.Style is CursorStyle.Wait or CursorStyle.AppStarting;
-            var key = (v.Style, v.Scale, v.BlurX, v.BlurY, v.EdgeRgb, v.GlowRgb, v.GlowStrength, v.Label, scale);
+            var key = (v.Style, Math.Round(v.Scale, 3), Math.Round(v.BlurX), Math.Round(v.BlurY), Math.Round(v.Angle, 1),
+                v.EdgeRgb, v.GlowRgb, v.GlowStrength, v.Label, scale);
             var position = new POINT { X = (int)Math.Round(v.X) - pad, Y = (int)Math.Round(v.Y) - pad };
 
             if (size != _size || animated || !Equals(key, _drawnKey))
@@ -162,82 +164,8 @@ public sealed class CursorOverlay : IDisposable
             _oldBitmap = SelectObject(_dc, _bitmap);
         }
 
-        private void Draw(CursorVisual v, float unit, float dpiScale, double seconds)
-        {
-            using var canvas = new Bitmap(_size.Width, _size.Height, _size.Width * 4, PixelFormat.Format32bppPArgb, _bits);
-            using var g = Graphics.FromImage(canvas);
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            var edge = Rgb(v.EdgeRgb);
-            var glow = Rgb(v.GlowRgb);
-            var strength = Math.Clamp(v.GlowStrength, 0, 100) / 100f;
-
-            using var shape = CursorArt.Shape(v.Style, seconds);
-            using var badge = CursorArt.Badge(v.Style, seconds);
-
-            // Motion blur: fading copies trailing behind the direction of travel.
-            const int trail = 4;
-            for (var i = trail; i >= 1; i--)
-            {
-                var k = i / (float)trail;
-                var state = g.Save();
-                g.TranslateTransform(_pad - (float)v.BlurX * k, _pad - (float)v.BlurY * k);
-                g.ScaleTransform(unit * (float)v.Scale, unit * (float)v.Scale);
-                using var fill = new SolidBrush(Color.FromArgb((int)(70 * (1 - k * 0.8f)), Color.Black));
-                g.FillPath(fill, shape);
-                g.Restore(state);
-            }
-
-            var main = g.Save();
-            g.TranslateTransform(_pad, _pad);
-            g.ScaleTransform(unit * (float)v.Scale, unit * (float)v.Scale);
-            foreach (var (width, alpha) in new[] { (0.30f, 0.16f), (0.20f, 0.26f), (0.12f, 0.40f) })
-            {
-                using var halo = new Pen(Color.FromArgb((int)(255 * alpha * strength), glow), width) { LineJoin = LineJoin.Round };
-                g.DrawPath(halo, shape);
-                if (badge is not null) g.DrawPath(halo, badge);
-            }
-            using (var black = new SolidBrush(Color.Black))
-            using (var outline = new Pen(edge, 0.075f) { LineJoin = LineJoin.Round })
-            {
-                g.FillPath(black, shape);
-                g.DrawPath(outline, shape);
-                if (badge is not null)
-                {
-                    g.FillPath(black, badge);
-                    g.DrawPath(outline, badge);
-                }
-            }
-            if (CursorArt.Spinner(v.Style, seconds) is { } spinner)
-            {
-                using var arc = new Pen(glow.A == 0 ? edge : Color.FromArgb(255, glow), 0.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                g.DrawArc(arc, spinner.Ring, spinner.Start, 100);
-            }
-            g.Restore(main);
-
-            if (v.Label is { Length: > 0 } label) DrawLabel(g, label, unit, dpiScale, glow, strength);
-        }
-
-        private void DrawLabel(Graphics g, string label, float unit, float dpiScale, Color glow, float strength)
-        {
-            using var font = new Font("Microsoft YaHei UI", 9f * dpiScale, FontStyle.Regular, GraphicsUnit.Point);
-            var text = g.MeasureString(label, font);
-            var x = _pad + 0.62f * unit;
-            var y = _pad + 0.92f * unit;
-            var rect = new RectangleF(x, y, text.Width + 12 * dpiScale, text.Height + 4 * dpiScale);
-            using var pill = new GraphicsPath();
-            var r = rect.Height;
-            pill.AddArc(rect.X, rect.Y, r, r, 90, 180);
-            pill.AddArc(rect.Right - r, rect.Y, r, r, 270, 180);
-            pill.CloseFigure();
-            using var background = new SolidBrush(Color.FromArgb(200, 20, 20, 20));
-            using var border = new Pen(Color.FromArgb((int)(255 * Math.Max(0.35f, strength)), glow), 1.2f * dpiScale);
-            using var white = new SolidBrush(Color.White);
-            g.FillPath(background, pill);
-            g.DrawPath(border, pill);
-            g.DrawString(label, font, white, x + 6 * dpiScale, y + 2 * dpiScale);
-        }
+        private void Draw(CursorVisual v, float unit, float dpiScale, double seconds) =>
+            _painter.Paint(v, _bits, _size.Width, _size.Height, _pad, unit, dpiScale, seconds);
 
         private static Color Rgb(int rgb) => Color.FromArgb(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 
@@ -255,6 +183,23 @@ public sealed class CursorOverlay : IDisposable
             FreeSurface();
             DestroyWindow(_hwnd);
         }
+    }
+
+    /// <summary>Canvas around a cursor with its hotspot at (pad, pad): room for the label, glow and a streak either way.</summary>
+    internal static Size CanvasSize(float unit, float scale, int pad) =>
+        new(pad + (int)Math.Max(10 * unit, 150 * scale) + (int)(40 * scale), pad + (int)Math.Max(2.2 * unit, 150 * scale) + (int)(40 * scale));
+
+    /// <summary>Renders one cursor frame to a straight BGRA image (for previews and checks), hotspot at (pad, pad).</summary>
+    public static (byte[] Bgra, int Width, int Height, int Pad) RenderSample(CursorVisual visual, float dpiScale, double seconds = 0)
+    {
+        var unit = CursorArt.Unit * dpiScale;
+        var pad = (int)Math.Max(4 * unit, 150 * dpiScale);
+        var size = CanvasSize(unit, dpiScale, pad);
+        var pixels = new byte[size.Width * size.Height * 4];
+        var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        try { new CursorPainter().Paint(visual, handle.AddrOfPinnedObject(), size.Width, size.Height, pad, unit, dpiScale, seconds); }
+        finally { handle.Free(); }
+        return (pixels, size.Width, size.Height, pad);
     }
 
     /// <summary>Effective DPI of the display at a point, as a factor of 96.</summary>

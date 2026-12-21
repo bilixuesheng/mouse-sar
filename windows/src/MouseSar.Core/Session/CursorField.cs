@@ -8,9 +8,10 @@ namespace MouseSar.Core.Session;
 /// <param name="BlurX">Motion blur: the distance (pixels) the cursor covered in the last frame's time, X.</param>
 /// <param name="BlurY">Motion blur, Y.</param>
 /// <param name="Label">The device name to show beside the cursor, or null.</param>
+/// <param name="Angle">Tilt in degrees around the hotspot, clockwise: the cursor leans into its motion and sways back.</param>
 public sealed record CursorVisual(
     int DeviceId, double X, double Y, CursorStyle Style, double Scale, double BlurX, double BlurY,
-    int EdgeRgb, int GlowRgb, int GlowStrength, string? Label);
+    int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0);
 
 /// <summary>
 /// The 独立光标 of every 手机端 in that 光标模式, and the 瞬移点击 arbiter they share (ADR 0001).
@@ -30,9 +31,18 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public static readonly TimeSpan FlightDuration = TimeSpan.FromMilliseconds(300);
     public const double ClickScale = 0.78;
     private static readonly TimeSpan RestBeforeInference = TimeSpan.FromMilliseconds(80);
-    private static readonly TimeSpan BlurFade = TimeSpan.FromMilliseconds(60);
-    private static readonly TimeSpan FrameTime = TimeSpan.FromMilliseconds(16);
-    private const double MaxBlur = 80;
+    private static readonly TimeSpan BlurFade = TimeSpan.FromMilliseconds(70);
+
+    /// <summary>How long the motion blur "shutter" is open: the streak covers this much of the recent travel.</summary>
+    private static readonly TimeSpan Exposure = TimeSpan.FromMilliseconds(28);
+
+    private const double MaxBlur = 140;
+
+    /// <summary>Tilt per unit of horizontal speed (degrees per pixel/ms), and its limit.</summary>
+    public const double TiltPerSpeed = 7, MaxTilt = 24;
+
+    /// <summary>The tilt spring: natural frequency (rad/s) and damping ratio; under 1 so it sways a little past upright.</summary>
+    private const double SpringOmega = 15, SpringDamping = 0.42;
 
     private readonly Dictionary<int, Cursor> _cursors = [];
     private readonly Queue<(Cursor Cursor, Action Action)> _waiting = new();
@@ -54,6 +64,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         public (double X0, double Y0, double X1, double Y1, TimeSpan Start)? Flight { get; set; }
         public List<MouseButton> Held { get; } = [];
         public bool Gone { get; set; }
+        public double Angle { get; set; }
+        public double AngularVelocity { get; set; }
+        public TimeSpan? LastFrame { get; set; }
     }
 
     public bool Has(int deviceId) => _cursors.ContainsKey(deviceId);
@@ -172,19 +185,49 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         cursor.StyleKnownAt = (x, y);
     }
 
+    /// <summary>
+    /// What to draw now. Also advances each cursor's tilt spring, so call it once per displayed frame (the renderer
+    /// does).
+    /// </summary>
     public IReadOnlyList<CursorVisual> Frame()
     {
         var now = clock();
         return [.. _cursors.Values.Select(c =>
         {
             var (x, y) = Position(c, now);
-            var moving = now - c.LastMove < BlurFade;
-            var blurX = moving ? Math.Clamp(c.Velocity.X * FrameTime.TotalMilliseconds, -MaxBlur, MaxBlur) : 0;
-            var blurY = moving ? Math.Clamp(c.Velocity.Y * FrameTime.TotalMilliseconds, -MaxBlur, MaxBlur) : 0;
+            var velocity = VelocityAt(c, now);
+            var blurX = Math.Clamp(velocity.X * Exposure.TotalMilliseconds, -MaxBlur, MaxBlur);
+            var blurY = Math.Clamp(velocity.Y * Exposure.TotalMilliseconds, -MaxBlur, MaxBlur);
+            StepTilt(c, Math.Clamp(velocity.X * TiltPerSpeed, -MaxTilt, MaxTilt), now);
             var a = c.Appearance;
             return new CursorVisual(c.DeviceId, x, y, c.Style, ClickScaleAt(c, now), blurX, blurY,
-                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null);
+                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle);
         })];
+    }
+
+    /// <summary>Current speed (pixels/ms): from recent moves, or along the flight curve; zero at rest.</summary>
+    private static (double X, double Y) VelocityAt(Cursor c, TimeSpan now)
+    {
+        if (c.Flight is { } f && now - f.Start < FlightDuration)
+        {
+            var ms = FlightDuration.TotalMilliseconds;
+            return ((f.X1 - f.X0) / ms * 1.5, (f.Y1 - f.Y0) / ms * 1.5);
+        }
+        return now - c.LastMove < BlurFade ? c.Velocity : (0, 0);
+    }
+
+    /// <summary>Moves the tilt toward <paramref name="target"/> with a damped spring (small fixed steps for stability).</summary>
+    private static void StepTilt(Cursor c, double target, TimeSpan now)
+    {
+        var elapsed = c.LastFrame is { } last ? Math.Min((now - last).TotalSeconds, 0.5) : 0;
+        c.LastFrame = now;
+        for (var left = elapsed; left > 0; left -= 0.004)
+        {
+            var dt = Math.Min(0.004, left);
+            var acceleration = SpringOmega * SpringOmega * (target - c.Angle) - 2 * SpringDamping * SpringOmega * c.AngularVelocity;
+            c.AngularVelocity += acceleration * dt;
+            c.Angle += c.AngularVelocity * dt;
+        }
     }
 
     /// <summary>
