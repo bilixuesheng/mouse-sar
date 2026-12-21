@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -155,10 +156,13 @@ fun CastScreen(contentPadding: PaddingValues) {
         }
 
         val direction = LocalLayoutDirection.current
+        // The cast page's own toolbar: a translucent strip across the top of the picture.
         Row(
             Modifier
                 .align(Alignment.TopStart)
-                .padding(start = contentPadding.calculateStartPadding(direction) + 12.dp, top = contentPadding.calculateTopPadding())
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .padding(start = contentPadding.calculateStartPadding(direction) + 12.dp, top = contentPadding.calculateTopPadding() + 6.dp, end = 12.dp, bottom = 6.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {

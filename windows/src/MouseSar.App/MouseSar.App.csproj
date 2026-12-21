@@ -27,6 +27,7 @@
   <ItemGroup>
     <!-- Also loose next to the exe: window title bars and the tray icon load it from there. -->
     <Content Include="Assets\MouseSar.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\MouseSar-256.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
