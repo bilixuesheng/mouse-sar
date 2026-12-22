@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
         ShowStatus();
         ShowPairingCode();
         ShowPairedDevices();
+        ShowReceiveFolder();
         ShowConfigFolder();
         _ = LoadAutostartAsync();
         InitUpdate();

@@ -394,15 +394,18 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
     /// <summary>
     /// Gives the program the time to work through what was posted to it. A posted message cannot say when it has been
     /// dealt with, but a thread only goes to wait for the next one when there is none left. A browser that is drawing has
-    /// many of its own in front, so that can take a while; one that never waits is given up on.
+    /// many of its own in front, so that can take a while; one that never waits is given up on. It has to be found waiting
+    /// a few times on end: in the middle of its work it may wait for a moment too, for its drawing or another process.
     /// </summary>
     private static void Settle(nint hwnd)
     {
         var until = Environment.TickCount64 + 600;
-        for (var i = 0; i < 5 || !WaitsForMessages(hwnd) && Environment.TickCount64 < until; i++)
+        var waits = 0;
+        for (var i = 0; i < 5 || waits < 3 && Environment.TickCount64 < until; i++)
         {
             SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _);
             Thread.Sleep(10);
+            waits = WaitsForMessages(hwnd) ? waits + 1 : 0;
         }
     }
 

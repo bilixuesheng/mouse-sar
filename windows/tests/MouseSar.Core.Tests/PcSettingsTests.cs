@@ -46,6 +46,18 @@ public sealed class PcSettingsTests : IDisposable
         Assert.True(PcSettings.Load(SettingsPath).StartInTray);
     }
 
+    [Fact]
+    public void Received_files_go_to_the_usual_folder_until_another_is_chosen()
+    {
+        var (usual, chosen) = (Path.Combine(_dir, "usual"), Path.Combine(_dir, "chosen"));
+        Assert.Equal(usual, PcSettings.Load(SettingsPath).ReceiveFolderOr(usual));
+
+        (PcSettings.Load(SettingsPath) with { ReceiveFolder = chosen }).Save(SettingsPath);
+
+        Assert.Equal(chosen, PcSettings.Load(SettingsPath).ReceiveFolderOr(usual));
+        Assert.Equal(usual, new PcSettings { ReceiveFolder = "not a full path" }.ReceiveFolderOr(usual));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

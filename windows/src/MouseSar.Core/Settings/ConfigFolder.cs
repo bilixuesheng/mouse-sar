@@ -51,6 +51,14 @@ public sealed class ConfigFolder
         return Same(place, Usual) || Same(System.IO.Path.GetFileName(place), Name) ? place : System.IO.Path.Combine(place, Name);
     }
 
+    /// <summary>Whether the program or a configuration is in just this folder: files from elsewhere have no place among theirs.</summary>
+    public bool IsOwn(string folder)
+    {
+        folder = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder));
+        return Same(folder, System.IO.Path.TrimEndingDirectorySeparator(_program)) || Same(folder, Path) || Same(folder, Usual)
+            || Same(System.IO.Path.GetFileName(folder), Name);
+    }
+
     public static bool HasConfiguration(string folder) => Kept.Any(name => System.IO.File.Exists(System.IO.Path.Combine(folder, name)));
 
     /// <summary>Takes the configuration along to <paramref name="folder"/>, over any that is there, and uses it there from now on.</summary>

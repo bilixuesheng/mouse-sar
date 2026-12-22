@@ -6,20 +6,24 @@ using System.Runtime.InteropServices;
 using MouseSar.Core.Net;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
+using MouseSar.Core.Settings;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 var exe = Path.GetFullPath(args[0]);
 var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar");
 var pairedPath = Path.Combine(data, "paired-devices.json");
-if (File.Exists(pairedPath))
+var settingsPath = Path.Combine(data, "settings.json");
+if (new[] { pairedPath, settingsPath }.FirstOrDefault(File.Exists) is { } own)
 {
-    Console.WriteLine($"{pairedPath} exists: this machine's own phones would be lost.");
+    Console.WriteLine($"{own} exists: this machine's own phones or settings would be lost.");
     return 2;
 }
 var temp = Directory.CreateTempSubdirectory("AppProbe");
 var identity = PcIdentity.LoadOrCreate(Path.Combine(temp.FullName, "phone.pfx"));
 Directory.CreateDirectory(data);
 new JsonPairedDeviceStore(pairedPath).Save([new PairedDevice(PairingCrypto.Fingerprint(identity.RawData), "Probe", DateTimeOffset.Now)]);
+var received = Path.Combine(temp.FullName, "received");
+(new PcSettings { ReceiveFolder = received }).Save(settingsPath);
 
 var problems = new List<string>();
 try
@@ -32,6 +36,7 @@ try
 finally
 {
     File.Delete(pairedPath);
+    File.Delete(settingsPath);
     identity.Dispose();
     temp.Delete(recursive: true);
 }
@@ -88,6 +93,13 @@ void Whole()
     Console.WriteLine($"  after all that: {left.Private - tray.Private:+0;-0} MB private, {left.Handles - tray.Handles:+0;-0} handles, {left.Threads - tray.Threads:+0;-0} threads");
     app.OpenWindow();
     Measure(app, "window open again");
+    using (var phone = new Phone(identity))
+    {
+        var answer = phone.SendFile("照片.jpg", [1, 2, 3]);
+        var file = Path.Combine(received, "照片.jpg");
+        if (answer is FileDone && File.Exists(file) && File.ReadAllBytes(file) is [1, 2, 3]) Console.WriteLine("  a file from the phone is in the chosen 接收文件夹");
+        else problems.Add($"a file for the chosen 接收文件夹 ended with {answer}");
+    }
     if (app.Quit() is { } trouble) problems.Add($"退出 with the window open: {trouble}");
 }
 

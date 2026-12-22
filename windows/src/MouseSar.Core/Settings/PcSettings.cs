@@ -20,6 +20,12 @@ public sealed record PcSettings
     /// <summary>浏览磁盘: paired 手机端 may look through the folders here, take files and put files there.</summary>
     public bool BrowseFolders { get; init; }
 
+    /// <summary>接收文件夹 that the user chose; null = the usual one. <see cref="ReceiveFolderOr"/> reads it.</summary>
+    public string? ReceiveFolder { get; init; }
+
+    /// <summary>The 接收文件夹; <paramref name="usual"/> when none was chosen or the stored text is no full path.</summary>
+    public string ReceiveFolderOr(string usual) => Path.IsPathFullyQualified(ReceiveFolder ?? "") ? ReceiveFolder! : usual;
+
     /// <summary>Started by the user, it only appears in the tray, as it always does when Windows starts it (开机自启).</summary>
     public bool StartInTray { get; init; }
 

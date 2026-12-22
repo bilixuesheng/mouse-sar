@@ -44,7 +44,7 @@ internal sealed class Background : IDisposable
         Port = Settings.Port;
         _cast = new CastManager(new ScreenCastSource(() => Session!.CursorFrame()));
         _windows = new WindowPort(_clipboard);
-        Transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"),
+        Transfers = new TransferCenter(_clipboard, UsualReceiveFolder, Path.Combine(Path.GetTempPath(), "MouseSar"),
             new PcFolders(
             [
                 ("桌面", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
@@ -103,6 +103,9 @@ internal sealed class Background : IDisposable
         _broadcaster = new DiscoveryBroadcaster(new Announce(Port, Session.ServerFingerprint, Session.PcName));
     }
 
+    /// <summary>The 接收文件夹 unless the user chose another.</summary>
+    public static string UsualReceiveFolder => Path.Combine(DownloadsFolder.Path, "Mouse SAR");
+
     public SessionCore Session { get; }
 
     public TransferCenter Transfers { get; }
@@ -141,6 +144,7 @@ internal sealed class Background : IDisposable
     {
         Session.PopupsEnabled = Settings.ReceivePopups;
         Session.BackgroundClicks = Settings.BackgroundClicks;
+        Transfers.ReceiveFolder = Settings.ReceiveFolderOr(UsualReceiveFolder);
         if (Transfers.BrowsingAllowed != Settings.BrowseFolders) Transfers.BrowsingAllowed = Settings.BrowseFolders;
         ShowPreviews();
     }

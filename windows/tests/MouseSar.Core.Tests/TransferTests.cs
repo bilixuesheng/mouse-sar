@@ -177,6 +177,32 @@ public sealed class TransferTests : IDisposable
         Assert.Equal([2], File.ReadAllBytes(Path.Combine(Received, "a (1).txt")));
     }
 
+    [Fact]
+    public async Task Files_go_to_another_folder_once_the_user_has_chosen_one()
+    {
+        Connect();
+        await SendToPc(new SendFile(-1, "a.txt"), [1]);
+        var chosen = Path.Combine(_folder, "another drive", "from my phone");
+
+        _center.ReceiveFolder = chosen;
+        await SendToPc(new SendFile(-1, "a.txt"), [2]);
+
+        Assert.Equal([1], File.ReadAllBytes(Path.Combine(Received, "a.txt"))); // stays where it is
+        Assert.Equal([2], File.ReadAllBytes(Path.Combine(chosen, "a.txt")));
+    }
+
+    [Fact]
+    public async Task The_phone_is_told_when_the_receiving_folder_cannot_be_opened()
+    {
+        Connect();
+        _center.ReceiveFolder = Path.Combine(FileWith("in the way", []), "received");
+
+        var answer = Assert.IsType<FileRefused>(Assert.Single(await SendToPc(new SendFile(1, "a.txt"), [1], refused: true)));
+
+        Assert.Contains("接收文件夹", answer.Reason);
+        Assert.Equal(answer.Reason, Assert.Single(_center.Transfers).Problem);
+    }
+
     [Theory]
     [InlineData(true)] // the connection breaks
     [InlineData(false)] // the file is shorter than announced
@@ -410,7 +436,7 @@ public sealed class TransferTests : IDisposable
     }
 
     /// <summary>Plays the phone's part of 手机端 → 电脑端 and returns what the 电脑端 answered.</summary>
-    private async Task<List<Message>> SendToPc(SendFile request, byte[] contents, bool breakOff = false)
+    private async Task<List<Message>> SendToPc(SendFile request, byte[] contents, bool breakOff = false, bool refused = false)
     {
         var (phone, pc) = Duplex();
         var serve = Task.Run(() =>
@@ -420,7 +446,8 @@ public sealed class TransferTests : IDisposable
         });
         var answers = new List<Message>();
         if (ProtocolCodec.ReadFrame(phone) is { } first) answers.Add(first);
-        if (breakOff)
+        if (refused) phone.Dispose();
+        else if (breakOff)
         {
             phone.Write([0, 0, 0, 5, 1]);
             phone.Dispose();

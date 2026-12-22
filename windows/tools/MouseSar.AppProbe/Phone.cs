@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using MouseSar.Core.Protocol;
+using MouseSar.Core.Transfer;
 
 /// <summary>A 手机端 that is already paired: the control connection, and the video connection while it casts.</summary>
 internal sealed class Phone : IDisposable
@@ -64,6 +65,16 @@ internal sealed class Phone : IDisposable
     {
         Send(new StopCast());
         _video?.Dispose();
+    }
+
+    /// <summary>What the PC said last: <see cref="FileDone"/>, or why it did not take the file.</summary>
+    public Message? SendFile(string name, byte[] contents)
+    {
+        using var file = Connect();
+        file.Write(ProtocolCodec.Encode(new SendFile(contents.Length, name)));
+        if (ProtocolCodec.ReadFrame(file) is var first and not FileAccepted) return first;
+        FileChunks.Send(new MemoryStream(contents), file, _ => { });
+        return ProtocolCodec.ReadFrame(file);
     }
 
     private T Wait<T>() where T : Message
