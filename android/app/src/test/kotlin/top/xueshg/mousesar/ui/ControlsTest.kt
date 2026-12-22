@@ -6,10 +6,12 @@ import android.os.VibrationAttributes
 import android.os.Vibrator
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -97,6 +99,16 @@ class ControlsTest {
         compose.setContent { MouseSarTheme { KeyboardScreen({ sent += it }, Modifier.size(400.dp, 600.dp)) } }
         pressAndCheck("Esc")
         assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun `texts that name no colour can be read in the light and in the dark`() {
+        var dark by mutableStateOf(false)
+        var brightness = 0f
+        compose.setContent { MouseSarTheme(dark) { brightness = LocalContentColor.current.luminance() } }
+        compose.runOnIdle { assertTrue(brightness < 0.2f) }
+        dark = true
+        compose.runOnIdle { assertTrue(brightness > 0.6f) }
     }
 
     private fun pressAndCheck(label: String) {
