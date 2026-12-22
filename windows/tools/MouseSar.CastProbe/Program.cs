@@ -5,7 +5,8 @@ using MouseSar.Platform.Cursors;
 
 // Usage: MouseSar.CastProbe <out.h264> [seconds]
 // Casts the primary display the way the app does, first with the graphics driver and then the compatible way, and
-// writes what the phone would receive to <out.h264> and <out>-compatible.h264. Then tries the system cursor and the clipboard.
+// writes what the phone would receive to <out.h264> and <out>-compatible.h264. Then tries the system cursor and the
+// clipboard, and measures how evenly and how soon pictures come while the mouse keeps moving.
 // Exit code 0 when all of it works.
 var output = Path.GetFullPath(args.Length > 0 ? args[0] : "probe.h264");
 var seconds = args.Length > 1 ? int.Parse(args[1]) : 4;
@@ -31,6 +32,7 @@ foreach (var when in new[] { "at once", "after a second" })
     Thread.Sleep(1000);
 }
 ok &= ClipboardProbe.Run();
+foreach (var (fps, compatible) in new[] { (60, false), (30, false), (30, true) }) ok &= PaceProbe.Run(source, display, fps, compatible);
 return ok ? 0 : 1;
 
 bool Probe(bool compatible, string path)
