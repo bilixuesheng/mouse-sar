@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -265,7 +266,7 @@ private fun BoxScope.ConnectionCover(onBackToApp: () -> Unit) {
             }
             Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             if (state == ConnectionManager.State.Idle) {
-                Button(onBackToApp) { Text("打开 Mouse SAR") }
+                Button(onBackToApp, shapes = ButtonDefaults.shapes()) { Text("打开 Mouse SAR") }
             }
         }
     }

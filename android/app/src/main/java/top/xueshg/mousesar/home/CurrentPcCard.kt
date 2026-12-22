@@ -6,15 +6,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -29,6 +26,7 @@ import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.CursorMode
 import top.xueshg.mousesar.transfer.SEND_CONTAINER
+import top.xueshg.mousesar.ui.ChoiceButtons
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.SectionCard
 import top.xueshg.mousesar.ui.sharedContainer
@@ -63,17 +61,9 @@ private fun CurrentPc(name: String, status: String, onSend: () -> Unit, onPopup:
         }
         Text("光标模式", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
         val mode = if (settings.independentCursor) CursorMode.Independent else CursorMode.Takeover
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            CursorMode.entries.forEachIndexed { index, item ->
-                SegmentedButton(
-                    selected = mode == item,
-                    onClick = {
-                        settings.independentCursor = item == CursorMode.Independent
-                        ConnectionManager.send(settings.cursorMessages())
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index, CursorMode.entries.size),
-                ) { Text(item.label) }
-            }
+        ChoiceButtons(CursorMode.entries.map { it to it.label }, mode) {
+            settings.independentCursor = it == CursorMode.Independent
+            ConnectionManager.send(settings.cursorMessages())
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             QuickAction("互传", MouseSarIcons.File, Modifier.sharedContainer(SEND_CONTAINER), onSend)
@@ -86,7 +76,7 @@ private fun CurrentPc(name: String, status: String, onSend: () -> Unit, onPopup:
 
 @Composable
 private fun QuickAction(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, modifier = modifier.widthIn(min = 0.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+    FilledTonalButton(onClick = onClick, modifier = modifier.widthIn(min = 0.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), shapes = ButtonDefaults.shapes()) {
         Icon(icon, null, Modifier.size(18.dp))
         Spacer(Modifier.size(6.dp))
         Text(label)

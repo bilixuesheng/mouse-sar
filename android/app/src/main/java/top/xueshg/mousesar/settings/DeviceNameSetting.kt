@@ -2,6 +2,7 @@ package top.xueshg.mousesar.settings
 
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -66,7 +67,7 @@ private fun DeviceNameDialog(current: String, placeholder: String, onDismiss: ()
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
         },
-        confirmButton = { TextButton(onClick = { onSave(text.trim()) }) { Text("保存") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { onSave(text.trim()) }, shapes = ButtonDefaults.shapes()) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("取消") } },
     )
 }

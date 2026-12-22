@@ -10,9 +10,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -47,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -57,6 +55,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.xueshg.mousesar.PopupComposePage
 import top.xueshg.mousesar.TouchpadScreen
@@ -83,7 +82,7 @@ import top.xueshg.mousesar.transfer.SendPage
 import top.xueshg.mousesar.ui.liquid.liquidBarThickness
 
 /** Space between the bar and the edge of the window it sits at (clear of the system bars and any cutout). */
-private val BarMargin = 10.dp
+private val BarMargin = 8.dp
 
 /**
  * The app frame: the current tab's page fills the window and the liquid glass tab bar floats over its bottom, or with
@@ -153,7 +152,8 @@ fun AppRoot(
 
     val configuration = LocalConfiguration.current
     val sideways = configuration.screenWidthDp > configuration.screenHeightDp
-    val backdrop = rememberLayerBackdrop()
+    val pageBehind = rememberLayerBackdrop()
+    val blackBehind = rememberCanvasBackdrop { drawRect(Color.Black) }
     val pages = rememberSaveableStateHolder()
     HideSystemBars(casting && (full || sideways))
     val back = {
@@ -162,16 +162,17 @@ fun AppRoot(
     }
     BackHandler(subPage != null, back)
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        SharedTransitionLayout(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+        // What the bar's glass shows. The background belongs to it: a layer with gaps lets the page through a second time.
+        // The video stays out of it (a TextureView recorded into another layer may not update); 投屏 is black there anyway.
+        val behindBar = if (tab == AppTab.Cast) Modifier else Modifier.layerBackdrop(pageBehind)
+        SharedTransitionLayout(Modifier.fillMaxSize().then(behindBar).background(MaterialTheme.colorScheme.surface)) {
             AnimatedContent(subPage, Modifier.fillMaxSize(), transitionSpec = { pageTransition() }, label = "page") { page ->
                 CompositionLocalProvider(LocalSharedTransition provides this@SharedTransitionLayout, LocalPageVisibility provides this) {
                     pages.SaveableStateProvider(page?.name ?: "tabs") {
                         when (page) {
                             null -> Tabs(
                                 tab, sideways, full, onFull = { full = it },
-                                // The video stays out of the glass's backdrop: a TextureView recorded into another layer may not update.
-                                modifier = Modifier.then(if (tab == AppTab.Cast) Modifier else Modifier.layerBackdrop(backdrop)),
                                 open = { subPage = it },
                                 openPairing = { pairTarget = it; subPage = SubPage.Pair },
                                 openFloating = openFloating,
@@ -199,25 +200,18 @@ fun AppRoot(
 
         AnimatedVisibility(
             subPage == null && !(full && tab == AppTab.Cast),
-            // Never the input method's space: it covers the bar at the bottom rather than pushing it up into the page.
-            if (sideways) {
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-                    .padding(start = BarMargin, top = 8.dp, bottom = 8.dp)
-            } else {
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = BarMargin)
-            },
-            enter = fadeIn(tween(250)) + tween<androidx.compose.ui.unit.IntOffset>(400, easing = EmphasizedDecelerate)
-                .let { if (sideways) slideInHorizontally(it) { w -> -w } else slideInVertically(it) { h -> h } },
-            exit = fadeOut(tween(150)) + tween<androidx.compose.ui.unit.IntOffset>(200, easing = EmphasizedAccelerate)
-                .let { if (sideways) slideOutHorizontally(it) { w -> -w } else slideOutVertically(it) { h -> h } },
+            Modifier.align(if (sideways) Alignment.CenterStart else Alignment.BottomCenter),
+            enter = if (sideways) slideInHorizontally { -it } else slideInVertically { it },
+            exit = if (sideways) slideOutHorizontally { -it } else slideOutVertically { it },
         ) {
-            MouseSarTheme(dark) { LiquidNavBar(backdrop, tabs, tab, onSelect = { chosen = it }, vertical = sideways) }
+            // The margins are inside what slides, so the bar goes all the way out. Never the input method's space: it
+            // covers the bar at the bottom rather than pushing it up into the page.
+            val margins = if (sideways) PaddingValues(start = BarMargin, top = 8.dp, bottom = 8.dp) else PaddingValues(start = 24.dp, end = 24.dp, bottom = BarMargin)
+            Box(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).padding(margins)) {
+                MouseSarTheme(dark) {
+                    LiquidNavBar(if (tab == AppTab.Cast) blackBehind else pageBehind, tabs, tab, onSelect = { chosen = it }, vertical = sideways)
+                }
+            }
         }
     }
 }
@@ -229,14 +223,13 @@ private fun Tabs(
     sideways: Boolean,
     full: Boolean,
     onFull: (Boolean) -> Unit,
-    modifier: Modifier,
     open: (SubPage) -> Unit,
     openPairing: (PairTarget) -> Unit,
     openFloating: () -> Unit,
 ) {
     val padding = pagePadding(sideways)
     val pages = rememberSaveableStateHolder()
-    AnimatedContent(tab, modifier.fillMaxSize(), transitionSpec = { tabTransition(sideways) }, label = "tab") { shown ->
+    AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = { tabTransition(sideways) }, label = "tab") { shown ->
         pages.SaveableStateProvider(shown.name) {
             when (shown) {
                 AppTab.Home -> HomePage(padding, openPairing)

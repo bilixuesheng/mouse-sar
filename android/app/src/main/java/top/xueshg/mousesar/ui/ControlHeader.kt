@@ -3,6 +3,7 @@ package top.xueshg.mousesar.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,11 +70,12 @@ internal fun ControlHeader(name: String, there: Boolean, mode: CursorMode, onMod
             Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!there) Text("连接断开了，正在重连…", style = MaterialTheme.typography.bodySmall, color = colors.error)
         }
+        val touches = remember { MutableInteractionSource() }
         Row(
             Modifier
-                .clip(CircleShape)
+                .clip(pressedShape(touches, resting = 20.dp, pressed = 12.dp))
                 .background(if (independent) colors.primaryContainer else colors.surfaceContainerHigh)
-                .clickable(role = Role.Switch, onClickLabel = "换成${mode.toggled().label}") {
+                .clickable(touches, ripple(), role = Role.Switch, onClickLabel = "换成${mode.toggled().label}") {
                     view.buzz()
                     onMode()
                 }
@@ -82,6 +87,6 @@ internal fun ControlHeader(name: String, there: Boolean, mode: CursorMode, onMod
             Icon(MouseSarIcons.Cursor, null, Modifier.size(16.dp), tint = content)
             Text(mode.label, style = MaterialTheme.typography.labelLarge, color = content)
         }
-        FilledTonalIconButton(onSend, Modifier.sharedContainer(SEND_CONTAINER).semantics { contentDescription = "互传" }) { Icon(MouseSarIcons.Plus, null) }
+        FilledTonalIconButton(onSend, modifier = Modifier.sharedContainer(SEND_CONTAINER).semantics { contentDescription = "互传" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Plus, null) }
     }
 }

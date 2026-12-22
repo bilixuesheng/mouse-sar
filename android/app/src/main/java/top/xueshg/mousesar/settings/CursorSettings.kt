@@ -47,6 +47,7 @@ import top.xueshg.mousesar.ui.SliderRow
 import top.xueshg.mousesar.ui.SubPageFrame
 import top.xueshg.mousesar.ui.SwitchRow
 import android.graphics.Color as AndroidColor
+import androidx.compose.material3.ButtonDefaults
 import kotlin.math.roundToInt
 
 /** The 8 预设色 offered for both the edge and the glow. */
@@ -168,8 +169,8 @@ private fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(rgb) }) { Text("确定") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { onPick(rgb) }, shapes = ButtonDefaults.shapes()) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("取消") } },
     )
 }
 

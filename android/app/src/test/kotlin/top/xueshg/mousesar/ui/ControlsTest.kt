@@ -2,19 +2,35 @@ package top.xueshg.mousesar.ui
 
 import android.app.Application
 import android.content.pm.ActivityInfo
+import android.graphics.Canvas
 import android.os.VibrationAttributes
 import android.os.Vibrator
+import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +38,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,6 +50,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSettings
 import top.xueshg.mousesar.MainActivity
 import top.xueshg.mousesar.TouchpadScreen
@@ -109,6 +127,44 @@ class ControlsTest {
         compose.runOnIdle { assertTrue(brightness < 0.2f) }
         dark = true
         compose.runOnIdle { assertTrue(brightness > 0.6f) }
+    }
+
+    /** A row's small corners grow round, a button's round ones get small; both go back after. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `rows and buttons change their corners while pressed`() {
+        val behind = Color.Magenta
+        lateinit var screen: View
+        compose.setContent {
+            screen = LocalView.current
+            MouseSarTheme {
+                Column(Modifier.background(behind).width(300.dp)) {
+                    SwitchRow("自然滚动", null, checked = false) {}
+                    Button(onClick = {}, shapes = ButtonDefaults.shapes()) { Text("连接") }
+                    ChoiceButtons(listOf(1 to "浅色", 2 to "深色"), 1) {}
+                }
+            }
+        }
+        // 4 dp in from the corner both ways is inside a corner of 4 or 8 dp and outside one of 20 or 28.
+        fun cornerIsRound(node: SemanticsNodeInteraction): Boolean {
+            val at = node.fetchSemanticsNode().boundsInRoot.topLeft + with(compose.density) { Offset(4.dp.toPx(), 4.dp.toPx()) }
+            return compose.runOnIdle {
+                val picture = createBitmap(screen.width, screen.height).also { screen.draw(Canvas(it)) }
+                picture.getPixel(at.x.toInt(), at.y.toInt()) == behind.toArgb()
+            }
+        }
+        fun check(node: SemanticsNodeInteraction, roundAtRest: Boolean) {
+            assertEquals("at rest", roundAtRest, cornerIsRound(node))
+            node.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(1000) // a press counts after a moment, in case it becomes a scroll
+            assertEquals("pressed", !roundAtRest, cornerIsRound(node))
+            node.performTouchInput { up() }
+            assertEquals("let go", roundAtRest, cornerIsRound(node))
+        }
+        check(compose.onNode(hasText("自然滚动") and hasClickAction()), roundAtRest = false)
+        check(compose.onNode(hasText("连接") and hasClickAction()), roundAtRest = true)
+        compose.onNodeWithText("浅色").assertIsOn()
+        check(compose.onNodeWithText("深色"), roundAtRest = false)
     }
 
     private fun pressAndCheck(label: String) {

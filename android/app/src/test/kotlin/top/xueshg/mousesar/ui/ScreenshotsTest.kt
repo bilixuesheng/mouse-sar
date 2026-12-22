@@ -96,7 +96,7 @@ class ScreenshotsTest {
                     LiquidNavBar(
                         rememberLayerBackdrop(), tabs, tab, {},
                         if (sideways) Modifier.align(Alignment.CenterStart).padding(start = 40.dp, top = 24.dp, bottom = 24.dp)
-                        else Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = 28.dp),
+                        else Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp).padding(bottom = 28.dp),
                         vertical = sideways,
                     )
                 }
