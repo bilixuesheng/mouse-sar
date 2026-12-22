@@ -4,12 +4,14 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Collections
@@ -40,6 +42,15 @@ class UpdaterTest {
         net.texts[api] = """{"tag_name":"$tag"}""" to 0L
 
         assertNull(Updater(net).checkForUpdate(AppVersion.parse(current)))
+    }
+
+    @Test
+    fun `before the first release the user is told so instead of an http error`() {
+        net.missing += api
+
+        val e = assertThrows<UpdateFailedException> { Updater(net).checkForUpdate(AppVersion(1, 2, 3)) }
+
+        assertTrue("还没有发布过" in e.message!!)
     }
 
     /** Serves the release from [source] ("" = GitHub 直连, else a mirror prefix). */
@@ -127,10 +138,12 @@ class UpdaterTest {
         val texts = mutableMapOf<String, Pair<String, Long>>()
         val files = mutableMapOf<String, ByteArray>()
         val downloads = mutableListOf<String>()
+        val missing = mutableSetOf<String>()
         val fetched: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override fun fetchText(url: String): TimedText {
             fetched += url
+            if (url in missing) throw FileNotFoundException(url)
             val (body, ms) = texts[url] ?: throw IOException(url)
             return TimedText(body, ms)
         }

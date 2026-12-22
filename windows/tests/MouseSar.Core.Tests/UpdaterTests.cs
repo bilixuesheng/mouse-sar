@@ -57,6 +57,16 @@ public sealed class UpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task Before_the_first_release_the_user_is_told_so_instead_of_an_http_error()
+    {
+        _net.Missing.Add(Updater.LatestReleaseApi);
+
+        var e = await Assert.ThrowsAsync<UpdateFailedException>(() => new Updater(_net).CheckForUpdateAsync(AppVersion.Parse("1.2.3")));
+
+        Assert.Contains("还没有发布过", e.Message);
+    }
+
+    [Fact]
     public async Task The_fastest_source_is_used_for_the_download()
     {
         Serve("", probeMs: 500);
@@ -143,10 +153,12 @@ public sealed class UpdaterTests : IDisposable
         public Dictionary<string, byte[]> Files { get; } = new();
         public List<string> Downloads { get; } = new();
         public List<string> Fetched { get; } = new();
+        public HashSet<string> Missing { get; } = new();
 
         public Task<TimedText> FetchTextAsync(string url, CancellationToken ct)
         {
             lock (Fetched) Fetched.Add(url);
+            if (Missing.Contains(url)) throw new FileNotFoundException(url);
             return Texts.TryGetValue(url, out var t)
                 ? Task.FromResult(new TimedText(t.Body, t.Elapsed))
                 : throw new HttpRequestException(url);

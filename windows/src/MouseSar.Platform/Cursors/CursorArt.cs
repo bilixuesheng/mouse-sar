@@ -10,6 +10,12 @@ namespace MouseSar.Platform.Cursors;
 /// </summary>
 internal static class CursorArt
 {
+    /// <summary>
+    /// Half the thickness of thin parts (the text cursor's bar, the arrows' shafts). The edge takes half its width from
+    /// each side, so anything thinner than twice this would have no black left inside.
+    /// </summary>
+    private const double Stem = 0.085;
+
     /// <summary>One drawing unit; the arrow is 1 unit tall. Callers scale it to the display's DPI.</summary>
     public const float Unit = 22f;
 
@@ -20,8 +26,8 @@ internal static class CursorArt
         switch (style)
         {
             case CursorStyle.IBeam:
-                path.AddPolygon(Pts(-0.18, -0.5, 0.18, -0.5, 0.18, -0.43, 0.04, -0.43, 0.04, 0.43, 0.18, 0.43, 0.18, 0.5,
-                    -0.18, 0.5, -0.18, 0.43, -0.04, 0.43, -0.04, -0.43, -0.18, -0.43));
+                path.AddPolygon(Pts(-0.25, -0.58, 0.25, -0.58, 0.25, -0.41, Stem, -0.41, Stem, 0.41, 0.25, 0.41, 0.25, 0.58,
+                    -0.25, 0.58, -0.25, 0.41, -Stem, 0.41, -Stem, -0.41, -0.25, -0.41));
                 break;
             case CursorStyle.Hand:
                 // Index finger pointing up from a rounded palm; hotspot at the fingertip.
@@ -34,11 +40,11 @@ internal static class CursorArt
                 path.AddEllipse(R(-0.22, -0.22, 0.44, 0.44));
                 break;
             case CursorStyle.Cross:
-                path.AddPolygon(Pts(-0.05, -0.45, 0.05, -0.45, 0.05, -0.05, 0.45, -0.05, 0.45, 0.05, 0.05, 0.05, 0.05, 0.45,
-                    -0.05, 0.45, -0.05, 0.05, -0.45, 0.05, -0.45, -0.05, -0.05, -0.05));
+                path.AddPolygon(Pts(-Stem, -0.5, Stem, -0.5, Stem, -Stem, 0.5, -Stem, 0.5, Stem, Stem, Stem, Stem, 0.5,
+                    -Stem, 0.5, -Stem, Stem, -0.5, Stem, -0.5, -Stem, -Stem, -Stem));
                 break;
             case CursorStyle.UpArrow:
-                path.AddPolygon(Pts(0, 0, 0.25, 0.3, 0.07, 0.3, 0.07, 0.9, -0.07, 0.9, -0.07, 0.3, -0.25, 0.3));
+                path.AddPolygon(Pts(0, 0, 0.3, 0.34, Stem, 0.34, Stem, 0.95, -Stem, 0.95, -Stem, 0.34, -0.3, 0.34));
                 break;
             case CursorStyle.SizeNS:
                 path.AddPolygon(DoubleArrow(90));
@@ -171,8 +177,8 @@ internal static class CursorArt
 
     private static PointF[] DoubleArrow(double degrees)
     {
-        PointF[] arrow = Pts(-0.45, 0, -0.22, -0.2, -0.22, -0.06, 0.22, -0.06, 0.22, -0.2, 0.45, 0, 0.22, 0.2, 0.22, 0.06,
-            -0.22, 0.06, -0.22, 0.2);
+        PointF[] arrow = Pts(-0.56, 0, -0.26, -0.27, -0.26, -Stem, 0.26, -Stem, 0.26, -0.27, 0.56, 0, 0.26, 0.27, 0.26, Stem,
+            -0.26, Stem, -0.26, 0.27);
         var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
         return [.. arrow.Select(p => new PointF((float)(p.X * cos - p.Y * sin), (float)(p.X * sin + p.Y * cos)))];
     }

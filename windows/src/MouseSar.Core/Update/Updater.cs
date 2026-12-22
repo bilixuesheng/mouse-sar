@@ -28,7 +28,10 @@ public sealed class Updater(IUpdateTransport transport, IEnumerable<string>? mir
     /// <summary>The latest release version if it is newer than <paramref name="current"/>, else null.</summary>
     public async Task<AppVersion?> CheckForUpdateAsync(AppVersion current, CancellationToken ct = default)
     {
-        using var json = JsonDocument.Parse((await transport.FetchTextAsync(LatestReleaseApi, ct)).Body);
+        string body;
+        try { body = (await transport.FetchTextAsync(LatestReleaseApi, ct)).Body; }
+        catch (FileNotFoundException) { throw new UpdateFailedException("Mouse SAR 还没有发布过正式版本，暂时没有可更新的。"); }
+        using var json = JsonDocument.Parse(body);
         var latest = AppVersion.Parse(json.RootElement.GetProperty("tag_name").GetString()!);
         return latest.CompareTo(current) > 0 ? latest : null;
     }

@@ -3,6 +3,7 @@ package top.xueshg.mousesar.update
 import top.xueshg.mousesar.core.update.TimedText
 import top.xueshg.mousesar.core.update.UpdateTransport
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -33,6 +34,7 @@ class HttpUpdateTransport : UpdateTransport {
         connection.setRequestProperty("User-Agent", "MouseSar-Updater") // GitHub's API rejects requests without one
         if (connection.responseCode !in 200..299) {
             connection.disconnect()
+            if (connection.responseCode == 404) throw FileNotFoundException("HTTP 404")
             throw IOException("HTTP ${connection.responseCode}")
         }
         return connection

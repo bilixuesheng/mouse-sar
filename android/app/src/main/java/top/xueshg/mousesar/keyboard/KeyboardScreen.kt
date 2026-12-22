@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +50,7 @@ import top.xueshg.mousesar.ui.buzz
  * 键盘模式: text typed with the phone's input method is sent as Unicode text; key buttons send Windows virtual keys.
  * Portrait shows a row of common function and modifier keys; landscape (wider than tall) shows a full PC keyboard.
  * Modifiers: hold while pressing another key, tap once for the next key only, tap twice to lock.
+ * While the phone's input method is open the keys make room for it: only the text box stays, right above it.
  * Self-contained: the host only forwards [onMessages] to the 电脑端. [fitHeight] squeezes the key rows into whatever
  * height is left (the 悬浮窗) instead of giving each row a comfortable height. [fullKeyboard] forces the full
  * PC keyboard (true) or the function-key rows (false) instead of choosing by the screen's shape.
@@ -84,29 +88,30 @@ fun KeyboardScreen(
 
     BoxWithConstraints(modifier) {
         val landscape = fullKeyboard ?: (maxWidth > maxHeight)
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DraftField(draft, { draft = it }, ::sendDraft, compact = landscape || fitHeight)
-            val rows = if (landscape) FULL_KEYBOARD else FUNCTION_ROWS
-            // Comfortable rows where there is room, squeezed ones where there is not (a small phone's input method is open).
-            val keysModifier = if (landscape || fitHeight) Modifier.weight(1f)
-                else Modifier.weight(1f, fill = false).heightIn(max = (rows.size * 56).dp)
-            KeyRows(rows, keys, keysModifier.fillMaxWidth())
+        val compact = landscape || fitHeight
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        Column(if (typing && fitHeight) Modifier else Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // With room to spare the text box takes all of it, so the keys lie at the bottom, near the thumbs.
+            DraftField(draft, { draft = it }, ::sendDraft, compact, if (compact) Modifier else Modifier.weight(1f))
+            if (!typing) {
+                val rows = if (landscape) FULL_KEYBOARD else FUNCTION_ROWS
+                KeyRows(rows, keys, (if (compact) Modifier.weight(1f) else Modifier.height((rows.size * 56).dp)).fillMaxWidth())
+            }
         }
     }
 }
 
 @Composable
-private fun DraftField(text: String, onChange: (String) -> Unit, onSend: () -> Unit, compact: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun DraftField(text: String, onChange: (String) -> Unit, onSend: () -> Unit, compact: Boolean, modifier: Modifier) {
+    Row(modifier, verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = text,
             onValueChange = onChange,
             placeholder = { Text("用手机输入法输入，点发送打到电脑上") },
             singleLine = compact,
-            maxLines = if (compact) 1 else 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onSend() }),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(if (compact) Modifier else Modifier.fillMaxHeight()),
         )
         Button(onClick = onSend, enabled = text.isNotEmpty()) { Text("发送") }
     }
