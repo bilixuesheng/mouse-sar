@@ -18,21 +18,24 @@ public sealed partial class MainWindow
 
     private void InitTransfers()
     {
-        _transfers.Changed += () =>
-        {
-            if (Interlocked.Exchange(ref _showingTransfers, 1) == 1) return;
-            DispatcherQueue.TryEnqueue(async () =>
-            {
-                await Task.Delay(100);
-                Interlocked.Exchange(ref _showingTransfers, 0);
-                ShowTransfers();
-            });
-        };
-        _transfers.Received += file => DispatcherQueue.TryEnqueue(() =>
-            _tray.Notify($"收到“{file.Name}”", $"来自“{file.DeviceName}”，点按打开所在文件夹", () => ShowInExplorer(file.Path!)));
-        _transfers.TextReceived += (device, _) => DispatcherQueue.TryEnqueue(() => TransferHint.Text = $"“{device.Name}”发来的文字已在剪贴板，直接粘贴就行。");
+        _background.Transfers.Changed += OnTransfersChanged;
+        _background.Transfers.TextReceived += OnTextReceived;
         ShowTransfers();
     }
+
+    private void OnTransfersChanged()
+    {
+        if (Interlocked.Exchange(ref _showingTransfers, 1) == 1) return;
+        Later(async () =>
+        {
+            await Task.Delay(100);
+            Interlocked.Exchange(ref _showingTransfers, 0);
+            if (!_closed) ShowTransfers();
+        });
+    }
+
+    private void OnTextReceived(ConnectedDevice device, string text) =>
+        Later(() => TransferHint.Text = $"“{device.Name}”发来的文字已在剪贴板，直接粘贴就行。");
 
     private void ShowSendTargets(IReadOnlyList<ConnectedDevice> devices)
     {
@@ -53,37 +56,35 @@ public sealed partial class MainWindow
     {
         if (SendTarget() is not { } target) return;
         foreach (var path in FilePicker.Pick(WinRT.Interop.WindowNative.GetWindowHandle(this), $"发到“{target.Name}”"))
-            _transfers.SendFile(target, path);
+            _background.Transfers.SendFile(target, path);
     }
 
     private async void OnSendClipboardClicked(object sender, RoutedEventArgs e)
     {
         if (SendTarget() is not { } target) return;
-        var sent = await Task.Run(() => _transfers.SendClipboard(target));
+        var sent = await Task.Run(() => _background.Transfers.SendClipboard(target));
+        if (_closed) return;
         TransferHint.Text = sent ? $"已把剪贴板发给“{target.Name}”。" : "剪贴板里没有能发的内容。";
     }
 
     private void OnOpenReceivedClicked(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(_transfers.ReceiveFolder);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_transfers.ReceiveFolder}\"") { UseShellExecute = false });
+        Directory.CreateDirectory(_background.Transfers.ReceiveFolder);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_background.Transfers.ReceiveFolder}\"") { UseShellExecute = false });
     }
-
-    private static void ShowInExplorer(string path) =>
-        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false });
 
     private void ShowTransfers()
     {
         TransferList.Children.Clear();
-        foreach (var file in _transfers.Transfers.Take(ShownTransfers)) TransferList.Children.Add(TransferRow(file));
+        foreach (var file in _background.Transfers.Transfers.Take(ShownTransfers)) TransferList.Children.Add(TransferRow(file));
     }
 
     private UIElement TransferRow(Transfer file)
     {
         var over = file.State is TransferState.Done or TransferState.Failed;
         var row = file.State == TransferState.Done && file.Incoming
-            ? DeviceRow(file.Name, Describe(file), "打开位置", () => ShowInExplorer(file.Path!))
-            : over ? DeviceRow(file.Name, Describe(file), null, null) : DeviceRow(file.Name, Describe(file), "取消", () => _transfers.Cancel(file.Id));
+            ? DeviceRow(file.Name, Describe(file), "打开位置", () => Background.ShowInExplorer(file.Path!))
+            : over ? DeviceRow(file.Name, Describe(file), null, null) : DeviceRow(file.Name, Describe(file), "取消", () => _background.Transfers.Cancel(file.Id));
         if (file.State != TransferState.Running) return row;
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(row);

@@ -4,27 +4,38 @@ using MouseSar.Core.Update;
 
 namespace MouseSar.App;
 
-/// <summary>应用内更新: check on start, then 下载并安装 the Inno Setup installer from the fastest source.</summary>
+/// <summary>应用内更新: check when the window opens, then 下载并安装 the Inno Setup installer from the fastest source.</summary>
 public sealed partial class MainWindow
 {
-    private AppVersion? _availableUpdate;
+    /// <summary>The window is made anew each time it opens; that is no reason to ask GitHub every time.</summary>
+    private static readonly TimeSpan CheckAgainAfter = TimeSpan.FromHours(1);
+
     private bool _updateBusy;
+    private bool _installing; // the window stays, if only hidden, until this is over
 
     private static AppVersion CurrentVersion => AppVersion.From(typeof(MainWindow).Assembly.GetName().Version!);
 
-    private Updater NewUpdater() => new(new HttpUpdateTransport(), _settings.UpdateMirrors);
+    private Updater NewUpdater() => new(new HttpUpdateTransport(), Settings.UpdateMirrors);
 
     private void InitUpdate()
     {
-        MirrorsBox.Text = string.Join("\r", _settings.UpdateMirrors ?? Updater.BuiltInMirrors);
+        MirrorsBox.Text = string.Join("\r", Settings.UpdateMirrors ?? Updater.BuiltInMirrors);
         UpdateText.Text = $"当前版本 {CurrentVersion}";
-        _ = CheckForUpdateAsync(quiet: true);
+        ShowAvailableUpdate();
+        if (DateTimeOffset.Now - _background.UpdateCheckedAt > CheckAgainAfter) _ = CheckForUpdateAsync(quiet: true);
+    }
+
+    private void ShowAvailableUpdate()
+    {
+        if (_background.AvailableUpdate is not { } version) return;
+        UpdateText.Text = $"发现新版本 {version}（当前 {CurrentVersion}）。";
+        UpdateButton.Content = $"下载并安装 {version}";
     }
 
     private async void OnUpdateClicked(object sender, RoutedEventArgs e)
     {
-        if (_availableUpdate is null) await CheckForUpdateAsync(quiet: false);
-        else await DownloadAndInstallAsync(_availableUpdate);
+        if (_background.AvailableUpdate is null) await CheckForUpdateAsync(quiet: false);
+        else await DownloadAndInstallAsync(_background.AvailableUpdate);
     }
 
     private async Task CheckForUpdateAsync(bool quiet)
@@ -33,33 +44,26 @@ public sealed partial class MainWindow
         _updateBusy = true;
         UpdateButton.IsEnabled = false;
         if (!quiet) UpdateText.Text = "正在检查更新…";
+        string? failure = null;
         try
         {
-            _availableUpdate = await NewUpdater().CheckForUpdateAsync(CurrentVersion);
-            if (_availableUpdate is not null)
-            {
-                UpdateText.Text = $"发现新版本 {_availableUpdate}（当前 {CurrentVersion}）。";
-                UpdateButton.Content = $"下载并安装 {_availableUpdate}";
-            }
-            else if (!quiet)
-            {
-                UpdateText.Text = $"已是最新版本（{CurrentVersion}）。";
-            }
+            _background.UpdateCheckedAt = DateTimeOffset.Now;
+            _background.AvailableUpdate = await NewUpdater().CheckForUpdateAsync(CurrentVersion);
         }
         catch (Exception ex)
         {
-            if (!quiet) UpdateText.Text = $"检查更新失败：{ex.Message}";
+            failure = $"检查更新失败：{ex.Message}";
         }
-        finally
-        {
-            _updateBusy = false;
-            UpdateButton.IsEnabled = true;
-        }
+        if (_closed) return;
+        _updateBusy = false;
+        UpdateButton.IsEnabled = true;
+        if (!quiet) UpdateText.Text = failure ?? $"已是最新版本（{CurrentVersion}）。";
+        ShowAvailableUpdate();
     }
 
     private async Task DownloadAndInstallAsync(AppVersion version)
     {
-        _updateBusy = true;
+        _updateBusy = _installing = true;
         UpdateButton.IsEnabled = false;
         UpdateText.Text = "正在给 GitHub 和镜像测速并下载…";
         try
@@ -71,7 +75,8 @@ public sealed partial class MainWindow
             UpdateText.Text = $"下载完成，SHA256 校验通过（来自 {new Uri(source).Host}）。正在启动安装程序…";
             // The installer upgrades the existing install (same AppId) and offers to restart Mouse SAR.
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            ExitApp();
+            _installing = false;
+            _exit();
         }
         catch (Exception ex)
         {
@@ -80,7 +85,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            _updateBusy = false;
+            _updateBusy = _installing = false;
         }
     }
 
@@ -94,9 +99,8 @@ public sealed partial class MainWindow
             UpdateText.Text = $"镜像地址必须以 https:// 开头：{invalid}";
             return;
         }
-        _settings = _settings with { UpdateMirrors = mirrors.Count == 0 ? null : mirrors };
-        _settings.Save(SettingsPath);
-        MirrorsBox.Text = string.Join("\r", _settings.UpdateMirrors ?? Updater.BuiltInMirrors);
+        _background.Change(Settings with { UpdateMirrors = mirrors.Count == 0 ? null : mirrors });
+        MirrorsBox.Text = string.Join("\r", Settings.UpdateMirrors ?? Updater.BuiltInMirrors);
         UpdateText.Text = mirrors.Count == 0 ? "已恢复内置镜像列表。" : $"已保存 {mirrors.Count} 个镜像。";
     }
 }

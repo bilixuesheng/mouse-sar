@@ -5,7 +5,8 @@ namespace MouseSar.App;
 
 public partial class App : Application
 {
-    private Window? _window;
+    private Background? _background;
+    private MainWindow? _window; // only while it is open
     private Mutex? _singleInstance;
 
     public App()
@@ -31,18 +32,40 @@ public partial class App : Application
             return;
         }
 
+        // It lives in the tray, with or without a window.
+        DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         try
         {
-            _window = new MainWindow();
+            _background = new Background(ShowMainWindow, ExitApp);
+            // 开机自启 starts quietly in the tray; a manual launch shows the window.
+            if (!Environment.GetCommandLineArgs().Contains(Autostart.LaunchArgument)) ShowMainWindow();
         }
         catch (Exception e)
         {
             CrashReport.Fatal(e);
             Exit();
-            return;
         }
-        // 开机自启 starts quietly in the tray; a manual launch shows the window.
-        if (!Environment.GetCommandLineArgs().Contains(Autostart.LaunchArgument))
-            _window.Activate();
+    }
+
+    private void ShowMainWindow()
+    {
+        if (_window is null)
+        {
+            _window = new MainWindow(_background!, ExitApp);
+            _window.Closed += (_, _) =>
+            {
+                _window = null;
+                Memory.GiveBack();
+            };
+        }
+        _window.AppWindow.Show();
+        _window.Activate();
+    }
+
+    private void ExitApp()
+    {
+        _window?.Close();
+        _background!.Dispose();
+        Exit();
     }
 }

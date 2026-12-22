@@ -1,152 +1,103 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Security.Cryptography.X509Certificates;
-using System.Security.Principal;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
-using MouseSar.Core.Cast;
-using MouseSar.Core.Net;
 using MouseSar.Core.Pairing;
-using MouseSar.Core.Protocol;
-using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
-using MouseSar.Core.Transfer;
-using MouseSar.Platform.Cast;
-using MouseSar.Platform.Cursors;
-using MouseSar.Platform.Transfer;
-using MouseSar.Platform.Windowing;
 using QRCoder;
 using Windows.System;
 using Windows.UI.Core;
 
 namespace MouseSar.App;
 
+/// <summary>Shows what <see cref="Background"/> does, and its settings. Made when it is asked for, gone once it is closed.</summary>
 public sealed partial class MainWindow : Window
 {
-    private static readonly string DataDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar");
-    private static readonly string SettingsPath = Path.Combine(DataDir, "settings.json");
-
-    private readonly SessionCore _session;
-    private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Path.Combine(DataDir, "identity.pfx"));
-    private readonly ControlServer _server;
-    private readonly DiscoveryBroadcaster _broadcaster;
-    private readonly CastManager _cast;
-    private readonly WindowPort _windows;
-    private readonly WindowPreviews _previews = new();
-    private readonly WindowsClipboard _clipboard = new();
-    private readonly TransferCenter _transfers;
-    private readonly CursorOverlay _cursorOverlay;
-    private readonly System.Threading.Timer _cursorStyles;
-    private readonly System.Threading.Timer _cursorReports;
-    private readonly TrayIcon _tray;
-    private readonly GlobalHotkey _hotkey;
+    private readonly Background _background;
+    private readonly Action _exit;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(); // the window's own is gone once it is closed
     private Hotkey? _pendingHotkey;
-    private readonly Autostart _autostart =
-        new(new SchtasksAutostartPort(), Environment.ProcessPath!, WindowsIdentity.GetCurrent().Name);
-    private PcSettings _settings = PcSettings.Load(SettingsPath);
-    private bool _exiting;
+    private bool _closed; // what was waited for may come too late
 
-    public MainWindow()
+    /// <param name="exit">Ends the whole program (to install an update).</param>
+    internal MainWindow(Background background, Action exit)
     {
+        _background = background;
+        _exit = exit;
         InitializeComponent();
         SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
         var headerIcon = Path.Combine(AppContext.BaseDirectory, "Assets", "MouseSar-256.png");
-        if (File.Exists(headerIcon)) HeaderIcon.Source = new BitmapImage(new Uri(headerIcon));
+        // Decoded no larger than it is shown, on displays of up to 200%.
+        if (File.Exists(headerIcon)) HeaderIcon.Source = new BitmapImage(new Uri(headerIcon)) { DecodePixelWidth = 112 };
         SizeWindow(1040, 760);
         Root.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         AppIcon.Apply(AppWindow);
-        _cast = new CastManager(new ScreenCastSource(() => _session!.CursorFrame()));
-        _windows = new WindowPort(_clipboard);
-        _transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"),
-            new PcFolders(
-            [
-                ("桌面", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
-                ("下载", DownloadsFolder.Path),
-                ("文档", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
-                ("图片", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
-                ("视频", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
-                ("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)),
-            ])) { BrowsingAllowed = _settings.BrowseFolders };
-        _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
-        {
-            PcName = Environment.MachineName,
-            ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
-            PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
-            ScreenCast = _cast,
-            Windows = _windows,
-            Transfers = _transfers,
-        }) { PopupsEnabled = _settings.ReceivePopups, BackgroundClicks = _settings.BackgroundClicks };
-        // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
-        _cursorOverlay = new CursorOverlay(() => _previews.WithCursors(_session.CursorFrame()));
-        _session.ControlledWindowsChanged += ShowPreviews;
-        _previews.StopRequested += _session.StopControllingWindow;
-        _previews.FrontRequested += _windows.BringToFront;
-        _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
-        // Phones that follow their cursor in the 投屏 picture smooth the way between these.
-        _cursorReports = new System.Threading.Timer(_ => _session.ReportCursors(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(33));
-        // Getting ready to hide the system cursor takes a moment the first time: not during the first click.
-        ThreadPool.QueueUserWorkItem(_ => SystemCursor.Show(true));
-        _cast.Report += CastLog.Write;
-        _cast.CastFailed += (_, reason) => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{reason}（详情见 {CastLog.Path}）");
-        PopupsSwitch.IsOn = _settings.ReceivePopups;
-        PreviewSwitch.IsOn = _settings.WindowPreview;
-        BackgroundClicksSwitch.IsOn = _settings.BackgroundClicks;
-        BrowseSwitch.IsOn = _settings.BrowseFolders;
 
-        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
-        PortBox.Value = _settings.Port;
-        _session.ConnectionsChanged += () => DispatcherQueue.TryEnqueue(ShowStatus);
+        PopupsSwitch.IsOn = Settings.ReceivePopups;
+        PreviewSwitch.IsOn = Settings.WindowPreview;
+        BackgroundClicksSwitch.IsOn = Settings.BackgroundClicks;
+        BrowseSwitch.IsOn = Settings.BrowseFolders;
+        PortBox.Value = Settings.Port;
+        HotkeyBox.Text = Settings.DisconnectHotkey().ToString();
+        ShowNotice();
+        ShowAddress();
         ShowStatus();
-
-        _ = Task.Run(() => FirewallRule.Ensure(Environment.ProcessPath!));
-        _server = new ControlServer(_session, _cast, _identity, _settings.Port, _transfers);
-        try { _server.Start(); }
-        catch (SocketException) { SettingsHint.Text = $"端口 {_settings.Port} 被占用，请换一个端口并重启 Mouse SAR。"; }
-        _broadcaster = new DiscoveryBroadcaster(new Announce(_settings.Port, _session.ServerFingerprint, _session.PcName));
-
-        _session.PairingCodeChanged += () => DispatcherQueue.TryEnqueue(ShowPairingCode);
-        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         ShowPairingCode();
-
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        _tray = new TrayIcon(hwnd, "Mouse SAR", ShowMainWindow, ExitApp);
-        _hotkey = new GlobalHotkey(hwnd, _session.DisconnectAll);
-        HotkeyBox.Text = _settings.DisconnectHotkey().ToString();
-        if (!_hotkey.Register(_settings.DisconnectHotkey()))
-            SettingsHint.Text = $"快捷键 {_settings.DisconnectHotkey()} 被其他程序占用，请换一个。";
-        _session.PairedDevicesChanged += () => DispatcherQueue.TryEnqueue(ShowPairedDevices);
         ShowPairedDevices();
-        // 关闭主窗口只是缩到托盘；只有托盘菜单的“退出”真正退出。
+        _ = LoadAutostartAsync();
+        InitUpdate();
+        InitTransfers();
+
+        background.NoticeChanged += OnNoticeChanged;
+        background.Session.ConnectionsChanged += OnConnectionsChanged;
+        background.Session.PairingCodeChanged += OnPairingCodeChanged;
+        background.Session.PairedDevicesChanged += OnPairedDevicesChanged;
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        // Closing it only puts Mouse SAR away in the tray; only 退出 in the tray's menu ends it.
         AppWindow.Closing += (_, e) =>
         {
-            if (_exiting) return;
-            e.Cancel = true;
+            if (!_installing) return;
+            e.Cancel = true; // the download goes on
             AppWindow.Hide();
         };
         Closed += (_, _) =>
         {
+            _closed = true;
+            background.NoticeChanged -= OnNoticeChanged;
+            background.Session.ConnectionsChanged -= OnConnectionsChanged;
+            background.Session.PairingCodeChanged -= OnPairingCodeChanged;
+            background.Session.PairedDevicesChanged -= OnPairedDevicesChanged;
+            background.Transfers.Changed -= OnTransfersChanged;
+            background.Transfers.TextReceived -= OnTextReceived;
             NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
-            _hotkey.Dispose();
-            _tray.Dispose();
-            _broadcaster.Dispose();
-            _server.Dispose();
-            _cast.Dispose();
-            _cursorStyles.Dispose();
-            _cursorReports.Dispose();
-            _clipboard.Dispose();
-            _cursorOverlay.Dispose();
-            _previews.Dispose();
-            _windows.Dispose();
         };
-
-        _ = LoadAutostartAsync();
-        InitUpdate();
-        InitTransfers();
     }
+
+    private PcSettings Settings => _background.Settings;
+
+    private void OnNoticeChanged() => Later(ShowNotice);
+    private void OnConnectionsChanged() => Later(ShowStatus);
+    private void OnPairingCodeChanged() => Later(ShowPairingCode);
+    private void OnPairedDevicesChanged() => Later(ShowPairedDevices);
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e) => Later(() =>
+    {
+        ShowAddress();
+        ShowPairingCode();
+    });
+
+    /// <summary>Runs this on the window's thread, unless the window is gone by then.</summary>
+    private void Later(Action show) => _ui.TryEnqueue(() =>
+    {
+        if (!_closed) show();
+    });
+
+    private void ShowNotice() => SettingsHint.Text = _background.Notice;
+
+    private void ShowAddress() => AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_background.Port}";
 
     /// <summary>Opens at <paramref name="width"/> x <paramref name="height"/> DIPs (scaled to the display), centred, never bigger than the work area.</summary>
     private void SizeWindow(int width, int height)
@@ -171,32 +122,16 @@ public sealed partial class MainWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
 
-    private void ShowMainWindow()
-    {
-        AppWindow.Show();
-        Activate();
-    }
-
-    private void ExitApp()
-    {
-        _exiting = true;
-        Close();
-        Application.Current.Exit();
-    }
-
     private async Task LoadAutostartAsync()
     {
         try
         {
-            var enabled = await Task.Run(() =>
-            {
-                _autostart.RefreshOnStartup();
-                return _autostart.IsEnabled;
-            });
+            var enabled = await Task.Run(() => _background.Autostart.IsEnabled);
+            if (_closed) return;
             AutostartSwitch.IsOn = enabled;
             AutostartSwitch.IsEnabled = true;
         }
-        catch (Exception e)
+        catch (Exception e) when (!_closed)
         {
             SettingsHint.Text = $"读取开机自启状态失败：{e.Message}";
         }
@@ -209,54 +144,45 @@ public sealed partial class MainWindow : Window
         AutostartSwitch.IsEnabled = false;
         try
         {
-            await Task.Run(() => { if (on) _autostart.Enable(); else _autostart.Disable(); });
+            await Task.Run(() => { if (on) _background.Autostart.Enable(); else _background.Autostart.Disable(); });
+            if (_closed) return;
             SettingsHint.Text = on ? "已开启开机自启（任务计划，最高权限，不弹 UAC）。" : "已关闭开机自启。";
         }
         catch (Exception ex)
         {
+            if (_closed) return;
             SettingsHint.Text = ex.Message;
             AutostartSwitch.IsOn = !on;
         }
         finally
         {
-            AutostartSwitch.IsEnabled = true;
+            if (!_closed) AutostartSwitch.IsEnabled = true;
         }
     }
 
     private void OnPopupsToggled(object sender, RoutedEventArgs e)
     {
-        if (PopupsSwitch.IsOn == _settings.ReceivePopups) return; // initial load, not a user change
-        _session.PopupsEnabled = PopupsSwitch.IsOn;
-        _settings = _settings with { ReceivePopups = PopupsSwitch.IsOn };
-        _settings.Save(SettingsPath);
+        if (PopupsSwitch.IsOn == Settings.ReceivePopups) return; // initial load, not a user change
+        _background.Change(Settings with { ReceivePopups = PopupsSwitch.IsOn });
     }
 
     private void OnPreviewToggled(object sender, RoutedEventArgs e)
     {
-        if (PreviewSwitch.IsOn == _settings.WindowPreview) return; // initial load, not a user change
-        _settings = _settings with { WindowPreview = PreviewSwitch.IsOn };
-        _settings.Save(SettingsPath);
-        ShowPreviews();
+        if (PreviewSwitch.IsOn == Settings.WindowPreview) return; // initial load, not a user change
+        _background.Change(Settings with { WindowPreview = PreviewSwitch.IsOn });
     }
 
     private void OnBackgroundClicksToggled(object sender, RoutedEventArgs e)
     {
-        if (BackgroundClicksSwitch.IsOn == _settings.BackgroundClicks) return; // initial load, not a user change
-        _session.BackgroundClicks = BackgroundClicksSwitch.IsOn;
-        _settings = _settings with { BackgroundClicks = BackgroundClicksSwitch.IsOn };
-        _settings.Save(SettingsPath);
+        if (BackgroundClicksSwitch.IsOn == Settings.BackgroundClicks) return; // initial load, not a user change
+        _background.Change(Settings with { BackgroundClicks = BackgroundClicksSwitch.IsOn });
     }
 
     private void OnBrowseToggled(object sender, RoutedEventArgs e)
     {
-        if (BrowseSwitch.IsOn == _settings.BrowseFolders) return; // initial load, not a user change
-        _transfers.BrowsingAllowed = BrowseSwitch.IsOn;
-        _settings = _settings with { BrowseFolders = BrowseSwitch.IsOn };
-        _settings.Save(SettingsPath);
+        if (BrowseSwitch.IsOn == Settings.BrowseFolders) return; // initial load, not a user change
+        _background.Change(Settings with { BrowseFolders = BrowseSwitch.IsOn });
     }
-
-    /// <summary>单独控制预览: with the switch off, only the 独立光标 on the window shows that someone controls it.</summary>
-    private void ShowPreviews() => _previews.Show(_settings.WindowPreview ? _session.ControlledWindows : []);
 
     private void OnSavePortClicked(object sender, RoutedEventArgs e)
     {
@@ -265,48 +191,41 @@ public sealed partial class MainWindow : Window
             SettingsHint.Text = "端口必须是 1 到 65535 之间的整数。";
             return;
         }
-        _settings = _settings.WithPort((int)PortBox.Value);
-        _settings.Save(SettingsPath);
-        SettingsHint.Text = $"已保存端口 {_settings.Port}，重启 Mouse SAR 后生效。";
+        _background.Change(Settings.WithPort((int)PortBox.Value));
+        SettingsHint.Text = $"已保存端口 {Settings.Port}，重启 Mouse SAR 后生效。";
     }
-
-    private void OnNetworkAddressChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
-    {
-        AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
-        ShowPairingCode();
-    });
 
     /// <summary>Shows the current PIN and a QR code holding this 电脑端's addresses, fingerprint and pairing token.</summary>
     private async void ShowPairingCode()
     {
-        var code = _session.CurrentPairingCode;
+        var code = _background.Session.CurrentPairingCode;
         PinText.Text = $"{code.Pin[..3]} {code.Pin[3..]}";
         var uri = PairingUri.Format(
-            _session.PcName, DiscoveryBroadcaster.LocalNetworks().Select(a => a.Address.ToString()),
-            _settings.Port, _session.ServerFingerprint, code.Token);
+            _background.Session.PcName, DiscoveryBroadcaster.LocalNetworks().Select(a => a.Address.ToString()),
+            _background.Port, _background.Session.ServerFingerprint, code.Token);
         using var generator = new QRCodeGenerator();
         using var data = generator.CreateQrCode(uri, QRCodeGenerator.ECCLevel.M);
         var png = new PngByteQRCode(data).GetGraphic(8);
         var bitmap = new BitmapImage();
         await bitmap.SetSourceAsync(new MemoryStream(png).AsRandomAccessStream());
-        PairingQr.Source = bitmap;
+        if (!_closed) PairingQr.Source = bitmap;
     }
 
     private void ShowStatus()
     {
-        var devices = _session.ConnectedDevices;
+        var devices = _background.Session.ConnectedDevices;
         StatusText.Text = devices.Count == 0 ? "正在运行，等待手机端连接" : $"已连接 {devices.Count} 台手机端";
         ConnectedList.Children.Clear();
         if (devices.Count == 0) ConnectedList.Children.Add(Caption("没有手机端连接。"));
         foreach (var device in devices)
-            ConnectedList.Children.Add(DeviceRow(device.Name, null, "断开", () => _session.Disconnect(device.Id)));
+            ConnectedList.Children.Add(DeviceRow(device.Name, null, "断开", () => _background.Session.Disconnect(device.Id)));
         ShowSendTargets(devices);
     }
 
     private void ShowPairedDevices()
     {
         PairedList.Children.Clear();
-        var devices = _session.PairedDevices;
+        var devices = _background.Session.PairedDevices;
         if (devices.Count == 0) PairedList.Children.Add(Caption("还没有配对的手机。"));
         foreach (var device in devices)
         {
@@ -326,7 +245,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) _session.RemovePairedDevice(device.Fingerprint);
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) _background.Session.RemovePairedDevice(device.Fingerprint);
     }
 
     private static Grid DeviceRow(string name, string? detail, string? action, Action? onClick)
@@ -372,15 +291,15 @@ public sealed partial class MainWindow : Window
     private void OnSaveHotkeyClicked(object sender, RoutedEventArgs e)
     {
         if (_pendingHotkey is not { } hotkey) return;
-        if (!_hotkey.Register(hotkey))
+        if (!_background.Hotkey.Register(hotkey))
         {
             SettingsHint.Text = $"{hotkey} 被其他程序占用，请换一个。";
-            _hotkey.Register(_settings.DisconnectHotkey());
-            HotkeyBox.Text = _settings.DisconnectHotkey().ToString();
+            _background.Hotkey.Register(Settings.DisconnectHotkey());
+            HotkeyBox.Text = Settings.DisconnectHotkey().ToString();
             return;
         }
-        _settings = _settings with { DisconnectAllHotkey = hotkey.ToString() };
-        _settings.Save(SettingsPath);
+        _background.Change(Settings with { DisconnectAllHotkey = hotkey.ToString() });
+        _background.SettleNotice();
         _pendingHotkey = null;
         SettingsHint.Text = $"已保存：按 {hotkey} 断开所有手机端。";
     }

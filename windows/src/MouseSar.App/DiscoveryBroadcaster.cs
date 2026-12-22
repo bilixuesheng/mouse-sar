@@ -14,20 +14,33 @@ internal sealed class DiscoveryBroadcaster : IDisposable
     private readonly byte[] _datagram;
     private readonly UdpClient _udp = new(AddressFamily.InterNetwork) { EnableBroadcast = true };
     private readonly Timer _timer;
+    private volatile IPEndPoint[] _targets = []; // looked up again only when the addresses change: it is a lot of work for every two seconds
 
     public DiscoveryBroadcaster(Announce announce)
     {
         _datagram = ProtocolCodec.Encode(announce);
+        NetworkChange.NetworkAddressChanged += OnAddressChanged;
+        FindTargets();
         _timer = new Timer(_ => Broadcast(), null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
     }
 
     private void Broadcast()
     {
-        foreach (var target in Targets())
+        foreach (var target in _targets)
         {
-            try { _udp.Send(_datagram, new IPEndPoint(target, ProtocolCodec.DiscoveryPort)); }
+            try { _udp.Send(_datagram, target); }
             catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
         }
+    }
+
+    private void OnAddressChanged(object? sender, EventArgs e) => FindTargets();
+
+    private void FindTargets()
+    {
+        try { _targets = [.. Targets().Select(address => new IPEndPoint(address, ProtocolCodec.DiscoveryPort))]; }
+        catch (NetworkInformationException) { /* asked in the middle of a change: another one follows */ }
+        // Without the limited broadcast at least, a 手机端 would never find this 电脑端.
+        if (_targets.Length == 0) _targets = [new IPEndPoint(IPAddress.Broadcast, ProtocolCodec.DiscoveryPort)];
     }
 
     private static IEnumerable<IPAddress> Targets()
@@ -53,6 +66,7 @@ internal sealed class DiscoveryBroadcaster : IDisposable
 
     public void Dispose()
     {
+        NetworkChange.NetworkAddressChanged -= OnAddressChanged;
         _timer.Dispose();
         _udp.Dispose();
     }
