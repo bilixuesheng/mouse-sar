@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Transfer;
@@ -391,16 +392,30 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
     }
 
     /// <summary>
-    /// Gives the program the time to work through what was posted to it. It answers these questions between two messages,
-    /// so a busy program is waited for longer; a posted message itself cannot say when it has been dealt with.
+    /// Gives the program the time to work through what was posted to it. A posted message cannot say when it has been
+    /// dealt with, but a thread only goes to wait for the next one when there is none left. A browser that is drawing has
+    /// many of its own in front, so that can take a while; one that never waits is given up on.
     /// </summary>
     private static void Settle(nint hwnd)
     {
-        for (var i = 0; i < 5; i++)
+        var until = Environment.TickCount64 + 600;
+        for (var i = 0; i < 5 || !WaitsForMessages(hwnd) && Environment.TickCount64 < until; i++)
         {
             SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _);
             Thread.Sleep(10);
         }
+    }
+
+    private static bool WaitsForMessages(nint hwnd)
+    {
+        var id = ThreadId(hwnd);
+        try
+        {
+            using var program = Process.GetProcessById((int)ProcessId(hwnd));
+            var thread = program.Threads.Cast<ProcessThread>().FirstOrDefault(t => t.Id == id);
+            return thread is null || thread.ThreadState == System.Diagnostics.ThreadState.Wait && thread.WaitReason == ThreadWaitReason.UserRequest;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return true; } // it is gone
     }
 
     private void ShareKeys(uint thread)
