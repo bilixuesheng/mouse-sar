@@ -20,6 +20,9 @@ public sealed record PcSettings
     /// <summary>浏览磁盘: paired 手机端 may look through the folders here, take files and put files there.</summary>
     public bool BrowseFolders { get; init; }
 
+    /// <summary>Started by the user, it only appears in the tray, as it always does when Windows starts it (开机自启).</summary>
+    public bool StartInTray { get; init; }
+
     /// <summary>一键断开 hotkey, as text like "Ctrl+Alt+Shift+D"; <see cref="DisconnectHotkey"/> parses it.</summary>
     public string DisconnectAllHotkey { get; init; } = Hotkey.DisconnectAllDefault.ToString();
 

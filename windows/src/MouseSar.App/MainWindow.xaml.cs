@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
         PreviewSwitch.IsOn = Settings.WindowPreview;
         BackgroundClicksSwitch.IsOn = Settings.BackgroundClicks;
         BrowseSwitch.IsOn = Settings.BrowseFolders;
+        StartInTraySwitch.IsOn = Settings.StartInTray;
         PortBox.Value = Settings.Port;
         HotkeyBox.Text = Settings.DisconnectHotkey().ToString();
         ShowNotice();
@@ -49,6 +50,7 @@ public sealed partial class MainWindow : Window
         ShowStatus();
         ShowPairingCode();
         ShowPairedDevices();
+        ShowConfigFolder();
         _ = LoadAutostartAsync();
         InitUpdate();
         InitTransfers();
@@ -181,6 +183,12 @@ public sealed partial class MainWindow : Window
     {
         if (BrowseSwitch.IsOn == Settings.BrowseFolders) return; // initial load, not a user change
         _background.Change(Settings with { BrowseFolders = BrowseSwitch.IsOn });
+    }
+
+    private void OnStartInTrayToggled(object sender, RoutedEventArgs e)
+    {
+        if (StartInTraySwitch.IsOn == Settings.StartInTray) return; // initial load, not a user change
+        _background.Change(Settings with { StartInTray = StartInTraySwitch.IsOn });
     }
 
     private void OnSavePortClicked(object sender, RoutedEventArgs e)

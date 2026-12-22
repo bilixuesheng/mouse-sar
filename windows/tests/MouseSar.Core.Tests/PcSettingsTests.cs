@@ -36,6 +36,16 @@ public sealed class PcSettingsTests : IDisposable
         Assert.False(PcSettings.Load(SettingsPath).ReceivePopups);
     }
 
+    [Fact]
+    public void Shows_its_window_when_started_unless_the_user_wants_only_the_tray()
+    {
+        Assert.False(PcSettings.Load(SettingsPath).StartInTray);
+
+        (PcSettings.Load(SettingsPath) with { StartInTray = true }).Save(SettingsPath);
+
+        Assert.True(PcSettings.Load(SettingsPath).StartInTray);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

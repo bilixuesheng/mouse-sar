@@ -3,13 +3,12 @@ using System.Runtime.InteropServices;
 namespace MouseSar.App;
 
 /// <summary>
-/// Makes failures visible: writes the exception to %LocalAppData%\MouseSar\crash.log and, for fatal ones, shows a
+/// Makes failures visible: writes the exception to crash.log in the 配置目录 and, for fatal ones, shows a
 /// plain Win32 message box (which works even when the XAML UI never came up).
 /// </summary>
 internal static class CrashReport
 {
-    public static readonly string LogPath =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar", "crash.log");
+    public static string LogPath => Config.Folder.File("crash.log");
 
     private static int _shown;
 

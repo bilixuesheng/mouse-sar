@@ -22,19 +22,30 @@ public sealed class InMemoryPairedDeviceStore(IEnumerable<PairedDevice>? devices
 }
 
 /// <summary>JSON file store. A missing or broken file means no paired devices.</summary>
-public sealed class JsonPairedDeviceStore(string path) : IPairedDeviceStore
+/// <param name="path">Asked for each time: the file may be moved.</param>
+public sealed class JsonPairedDeviceStore(Func<string> path) : IPairedDeviceStore
 {
+    public JsonPairedDeviceStore(string path) : this(() => path) { }
+
+    /// <summary>The list could not be written (its drive is gone, say); until the program ends it still counts. Unless handled, that throws.</summary>
+    public event Action<Exception>? SaveFailed;
+
     public IReadOnlyList<PairedDevice> Load()
     {
-        try { return JsonSerializer.Deserialize<List<PairedDevice>>(File.ReadAllText(path)) ?? []; }
+        try { return JsonSerializer.Deserialize<List<PairedDevice>>(File.ReadAllText(path())) ?? []; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
 
     public void Save(IReadOnlyList<PairedDevice> devices)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(devices, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(temp, path, overwrite: true);
+        var target = Path.GetFullPath(path());
+        var temp = target + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllText(temp, JsonSerializer.Serialize(devices, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, target, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && SaveFailed is not null) { SaveFailed(e); }
     }
 }

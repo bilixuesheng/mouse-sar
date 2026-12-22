@@ -49,6 +49,10 @@ jobs:
       - name: Probe (what the portable app takes in the tray, with a phone and casting, and whether it gives that back)
         working-directory: windows
         run: dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
+      - name: Try 配置目录 and starting only in the tray, through the buttons of the portable app
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/ci/try-config-folder.ps1 -Exe smoke/MouseSar/MouseSar.exe -Shots dist
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -56,6 +60,7 @@ jobs:
           path: |
             dist/*.zip
             dist/screenshot.png
+            dist/config-*.png
           if-no-files-found: error
 
   # Beside the build instead of after it: these take their time.
