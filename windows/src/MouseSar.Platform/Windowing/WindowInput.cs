@@ -120,7 +120,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
             Post(pressed.Control, Down(button) + 1, ModifierFlags(), At(pressed.Control, x, y));
         }
         if (!_dragging) return;
-        Thread.Sleep(50); // as with the modifiers
+        Settle(pressed.Control); // as with the modifiers
         _dragging = false;
         ShareKeys(ThreadId(pressed.Control));
     }
@@ -130,12 +130,16 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (!Find(x, y, out var top, out var control, out _)) return;
         if (IsDrawn(control) && !ctrl && WindowElements.Wheel(elements.At(top, x, y), dx, dy)) return;
         CoveredWindows.LetWheelThrough(top, x, y);
+        if (ClassName(top).StartsWith("Mozilla") && !UnderRealCursor(top)) Ignored?.Invoke();
         var keys = ModifierFlags() | (ctrl ? 0x8 : 0);
         if (ctrl) SetModifiers(VkControl, down: true);
         if (dy != 0) Post(control, WmMouseWheel, (nint)(dy << 16) | keys, WindowFinder.Point(x, y));
         if (dx != 0) Post(control, WmMouseHWheel, (nint)(dx << 16) | keys, WindowFinder.Point(x, y));
         if (ctrl) SetModifiers(VkControl, down: false);
     }
+
+    /// <summary>Firefox and Thunderbird scroll only what the real mouse points at, whatever the message says.</summary>
+    private static bool UnderRealCursor(nint top) => GetCursorPos(out var at) && ProcessId(WindowFromPoint(at)) == ProcessId(top);
 
     public void Type(string text)
     {
@@ -379,11 +383,24 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (down) _modifiers.Add(generic);
         else
         {
-            Thread.Sleep(50); // the program must have read what was posted while it was held
+            Settle(TypingTarget()); // it must have read what was posted while this was held
             _modifiers.Remove(generic);
         }
         AltHeld = _modifiers.Contains(VkMenu) && !_modifiers.Contains(VkControl);
         ShareKeys(!down && _attachedTo != 0 ? _attachedTo : ThreadId(TypingTarget()));
+    }
+
+    /// <summary>
+    /// Gives the program the time to work through what was posted to it. It answers these questions between two messages,
+    /// so a busy program is waited for longer; a posted message itself cannot say when it has been dealt with.
+    /// </summary>
+    private static void Settle(nint hwnd)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _);
+            Thread.Sleep(10);
+        }
     }
 
     private void ShareKeys(uint thread)

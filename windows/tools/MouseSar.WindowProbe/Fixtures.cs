@@ -124,9 +124,9 @@ internal static class Fixtures
         <style>body{margin:0;height:100vh;display:flex;flex-direction:column}button{height:50%}#s{height:22%;overflow:auto}#s div{height:4000px;font-size:30px;background:linear-gradient(red,blue)}textarea{height:28%;box-sizing:border-box}button,textarea{font-size:30px}</style>
         <button id=b>click</button><div id=s><div id=d></div></div><textarea id=t></textarea>
         <script>
-        let n=0,f=0;
-        const show=()=>document.title=`probe page clicks=${n} text=${t.value} end top=${Math.round(s.scrollTop)} height=${innerHeight} frames=${f} `;
-        b.onclick=()=>{n++;show()};t.oninput=show;s.onscroll=show;setInterval(show,200);
+        let n=0,f=0,k='';
+        const show=()=>document.title=`probe page clicks=${n} text=${t.value} end top=${Math.round(s.scrollTop)} height=${innerHeight} frames=${f} keys=${k} `;
+        b.onclick=()=>{n++;show()};t.oninput=show;t.onkeydown=e=>{k+=(e.ctrlKey?'^':'')+e.key.replace(' ','_');show()};s.onscroll=show;setInterval(show,200);
         const draw=()=>{f++;d.textContent=f;requestAnimationFrame(draw)};draw();show()
         </script>
         """;

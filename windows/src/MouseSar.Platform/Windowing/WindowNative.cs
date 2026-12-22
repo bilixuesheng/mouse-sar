@@ -121,6 +121,7 @@ internal static class WindowNative
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT at);
     [DllImport("user32.dll")] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] public static extern nint GetClassLongPtrW(nint hwnd, int index);
     [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();

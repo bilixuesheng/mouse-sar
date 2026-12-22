@@ -101,7 +101,7 @@ fun WindowBar(title: String, condition: WindowCondition, inFront: Boolean, onFro
                 Text(
                     when {
                         condition == WindowCondition.Minimized -> "窗口被最小化了，画面停住了"
-                        condition == WindowCondition.IgnoresInput -> "这个程序不接受后台操作"
+                        condition == WindowCondition.IgnoresInput -> "有些操作它在后台不接受"
                         inFront -> "在最前面，用的是真鼠标和键盘"
                         else -> "后台操作，不动电脑上的鼠标"
                     },

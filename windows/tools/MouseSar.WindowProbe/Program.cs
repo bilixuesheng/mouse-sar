@@ -221,6 +221,12 @@ void ScrollPage(string name, uint window)
     var (x, y) = InPage(window, 0.61);
     var before = PageValue(window, "top");
     for (var i = 0; i < 3; i++) port.ScrollWheel(window, 0, -40, x, y);
+    if (name == "firefox")
+    {
+        // It scrolls only under the real mouse: the phone is told, and offers to bring it to the front.
+        Check("firefox: says that it does not scroll", Until(() => { lock (ignored) return ignored.Contains(window); }));
+        return;
+    }
     Check($"{name}: the wheel scrolls", Until(() => PageValue(window, "top") > before), Title(window));
 }
 
