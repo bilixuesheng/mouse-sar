@@ -1,11 +1,13 @@
 package top.xueshg.mousesar.cast
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import android.view.Surface
 import top.xueshg.mousesar.core.cast.H264
@@ -16,14 +18,27 @@ import java.nio.ByteBuffer
 /**
  * MediaCodec H.264 decoding in asynchronous mode on its own thread. Configured from the first keyframe after each
  * [reset] (its SPS and PPS); every decoded frame is shown at once, for the lowest latency. After an error it starts
- * over from the next keyframe, which it asks for with [needKeyframe].
+ * over from the next keyframe, which it asks for with [needKeyframe], in a simpler [Way].
+ *
+ * [taken] is called once for every frame, in order: when it goes to the decoder, or is let go. The 电脑端 goes by that,
+ * so a phone that decodes slower than pictures come gets fewer of them instead of ever older ones.
  */
-internal class H264Decoder(private val surface: Surface, private val needKeyframe: () -> Unit) {
-    private val thread = HandlerThread("Mouse SAR decoder").apply { start() }
+internal class H264Decoder(private val surface: Surface, private val needKeyframe: () -> Unit, private val taken: () -> Unit) {
+    /** How to decode, from the quickest to the one that is the same on every phone. */
+    private enum class Way {
+        /** The decoder meant for low latency, if there is one, with whatever makes this maker's decoders quick. */
+        Tuned,
+        Plain,
+
+        /** Android's own decoder, without the phone's hardware. */
+        Software,
+    }
+
+    private val thread = HandlerThread("Mouse SAR decoder", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     private var codec: MediaCodec? = null
     private var format: VideoFormat? = null
-    private var software = false
+    private var way = Way.Tuned
     private val freeInputs = ArrayDeque<Int>()
     private val pending = ArrayDeque<VideoFrame>()
 
@@ -48,22 +63,24 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
     }
 
     fun submit(frame: VideoFrame) = handler.post {
-        if (codec == null && !configure(frame)) return@post
+        if (codec == null && !configure(frame)) return@post taken()
         pending.addLast(frame)
         // Far behind (the phone was busy): skip ahead to the newest keyframe rather than replay seconds of video.
         if (pending.size > MAX_PENDING) {
             val lastKey = pending.indexOfLast { it.keyframe }
-            if (lastKey > 0) repeat(lastKey) { pending.removeFirst() }
+            if (lastKey > 0) repeat(lastKey) { pending.removeFirst(); taken() }
         }
         feed()
     }
 
-    /** Uses the phone's software decoder from the next keyframe on: slower, but it is the same on every phone. */
-    fun useSoftware() = handler.post {
-        if (software) return@post
-        software = true
+    /** Nothing is to be seen: goes on in the next simpler way from the next keyframe on, if there is one. */
+    fun simplify() = handler.post {
+        if (way == Way.Software) return@post
+        way = way.simpler()
         restart()
     }
+
+    private fun Way.simpler() = if (this == Way.Tuned) Way.Plain else Way.Software
 
     /** The next stream is on its way: the clock of [workingSince] starts again with it. */
     fun expectNew() = handler.post { fed = 0; workingSince = 0 }
@@ -90,7 +107,12 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, size.width * size.height)
         }
         return try {
-            codec = create().apply {
+            codec = create(size).apply {
+                if (way == Way.Tuned) {
+                    // Otherwise some run at the lowest speed that is just enough, and take that much longer per picture.
+                    mediaFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, OPERATING_RATE)
+                    lowLatencyKeys(name).forEach { (key, value) -> mediaFormat.setInteger(key, value) }
+                }
                 setCallback(callback, handler)
                 configure(mediaFormat, surface, null, 0)
                 start()
@@ -102,15 +124,18 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
         }
     }
 
-    private fun create(): MediaCodec {
-        val name = if (software) softwareDecoder() else null
+    private fun create(size: VideoFormat): MediaCodec {
+        val name = when (way) {
+            Way.Tuned -> quickDecoder(size)
+            Way.Plain -> null
+            Way.Software -> softwareDecoder()
+        }
         return if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     }
 
-    /** After a failure: the software decoder, unless that is what failed. */
     private fun fail(e: Exception) {
         lastError = (e as? MediaCodec.CodecException)?.diagnosticInfo ?: e.message ?: e.javaClass.simpleName
-        software = true
+        way = way.simpler()
         restart()
     }
 
@@ -138,6 +163,7 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
         while (freeInputs.isNotEmpty() && pending.isNotEmpty()) {
             val index = freeInputs.removeFirst()
             val frame = pending.removeFirst()
+            taken()
             try {
                 val buffer = c.getInputBuffer(index) ?: continue
                 buffer.clear()
@@ -161,19 +187,54 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
         fed = 0
         workingSince = 0
         freeInputs.clear()
+        repeat(pending.size) { taken() }
         pending.clear()
     }
 
-    private companion object {
-        const val MAX_PENDING = 30
+    internal companion object {
+        private const val MAX_PENDING = 30
+
+        /** Pictures a second the decoder is to be ready for: twice what comes, so each takes half as long. */
+        private const val OPERATING_RATE = 120
 
         /** A decoder may hold a few pictures back before the first one comes out. */
-        const val ENOUGH_FRAMES = 6
+        private const val ENOUGH_FRAMES = 6
+
+        /**
+         * What makes a decoder give out each picture at once instead of holding some back. Android has a setting for
+         * that only since version 11, and many decoders still only know their maker's own.
+         */
+        fun lowLatencyKeys(decoder: String): Map<String, Int> {
+            val name = decoder.lowercase()
+            fun by(maker: String) = name.startsWith("omx.$maker") || name.startsWith("c2.$maker")
+            return when {
+                by("qcom") || by("qti") ->
+                    mapOf("vendor.qti-ext-dec-low-latency.enable" to 1, "vendor.qti-ext-dec-picture-order.enable" to 1)
+                by("hisi") -> mapOf(
+                    "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req" to 1,
+                    "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy" to -1,
+                )
+                by("exynos") -> mapOf("vendor.rtc-ext-dec-low-latency.enable" to 1)
+                by("mtk") -> mapOf("vdec-lowlatency" to 1)
+                else -> emptyMap()
+            }
+        }
+
+        private fun decoders() = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { !it.isEncoder && it.supportedTypes.any { type -> type.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) } }
+
+        /** Some phones have a second hardware decoder for low latency, and list the ordinary one first. */
+        private fun quickDecoder(size: VideoFormat): String? {
+            if (Build.VERSION.SDK_INT < 30) return null
+            return decoders().firstOrNull {
+                val can = it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                it.isHardwareAccelerated && can.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency) &&
+                    can.videoCapabilities?.isSizeSupported(size.width, size.height) == true
+            }?.name
+        }
 
         /** Android's own decoder ("c2.android.*", before Android 10 "OMX.google.*"). */
-        fun softwareDecoder(): String? = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { !it.isEncoder && it.supportedTypes.any { type -> type.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) } }
-            .map { it.name }
-            .firstOrNull { it.startsWith("c2.android.") || it.startsWith("OMX.google.") }
+        private fun softwareDecoder(): String? =
+            decoders().map { it.name }.firstOrNull { it.startsWith("c2.android.") || it.startsWith("OMX.google.") }
     }
 }

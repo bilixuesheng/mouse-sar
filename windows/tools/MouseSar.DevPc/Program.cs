@@ -168,7 +168,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
         public event Action<Exception>? Failed { add { } remove { } }
         public event Action<int, int>? Resized { add { } remove { } }
 
-        public void Start(Action<byte[], bool, long> output)
+        public void Start(Action<byte[], bool, long> output, Func<bool> ready)
         {
             if (path == "broken" && !spec.Compatible) return;
             var frames = AccessUnits(File.ReadAllBytes(path == "broken" ? Environment.GetEnvironmentVariable("DEVPC_VIDEO")! : path));
@@ -176,6 +176,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
             {
                 for (long n = 0; !_stop.IsCancellationRequested; n++)
                 {
+                    while (!ready() && !_stop.IsCancellationRequested) Thread.Sleep(2);
                     output(frames[(int)(n % frames.Count)], false, n * 1_000_000 / spec.Fps);
                     Thread.Sleep(1000 / spec.Fps);
                 }

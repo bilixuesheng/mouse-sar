@@ -302,106 +302,216 @@ public class CastRateControllerTests
 {
     private static TimeSpan Ms(int ms) => TimeSpan.FromMilliseconds(ms);
 
-    [Fact]
-    public void Frames_are_sent_while_the_network_keeps_up()
+    private static CastRateController Rate(int manualKbps = 0, int maxHeight = 0, int nativeHeight = 1080) =>
+        new(manualKbps, maxHeight, nativeHeight, 60, TimeSpan.Zero);
+
+    /// <summary>Pictures that all had to wait, 16 ms apart; the change they brought.</summary>
+    private static RateDecision Slow(CastRateController rate, int throughputKbps, int from, int pictures = 3)
     {
-        var rate = new CastRateController(0, 0, 1080, 60, TimeSpan.Zero);
-
-        var decision = rate.OnFrame(keyframe: false, queuedFrames: 2, Ms(16));
-
-        Assert.True(decision.Send);
-        Assert.Null(decision.BitrateKbps);
+        var decision = default(RateDecision);
+        for (var i = 0; i < pictures && decision == default; i++) decision = rate.OnPicture(true, throughputKbps, Ms(from + i * 16));
+        return decision;
     }
 
     [Fact]
-    public void A_backed_up_network_drops_frames_until_it_drains_then_restarts_from_a_keyframe()
+    public void Nothing_changes_while_the_network_keeps_up() =>
+        Assert.Equal(default, Rate().OnPicture(behind: false, throughputKbps: 9000, Ms(16)));
+
+    [Fact]
+    public void A_hiccup_does_not_cost_picture_quality()
     {
-        var rate = new CastRateController(0, 0, 1080, 60, TimeSpan.Zero);
+        var rate = Rate();
 
-        var congested = rate.OnFrame(false, CastRateController.CongestedQueue, Ms(100));
-        var draining = rate.OnFrame(false, 3, Ms(116));
-        var drained = rate.OnFrame(false, 0, Ms(133));
-        var delta = rate.OnFrame(false, 0, Ms(150));
-        var key = rate.OnFrame(true, 0, Ms(166));
-        var after = rate.OnFrame(false, 0, Ms(183));
-
-        Assert.False(congested.Send);
-        Assert.False(draining.Send);
-        Assert.True(drained.RequestKeyframe);
-        Assert.False(drained.Send);
-        Assert.False(delta.Send); // would reference a dropped frame
-        Assert.True(key.Send);
-        Assert.True(after.Send);
+        Assert.Equal(default, Slow(rate, 5000, from: 100, pictures: 2));
+        for (var i = 0; i < 8; i++) Assert.Equal(default, rate.OnPicture(false, 5000, Ms(200 + i * 16)));
+        Assert.Equal(default, Slow(rate, 5000, from: 400, pictures: 2));
     }
 
     [Fact]
-    public void Congestion_lowers_the_bitrate_at_most_once_a_second()
+    public void A_slow_network_lowers_the_bitrate_to_what_gets_through()
     {
-        var rate = new CastRateController(0, 0, 1080, 60, TimeSpan.Zero);
+        var rate = Rate();
+
+        Assert.Equal(6000 * 8 / 10, Slow(rate, 6000, from: 100).BitrateKbps);
+        Assert.Null(Slow(rate, 5000, from: 200).BitrateKbps); // the last change has not shown yet
+        Assert.Equal(5000 * 8 / 10, Slow(rate, 5000, from: 600).BitrateKbps);
+    }
+
+    [Fact]
+    public void Without_knowing_what_gets_through_it_goes_down_step_by_step()
+    {
+        var rate = Rate();
         var start = rate.BitrateKbps;
 
-        var first = rate.OnFrame(false, 10, Ms(100));
-        var soon = rate.OnFrame(false, 10, Ms(500));
-        var later = rate.OnFrame(false, 10, Ms(1200));
-
-        Assert.Equal(start * 7 / 10, first.BitrateKbps);
-        Assert.Null(soon.BitrateKbps);
-        Assert.Equal(start * 7 / 10 * 7 / 10, later.BitrateKbps);
+        Assert.Equal(start * 7 / 10, Slow(rate, 0, from: 100).BitrateKbps);
+        Assert.Null(Slow(rate, 0, from: 600).BitrateKbps);
+        Assert.Equal(start * 7 / 10 * 7 / 10, Slow(rate, 0, from: 1200).BitrateKbps);
     }
 
     [Fact]
-    public void A_calm_network_raises_the_bitrate_again()
+    public void A_calm_network_raises_the_bitrate_again_but_not_soon_to_what_was_too_much()
     {
-        var rate = new CastRateController(0, 0, 1080, 60, TimeSpan.Zero);
-        rate.OnFrame(false, 10, Ms(100));
-        var lowered = rate.BitrateKbps;
-        rate.OnFrame(false, 0, Ms(200));
+        var rate = Rate();
+        var tooMuch = rate.BitrateKbps;
+        var lowered = Slow(rate, 8000, from: 100).BitrateKbps!.Value;
 
-        var tooSoon = rate.OnFrame(true, 0, Ms(3000));
-        var raised = rate.OnFrame(false, 0, Ms(4200));
-
-        Assert.Null(tooSoon.BitrateKbps);
-        Assert.Equal(lowered * 115 / 100, raised.BitrateKbps);
+        Assert.Null(rate.OnPicture(false, 0, Ms(3000)).BitrateKbps);
+        Assert.Equal(lowered * 115 / 100, rate.OnPicture(false, 0, Ms(4200)).BitrateKbps);
+        for (var t = 8300; t < 29_000; t += 4100) rate.OnPicture(false, 0, Ms(t));
+        Assert.Equal(tooMuch * 85 / 100, rate.BitrateKbps);
+        for (var t = 32_000; t < 60_000; t += 4100) rate.OnPicture(false, 0, Ms(t));
+        Assert.True(rate.BitrateKbps > tooMuch);
     }
 
     [Fact]
-    public void A_manual_bitrate_is_kept_but_frames_are_still_dropped_when_backed_up()
+    public void It_does_not_fill_a_fast_network_for_nothing()
     {
-        var rate = new CastRateController(5000, 0, 1080, 60, TimeSpan.Zero);
+        var rate = Rate();
 
-        var congested = rate.OnFrame(false, 20, Ms(100));
-        var calm = rate.OnFrame(false, 0, Ms(9000));
+        for (var t = 0; t < 200_000; t += 4100) rate.OnPicture(false, 0, Ms(t));
 
-        Assert.False(congested.Send);
-        Assert.Null(congested.BitrateKbps);
-        Assert.Null(calm.BitrateKbps);
+        Assert.Equal(CastRateController.DefaultKbps(1080, 60) * 8 / 5, rate.BitrateKbps);
+    }
+
+    [Fact]
+    public void A_manual_bitrate_is_kept()
+    {
+        var rate = Rate(manualKbps: 5000);
+
+        Assert.Equal(default, Slow(rate, 1000, from: 100, pictures: 20));
+        Assert.Equal(default, rate.OnPicture(false, 0, Ms(9000)));
         Assert.Equal(5000, rate.BitrateKbps);
     }
 
     [Fact]
     public void Lasting_congestion_lowers_the_resolution_and_calm_brings_it_back()
     {
-        var rate = new CastRateController(0, 0, 1080, 60, TimeSpan.Zero);
+        var rate = Rate();
         int? shrunk = null;
         var t = 7000;
-        for (var i = 0; i < 12 && shrunk is null; i++, t += 1100) shrunk = rate.OnFrame(false, 10, Ms(t)).MaxHeight;
+        for (var i = 0; i < 12 && shrunk is null; i++, t += 1100) shrunk = Slow(rate, 2000, t).MaxHeight;
         Assert.Equal(900, shrunk);
         Assert.Equal(900, rate.MaxHeight);
 
-        rate.OnFrame(false, 0, Ms(t));
         int? grown = null;
-        for (var i = 0; i < 60 && grown is null; i++, t += 4100) grown = rate.OnFrame(i % 60 == 0, 0, Ms(t)).MaxHeight;
+        var calmSince = t;
+        for (var i = 0; i < 60 && grown is null; i++, t += 4100) grown = rate.OnPicture(false, 0, Ms(t)).MaxHeight;
 
         Assert.Equal(1080, grown);
+        Assert.True(t - calmSince > 15_000); // it shows, so not at every let-up
     }
 
     [Fact]
     public void Automatic_mode_never_exceeds_the_chosen_resolution()
     {
-        var rate = new CastRateController(0, 720, 1440, 60, TimeSpan.Zero);
-        var t = 0;
-        for (var i = 0; i < 40; i++, t += 4100) Assert.Null(rate.OnFrame(false, 0, Ms(t)).MaxHeight);
+        var rate = Rate(maxHeight: 720, nativeHeight: 1440);
+        for (var t = 0; t < 160_000; t += 4100) Assert.Null(rate.OnPicture(false, 0, Ms(t)).MaxHeight);
         Assert.Equal(720, rate.MaxHeight);
+    }
+}
+
+public class PictureFlowTests
+{
+    private readonly PictureFlow _flow = new();
+    private static TimeSpan Ms(int ms) => TimeSpan.FromMilliseconds(ms);
+
+    public PictureFlowTests() => _flow.WillReport();
+
+    /// <summary>Pictures that arrive as they should: sent every 16 ms, taken 10 ms later.</summary>
+    private int Smooth(int pictures, int from = 0)
+    {
+        for (var i = 0; i < pictures; i++, from += 16)
+        {
+            _flow.Sent(1000, Ms(from));
+            _flow.Taken(Ms(from + 10));
+        }
+        return from;
+    }
+
+    [Fact]
+    public void Pictures_flow_while_they_arrive_on_time()
+    {
+        var now = Smooth(20);
+
+        Assert.True(_flow.Ready(0, Ms(now)));
+        Assert.False(_flow.WasBehind());
+    }
+
+    [Fact]
+    public void When_one_is_late_no_more_are_made_until_it_has_been_taken()
+    {
+        var now = Smooth(20);
+        _flow.Sent(1000, Ms(now));
+
+        Assert.True(_flow.Ready(0, Ms(now + 50)));
+        Assert.False(_flow.Ready(0, Ms(now + 60)));
+        _flow.Taken(Ms(now + 80));
+
+        Assert.True(_flow.Ready(0, Ms(now + 80)));
+        Assert.True(_flow.WasBehind());
+        Assert.False(_flow.WasBehind());
+    }
+
+    [Fact]
+    public void A_way_that_became_longer_for_good_is_not_late_forever()
+    {
+        var now = Smooth(20);
+        for (var i = 0; i < 700; i++, now += 16)
+        {
+            _flow.Sent(1000, Ms(now));
+            if (i >= 7) _flow.Taken(Ms(now + 3)); // 115 ms on the way from now on
+        }
+
+        Assert.True(_flow.Ready(0, Ms(now)));
+    }
+
+    [Fact]
+    public void Only_a_few_pictures_wait_for_a_phone_that_is_still_setting_up_its_decoder()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True(_flow.Ready(0, Ms(i * 16)));
+            _flow.Sent(1000, Ms(i * 16));
+        }
+
+        Assert.False(_flow.Ready(0, Ms(48)));
+        Assert.False(_flow.WasBehind()); // that says nothing about the network
+    }
+
+    [Fact]
+    public void A_connection_that_takes_nothing_still_gets_a_picture_now_and_then()
+    {
+        var now = Smooth(20);
+        _flow.Sent(1000, Ms(now));
+
+        Assert.False(_flow.Ready(0, Ms(now + 900)));
+        Assert.True(_flow.Ready(0, Ms(now + 1100)));
+        _flow.Sent(1000, Ms(now + 1100));
+        Assert.False(_flow.Ready(0, Ms(now + 1200)));
+    }
+
+    [Fact]
+    public void What_gets_through_is_measured_over_the_last_moments()
+    {
+        _flow.Sent(30_000, Ms(0));
+        _flow.Sent(30_000, Ms(0));
+        _flow.Taken(Ms(100));
+        _flow.Taken(Ms(200));
+
+        Assert.Equal(60_000 * 8 / 300, _flow.ThroughputKbps(Ms(300)));
+        Assert.Equal(0, _flow.ThroughputKbps(Ms(600)));
+    }
+
+    [Fact]
+    public void For_an_older_phone_only_what_waits_here_counts()
+    {
+        var flow = new PictureFlow();
+        for (var i = 0; i < 100; i++) flow.Sent(1000, Ms(i * 16));
+
+        Assert.True(flow.Ready(1, Ms(5000)));
+        Assert.False(flow.WasBehind());
+        Assert.False(flow.Ready(2, Ms(5000)));
+        Assert.True(flow.WasBehind());
     }
 }
 

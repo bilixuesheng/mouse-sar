@@ -16,6 +16,7 @@ import top.xueshg.mousesar.core.protocol.ProtocolCodec
 import top.xueshg.mousesar.core.protocol.VideoHello
 import java.io.BufferedInputStream
 import java.io.IOException
+import java.util.concurrent.Executors
 import javax.net.ssl.SSLSocket
 
 /** Where a [VideoStream] is on its way to a picture. */
@@ -36,8 +37,8 @@ sealed interface VideoState {
  * delays input. Decodes the H.264 stream straight onto a surface.
  *
  * Decoders and graphics drivers can swallow pictures without any error, so it watches whether one really reaches the
- * screen ([onPictureShown]). If not, it switches to the phone's software decoder, then asks the 电脑端 for the
- * compatible way (no graphics driver there), before giving up with a reason.
+ * screen ([onPictureShown]). If not, it tries the phone's decoder in simpler ways, then asks the 电脑端 for the compatible
+ * way (no graphics driver there), before giving up with a reason.
  */
 class VideoStream(
     surface: Surface,
@@ -49,7 +50,9 @@ class VideoStream(
     @Volatile private var shown = false
     @Volatile private var frames = 0
     @Volatile private var closed = false
-    private val decoder = H264Decoder(surface, needKeyframe = { wish(WANT_KEYFRAME) })
+    /** What the 电脑端 is told goes out here: never on the threads that decode or draw. */
+    private val talk = Executors.newSingleThreadExecutor()
+    private val decoder = H264Decoder(surface, needKeyframe = { tell(WANT_KEYFRAME) }, taken = { tell(PICTURE_TAKEN) })
 
     fun start(scope: CoroutineScope, host: String, port: Int, fingerprint: String) {
         onState(VideoState.Connecting)
@@ -62,7 +65,8 @@ class VideoStream(
                 if (closed) return@launch
                 tls.soTimeout = 0
                 tls.outputStream.write(ProtocolCodec.encode(VideoHello))
-                if (compatible) wish(WANT_COMPATIBLE)
+                tell(WILL_REPORT)
+                if (compatible) tell(WANT_COMPATIBLE)
                 onState(VideoState.Waiting(0))
                 val input = BufferedInputStream(tls.inputStream, 256 * 1024)
                 while (true) {
@@ -84,6 +88,7 @@ class VideoStream(
                 watchdog.cancel()
                 runCatching { socket?.close() }
                 decoder.release()
+                talk.shutdown()
                 if (!closed) onState(VideoState.Ended(error))
             }
         }
@@ -109,10 +114,10 @@ class VideoStream(
             // How long the decoder has had enough pictures without one of them reaching the screen.
             val stuck = decoder.workingSince.let { if (it == 0L) 0 else SystemClock.uptimeMillis() - it }
             when {
-                step == 0 && stuck >= 1_500 -> { step = 1; decoder.useSoftware() }
+                step < 2 && stuck >= 1_500 -> { step++; decoder.simplify() }
                 // Not this phone's decoder then: something about the pictures.
-                step == 1 && stuck >= 3_000 -> { step = 2; decoder.expectNew(); wish(WANT_COMPATIBLE) }
-                (step == 2 && stuck >= 6_000) || (frames > 0 && waited >= 45_000) ->
+                step == 2 && stuck >= 3_000 -> { step = 3; decoder.expectNew(); tell(WANT_COMPATIBLE) }
+                (step == 3 && stuck >= 6_000) || (frames > 0 && waited >= 45_000) ->
                     return giveUp("手机收到了画面，但解码不出来${decoder.lastError?.let { "（$it）" } ?: ""}")
                 // The 电脑端 itself notices when its driver delivers nothing; this is for when it does not.
                 frames == 0 && waited >= 15_000 -> return giveUp("已经连上电脑，但一直没有收到画面")
@@ -125,10 +130,9 @@ class VideoStream(
         runCatching { socket?.close() }
     }
 
-    /** Sends one of the wishes the 电脑端 understands on this connection (older ones ignore them). */
-    private fun wish(what: Int) {
-        val out = runCatching { socket?.outputStream }.getOrNull() ?: return
-        Thread { runCatching { out.write(byteArrayOf(what.toByte())) } }.start()
+    /** Tells the 电脑端 one of the things it understands on this connection (older ones ignore them). */
+    private fun tell(what: Int) {
+        runCatching { talk.execute { runCatching { socket?.outputStream?.write(what) } } } // refused once it is over
     }
 
     fun close() {
@@ -142,5 +146,9 @@ class VideoStream(
         const val TICK_MILLIS = 250L
         const val WANT_KEYFRAME = 1
         const val WANT_COMPATIBLE = 2
+
+        /** One for each picture, so that no more are made than get here in time; [WILL_REPORT] says that they will come. */
+        const val PICTURE_TAKEN = 3
+        const val WILL_REPORT = 4
     }
 }

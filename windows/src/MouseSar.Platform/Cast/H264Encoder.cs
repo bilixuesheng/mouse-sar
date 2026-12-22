@@ -11,8 +11,9 @@ internal readonly record struct EncoderInput(ID3D11Texture2D? Texture, byte[]? N
 
 /// <summary>
 /// H.264 encoding with a Media Foundation encoder: a hardware one fed straight from GPU textures when the machine has
-/// it, else Microsoft's software encoder fed from CPU copies. Low-latency settings, no B-frames, a keyframe every two
-/// seconds or on request. Output is Annex B access units; keyframes carry SPS and PPS.
+/// it, else Microsoft's software encoder fed from CPU copies. Low-latency settings, no B-frames, keyframes on request and
+/// otherwise rarely, as each is many times the size of other frames and takes that much longer to arrive. Output is
+/// Annex B access units; keyframes carry SPS and PPS.
 /// </summary>
 internal sealed class H264Encoder : IDisposable
 {
@@ -60,7 +61,7 @@ internal sealed class H264Encoder : IDisposable
         _codec?.TrySet(CodecApi.LowLatencyMode, true);
         _codec?.TrySet(CodecApi.RateControlMode, CodecApi.RateControlCbr);
         _codec?.TrySet(CodecApi.MeanBitRate, (uint)(bitrateKbps * 1000));
-        _codec?.TrySet(CodecApi.GopSize, (uint)(fps * 2));
+        _codec?.TrySet(CodecApi.GopSize, (uint)(fps * (_codec.Supports(CodecApi.ForceKeyFrame) ? 10 : 2)));
         _codec?.TrySet(CodecApi.BPictureCount, 0u);
 
         using (var outType = MediaFactory.MFCreateMediaType())
