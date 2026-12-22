@@ -107,6 +107,15 @@ class GestureRecognizer(
     /** A tap whose click has not been sent yet, as a second touch may follow. */
     private var clickWaiting = false
 
+    /** When the last left click by a tap ended. */
+    private var tappedAt = Long.MIN_VALUE / 2
+
+    /**
+     * This touch may be the second tap of a double click: the cursor waits until it is clearly no tap, as Windows only
+     * takes two clicks at the same place for a double click.
+     */
+    private var steady = false
+
     /** When [onTime] is next needed, on the clock of [TouchEvent.timeMillis]; null when only touches matter. */
     var deadline: Long? = null
         private set
@@ -173,6 +182,7 @@ class GestureRecognizer(
             remainderX = 0f; remainderY = 0f
             mode = if (clickWaiting) Mode.TapAgain else Mode.Cursor
             deadline = if (clickWaiting) event.timeMillis + tapDragMillis else null
+            steady = event.timeMillis - tappedAt <= DOUBLE_CLICK_MILLIS
             return emptyList()
         }
         if (mode == Mode.Drag || mode == Mode.SwitchWindow) return emptyList()
@@ -208,11 +218,13 @@ class GestureRecognizer(
         finger.x = event.x; finger.y = event.y; finger.time = event.timeMillis
         if (hypot(finger.x - finger.downX, finger.y - finger.downY) > tapSlop) tapCancelled = true
         return when (mode) {
-            Mode.Cursor, Mode.Drag -> moveCursor(dx, dy, hypot(dx, dy) / dt)
-            Mode.TapAgain -> {
+            Mode.Cursor, Mode.Drag, Mode.TapAgain -> {
+                if (mode == Mode.Drag || mode == Mode.Cursor && !steady) return moveCursor(dx, dy, hypot(dx, dy) / dt)
+                if (!tapCancelled) return emptyList()
                 // Pressed where the cursor was, then everything the finger travelled so far.
-                val (x, y) = finger.x - finger.downX to finger.y - finger.downY
-                if (hypot(x, y) > tapSlop / 2) startDrag() + moveCursor(x, y, hypot(dx, dy) / dt) else emptyList()
+                steady = false
+                val press = if (mode == Mode.TapAgain) startDrag() else emptyList()
+                press + moveCursor(finger.x - finger.downX, finger.y - finger.downY, hypot(dx, dy) / dt)
             }
             Mode.TwoFinger -> {
                 mode = when {
@@ -328,6 +340,7 @@ class GestureRecognizer(
         if (wasMode == Mode.Drag) return listOf(ButtonUp(MouseButton.Left))
         if (wasMode == Mode.TapAgain) {
             onFeel()
+            tappedAt = event.timeMillis
             return sendWaitingClick() + click(MouseButton.Left)
         }
         if (!isTap || maxFingers > 3) return endSwitch
@@ -336,6 +349,7 @@ class GestureRecognizer(
             3 -> click(MouseButton.Middle)
             2 -> click(MouseButton.Right)
             else -> {
+                tappedAt = event.timeMillis
                 if (!tapDrag) return click(MouseButton.Left)
                 clickWaiting = true
                 deadline = event.timeMillis + tapDragMillis
@@ -348,6 +362,7 @@ class GestureRecognizer(
 
     private companion object {
         const val WHEEL_NOTCH = 120
+        const val DOUBLE_CLICK_MILLIS = 500L
 
         /** Finger speeds (px/ms) below which acceleration adds nothing, and above which it adds all it can. */
         const val SLOW_SPEED = 0.25f

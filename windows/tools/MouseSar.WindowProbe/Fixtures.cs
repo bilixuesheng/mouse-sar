@@ -115,11 +115,19 @@ internal static class Fixtures
         return $"{(int)at.X},{(int)at.Y}";
     }
 
-    /// <summary>A page that shows in its title what happened to it: the upper half counts clicks, the lower half takes text.</summary>
+    /// <summary>
+    /// A page that shows in its title what happened to it: the upper half counts clicks, then comes a part that scrolls
+    /// and changes with every picture drawn, and at the bottom one that takes text.
+    /// </summary>
     public const string Page = """
         <!doctype html><meta charset=utf-8><title>probe page</title>
-        <style>body{margin:0;height:100vh;display:flex;flex-direction:column}button,textarea{flex:1;font-size:30px}</style>
-        <button id=b>click</button><textarea id=t></textarea>
-        <script>let n=0;const show=()=>document.title=`probe page clicks=${n} text=${t.value} end`;b.onclick=()=>{n++;show()};t.oninput=show;show()</script>
+        <style>body{margin:0;height:100vh;display:flex;flex-direction:column}button{height:50%}#s{height:22%;overflow:auto}#s div{height:4000px;font-size:30px;background:linear-gradient(red,blue)}textarea{height:28%;box-sizing:border-box}button,textarea{font-size:30px}</style>
+        <button id=b>click</button><div id=s><div id=d></div></div><textarea id=t></textarea>
+        <script>
+        let n=0,f=0,k='';
+        const show=()=>document.title=`probe page clicks=${n} text=${t.value} end top=${Math.round(s.scrollTop)} height=${innerHeight} frames=${f} keys=${k} `;
+        b.onclick=()=>{n++;show()};t.oninput=show;t.onkeydown=e=>{k+=(e.ctrlKey?'^':'')+e.key.replace(' ','_');show()};s.onscroll=show;setInterval(show,200);
+        const draw=()=>{f++;d.textContent=f;requestAnimationFrame(draw)};draw();show()
+        </script>
         """;
 }

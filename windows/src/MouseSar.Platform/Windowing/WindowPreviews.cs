@@ -25,6 +25,7 @@ public sealed class WindowPreviews : IDisposable
     private readonly ManualResetEventSlim _ready = new();
     private IReadOnlyList<WindowControl> _wanted = [];
     private nint _host;
+    private IDisposable? _drawing;
 
     public WindowPreviews()
     {
@@ -162,6 +163,12 @@ public sealed class WindowPreviews : IDisposable
         {
             if (!_previews.TryGetValue(control.DeviceId, out var preview)) preview = Open(control);
             Fit(preview);
+        }
+        if (_previews.Count > 0) _drawing ??= CoveredWindows.KeepDrawing();
+        else
+        {
+            _drawing?.Dispose();
+            _drawing = null;
         }
     }
 

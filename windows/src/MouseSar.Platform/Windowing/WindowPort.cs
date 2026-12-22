@@ -102,7 +102,11 @@ public sealed class WindowPort : IWindowPort, IDisposable
         if (_moves.TryRemove(window, out var to)) input.MoveTo(to.X, to.Y);
     }
 
-    public void Press(uint window, MouseButton button, int x, int y) => Do(window, input => input.Press(button, x, y));
+    public void Press(uint window, MouseButton button, int x, int y)
+    {
+        var now = Environment.TickCount64;
+        Do(window, input => input.Press(button, x, y, now));
+    }
 
     public void Release(uint window, MouseButton button, int x, int y) => Do(window, input => input.Release(button, x, y));
 
@@ -161,6 +165,4 @@ public sealed class WindowPort : IWindowPort, IDisposable
         });
         _work.CompleteAdding();
     }
-
-    [DllImport("user32.dll")] private static extern nint WindowFromPoint(POINT point);
 }

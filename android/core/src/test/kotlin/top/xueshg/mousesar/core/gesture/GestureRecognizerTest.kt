@@ -178,6 +178,30 @@ class GestureRecognizerTest {
     }
 
     @Test
+    fun `an unsteady second tap is still a double click and no drag`() {
+        val messages = feed(down(0f, 0f, 0), up(0f, 0f, 50), down(5f, 5f, 150), move(20f, 15f, 170), up(20f, 15f, 200))
+
+        assertEquals(leftClick + leftClick, messages)
+    }
+
+    /** Windows only takes two clicks for a double click when they are at the same place. */
+    @Test
+    fun `an unsteady second tap does not move the cursor away from where the first one clicked`() {
+        for (recognizer in listOf(GestureRecognizer(), GestureRecognizer(tapDrag = false))) {
+            val messages = recognizer.feed(down(0f, 0f, 0), up(0f, 0f, 50), down(5f, 5f, 400), move(20f, 15f, 420), up(20f, 15f, 450))
+
+            assertEquals(leftClick + leftClick, messages)
+        }
+    }
+
+    @Test
+    fun `once a touch right after a click is clearly no tap, the cursor makes up for what it waited`() {
+        val messages = feed(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 400), move(20f, 0f, 416), move(40f, 0f, 432), move(50f, 0f, 448), up(50f, 0f, 500))
+
+        assertEquals(leftClick + RelativeMove(40, 0) + RelativeMove(10, 0), messages)
+    }
+
+    @Test
     fun `two slower taps still make two clicks`() {
         val messages = feed(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 320), up(0f, 0f, 380))
 
