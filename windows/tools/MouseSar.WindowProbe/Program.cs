@@ -11,7 +11,7 @@ using MouseSar.Platform.Windowing;
 using MouseSar.WindowProbe;
 
 // Usage: MouseSar.WindowProbe <out folder>
-// 单独控制窗口 on a real Windows: controls a Windows Forms, a WPF and a browser window while another window covers them
+// 单独控制窗口 on a real Windows: controls a Windows Forms, a WPF, a file and three browser windows while another window covers them
 // all and has the keyboard, and checks that the real mouse and the window in front stay as they are. Saves the 投屏 of a
 // covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png).
 // Exit code 0 when all of it works.
@@ -40,16 +40,18 @@ try
         File.Delete(Fixtures.StatePath(name));
         programs.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["fixture", name]))!);
     }
-    var browser = StartBrowser();
+    var browsers = StartBrowsers();
+    Process.Start("explorer.exe", Environment.SystemDirectory);
     var forms = WaitFor("探针 WinForms");
     var wpf = WaitFor("探针 WPF");
-    var page = browser is null ? null : WaitFor("probe page");
+    var pages = browsers.Select(name => (Name: name, Window: WaitForPage(name))).ToList();
+    var folder = WaitFor(Path.GetFileName(Environment.SystemDirectory));
     Thread.Sleep(2000);
     Console.WriteLine("Windows: " + string.Join(" | ", port.GetWindows().Select(w => $"{w.Title} [{w.Program}] {w.Width}x{w.Height}")));
 
     programs.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["fixture", "cover"]))!);
     var cover = WaitFor("正在用的程序");
-    port.BringToFront(cover!.Id);
+    port.BringToFront(cover.Id);
     Thread.Sleep(1000);
     SetCursorPos(700, 500);
     front = GetForegroundWindow();
@@ -57,10 +59,11 @@ try
     // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
     using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
 
-    Try("forms", forms!.Id);
+    Try("forms", forms.Id);
     TryFormsOnly(forms.Id);
-    Try("wpf", wpf!.Id);
-    if (page is not null) TryPage(page.Id);
+    Try("wpf", wpf.Id);
+    TryFolder(folder.Id);
+    foreach (var (name, page) in pages) TryPage(name, page.Id);
 
     Check("the real mouse has not moved", GetCursorPos(out var at) && at == new Point(700, 500));
 
@@ -74,14 +77,14 @@ try
     Click(forms.Id, "forms", "textBox");
     port.TypeText(forms.Id, "w");
     Check("forms: text is typed", Until(() => Fixtures.State("forms")["text"].Contains('w')));
-    if (page is not null)
+    foreach (var (name, page) in pages)
     {
-        var place = port.Locate(page.Id)!;
-        port.Press(page.Id, MouseButton.Left, place.Left + place.Width / 2, place.Top + place.Height * 45 / 100);
-        port.Release(page.Id, MouseButton.Left, place.Left + place.Width / 2, place.Top + place.Height * 45 / 100);
-        Check("browser: a click presses a button", Until(() => Title(page.Id).Contains("clicks=2")), Title(page.Id));
+        ClickPage(page.Id, 0.25);
+        Check($"{name}: a click presses a button", Until(() => Title(page.Id).Contains("clicks=2")), Title(page.Id));
+        ScrollPage(name, page.Id);
     }
-    Cast(forms.Id);
+    Cast(forms.Id, "");
+    foreach (var (name, page) in pages) CastPage(name, page.Id);
     Preview(forms.Id);
 
     typist.Change(Timeout.Infinite, Timeout.Infinite);
@@ -173,34 +176,89 @@ void TryFormsOnly(uint window)
     Check("forms: and its button closes it", Is("forms", "dialogs", "1"));
 }
 
-void TryPage(uint window)
+void TryPage(string name, uint window)
 {
-    Console.WriteLine("--- browser");
-    var place = port.Locate(window)!;
-    var x = place.Left + place.Width / 2;
-    port.Press(window, MouseButton.Left, x, place.Top + place.Height * 45 / 100);
-    port.Release(window, MouseButton.Left, x, place.Top + place.Height * 45 / 100);
-    Check("browser: a click presses a button", Until(() => Title(window).Contains("clicks=1")), Title(window));
-    port.Press(window, MouseButton.Left, x, place.Top + place.Height * 85 / 100);
-    port.Release(window, MouseButton.Left, x, place.Top + place.Height * 85 / 100);
+    Console.WriteLine($"--- {name}");
+    ClickPage(window, 0.25);
+    Check($"{name}: a click presses a button", Until(() => Title(window).Contains("clicks=1")), Title(window));
+    ClickPage(window, 0.86);
     port.TypeText(window, "你好 abc");
-    Check("browser: text is typed", Until(() => Title(window).Contains("text=你好 abc end")), Title(window));
+    Check($"{name}: text is typed", Until(() => Title(window).Contains("text=你好 abc end")), Title(window));
     port.PressKey(window, 0x11);
     port.PressKey(window, 'A');
     port.ReleaseKey(window, 'A');
     port.ReleaseKey(window, 0x11);
     port.PressKey(window, 'Q');
     port.ReleaseKey(window, 'Q');
-    Check("browser: Ctrl+A and a key replace it", Until(() => Title(window).Contains("text=q end")), Title(window));
+    Check($"{name}: Ctrl+A and a key replace it", Until(() => Title(window).Contains("text=q end")), Title(window));
+    ScrollPage(name, window);
+}
+
+void ClickPage(uint window, double down)
+{
+    var (x, y) = InPage(window, down);
+    port.Press(window, MouseButton.Left, x, y);
+    port.Release(window, MouseButton.Left, x, y);
+}
+
+void ScrollPage(string name, uint window)
+{
+    var (x, y) = InPage(window, 0.61);
+    var before = PageValue(window, "top");
+    for (var i = 0; i < 3; i++) port.ScrollWheel(window, 0, -40, x, y);
+    Check($"{name}: the wheel scrolls", Until(() => PageValue(window, "top") > before), Title(window));
+}
+
+// Whether the page goes on drawing while it is cast, though nobody at the PC can see it.
+void CastPage(string name, uint window)
+{
+    Thread.Sleep(1500);
+    var (before, during) = (PageValue(window, "frames"), 0);
+    Thread.Sleep(1500);
+    Console.WriteLine($"{name}: {PageValue(window, "frames") - before} pictures in 1.5 s while covered and not cast");
+    Cast(window, $"-{name}", () => during = PageValue(window, "frames"));
+    var drawn = PageValue(window, "frames") - during;
+    Check($"{name}: goes on drawing while covered: {drawn} pictures", drawn >= 15, Title(window));
+}
+
+(int X, int Y) InPage(uint window, double down)
+{
+    var place = port.Locate(window)!;
+    return (place.Left + place.Width / 2, place.Top + place.Height - 8 - (int)(PageValue(window, "height") * (1 - down)));
+}
+
+int PageValue(uint window, string name)
+{
+    var title = Title(window);
+    var at = title.LastIndexOf($" {name}=", StringComparison.Ordinal);
+    return at < 0 ? -1 : int.Parse(title[(at + name.Length + 2)..].Split(' ')[0]);
+}
+
+void TryFolder(uint window)
+{
+    Console.WriteLine("--- folder");
+    var root = System.Windows.Automation.AutomationElement.FromHandle((nint)window);
+    var list = root.FindAll(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.IsScrollPatternAvailableProperty, true))
+        .Cast<System.Windows.Automation.AutomationElement>().OrderByDescending(e => e.Current.BoundingRectangle.Width * e.Current.BoundingRectangle.Height).FirstOrDefault();
+    if (list is null)
+    {
+        Check("folder: has a list", false);
+        return;
+    }
+    var scroll = (System.Windows.Automation.ScrollPattern)list.GetCurrentPattern(System.Windows.Automation.ScrollPattern.Pattern);
+    var r = list.Current.BoundingRectangle;
+    var before = scroll.Current.VerticalScrollPercent;
+    for (var i = 0; i < 3; i++) port.ScrollWheel(window, 0, -120, (int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2));
+    Check("folder: the wheel scrolls", Until(() => scroll.Current.VerticalScrollPercent > before), $"{before} {scroll.Current.VerticalScrollPercent}");
 }
 
 // What the phone would get for a covered window, with a cursor on it.
-void Cast(uint window)
+void Cast(uint window, string suffix, Action? started = null)
 {
-    Console.WriteLine("--- cast");
+    Console.WriteLine($"--- cast{suffix}");
     var place = port.Locate(window)!;
     IReadOnlyList<CursorVisual> cursors = [Cursor(window, place)];
-    foreach (var compatible in new[] { false, true })
+    foreach (var compatible in started is null ? new[] { false, true } : [false])
     {
         var connection = new MemoryStream();
         string? failure = null;
@@ -212,11 +270,12 @@ void Cast(uint window)
             for (var i = 0; i < 60; i++)
             {
                 Thread.Sleep(50);
+                if (i == 20) started?.Invoke();
                 cursors = [cursors[0] with { X = cursors[0].X + 2 }];
             }
         }
         var (received, frames) = (new MemoryStream(connection.ToArray()), 0);
-        using var file = File.Create(Path.Combine(output, compatible ? "window-cast-compatible.h264" : "window-cast.h264"));
+        using var file = File.Create(Path.Combine(output, $"window-cast{suffix}{(compatible ? "-compatible" : "")}.h264"));
         while (Next(received) is { } packet)
         {
             if (packet is VideoFormat format) Console.WriteLine($"Picture {format.Width}x{format.Height}");
@@ -286,7 +345,7 @@ void Check(string what, bool good, string? detail = null)
         Console.WriteLine($"       {name}: {string.Join(" ", Fixtures.State(name).Select(s => $"{s.Key}={s.Value}"))}");
 }
 
-WindowInfo? WaitFor(string title)
+WindowInfo WaitFor(string title)
 {
     WindowInfo? found = null;
     for (var i = 0; i < 150 && found is null; i++)
@@ -297,18 +356,45 @@ WindowInfo? WaitFor(string title)
     return found ?? throw new InvalidOperationException($"No window \"{title}\"");
 }
 
-string Title(uint window) => port.GetWindows().FirstOrDefault(w => w.Id == window)?.Title ?? "(closed)";
-
-Process? StartBrowser()
+string Title(uint window)
 {
-    var edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe");
-    if (!File.Exists(edge)) return null;
+    var text = new char[1024];
+    return new string(text, 0, GetWindowTextW((nint)window, text, text.Length));
+}
+
+List<string> StartBrowsers()
+{
     var html = Path.Combine(Path.GetTempPath(), "mousesar-probe.html");
     File.WriteAllText(html, Fixtures.Page);
-    var profile = Directory.CreateTempSubdirectory("mousesar-edge").FullName;
-    var process = Process.Start(new ProcessStartInfo(edge, [$"--app={new Uri(html)}", $"--user-data-dir={profile}", "--no-first-run", "--window-position=120,120", "--window-size=560,440"]))!;
-    programs.Add(process);
-    return process;
+    var (x64, x86) = (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+    var started = new List<string>();
+    foreach (var (name, path) in new[]
+    {
+        ("edge", Path.Combine(x86, @"Microsoft\Edge\Application\msedge.exe")),
+        ("chrome", Path.Combine(x64, @"Google\Chrome\Application\chrome.exe")),
+        ("firefox", Path.Combine(x64, @"Mozilla Firefox\firefox.exe")),
+    })
+    {
+        if (!File.Exists(path)) continue;
+        var profile = Directory.CreateTempSubdirectory($"mousesar-{name}").FullName;
+        string[] options = name == "firefox"
+            ? ["-no-remote", "-profile", profile, "-width", "560", "-height", "520", new Uri(html).ToString()]
+            : [$"--app={new Uri(html)}", $"--user-data-dir={profile}", "--no-first-run", "--window-position=120,120", "--window-size=560,440"];
+        programs.Add(Process.Start(new ProcessStartInfo(path, options))!);
+        started.Add(name);
+    }
+    return started;
+}
+
+WindowInfo WaitForPage(string name)
+{
+    for (var i = 0; i < 300; i++)
+    {
+        var found = port.GetWindows().FirstOrDefault(w => w.Title.StartsWith("probe page") && w.Program.Contains(name, StringComparison.OrdinalIgnoreCase));
+        if (found is not null) return found;
+        Thread.Sleep(200);
+    }
+    throw new InvalidOperationException($"No page in {name}: {string.Join(" | ", port.GetWindows().Select(w => $"{w.Title} [{w.Program}]"))}");
 }
 
 static nint ShowOwnCover()
@@ -359,6 +445,7 @@ static VideoPacket? Next(Stream stream)
 [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
 [DllImport("user32.dll")] static extern nint GetForegroundWindow();
 [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint hwnd, [Out] char[] text, int size);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindowW(string? className, string? title);
 [DllImport("user32.dll")] static extern nint SendMessageW(nint hwnd, uint message, nint wParam, nint lParam);
 [DllImport("user32.dll")] static extern int GetMenuItemCount(nint menu);
