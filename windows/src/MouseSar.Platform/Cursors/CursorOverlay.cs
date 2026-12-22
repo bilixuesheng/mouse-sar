@@ -26,6 +26,7 @@ public sealed class CursorOverlay : IDisposable
     private readonly Thread _thread;
     private readonly Dictionary<int, CursorWindow> _windows = [];
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly ManualResetEventSlim _awake = new(true);
     private volatile bool _stop;
 
     public CursorOverlay(Func<IReadOnlyList<CursorVisual>> frame)
@@ -35,6 +36,16 @@ public sealed class CursorOverlay : IDisposable
         _thread = new Thread(Run) { IsBackground = true, Name = "Mouse SAR cursor overlay", Priority = ThreadPriority.Highest };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
+    }
+
+    /// <summary>While true, and once the last cursor is gone, it does not even look for new ones.</summary>
+    public bool Resting
+    {
+        set
+        {
+            if (value) _awake.Reset();
+            else _awake.Set();
+        }
     }
 
     private void Run()
@@ -66,7 +77,11 @@ public sealed class CursorOverlay : IDisposable
             }
             if (reassert) lastTopmost = _clock.Elapsed;
 
-            if (visuals.Count == 0) Thread.Sleep(50);
+            if (visuals.Count == 0)
+            {
+                _awake.Wait();
+                Thread.Sleep(50);
+            }
             else if (DwmFlush() < 0) Thread.Sleep(16); // wait for the next display refresh
         }
         foreach (var window in _windows.Values) window.Dispose();
@@ -76,6 +91,7 @@ public sealed class CursorOverlay : IDisposable
     public void Dispose()
     {
         _stop = true;
+        _awake.Set();
         _thread.Join(TimeSpan.FromSeconds(1));
     }
 
@@ -101,6 +117,7 @@ public sealed class CursorOverlay : IDisposable
         private nint _bits;
         private Size _size;
         private object? _drawnKey;
+        private POINT _shownAt;
         private readonly CursorPainter _painter = new();
         private nint _above;
         private long _placedAt;
@@ -135,12 +152,13 @@ public sealed class CursorOverlay : IDisposable
                 UpdateLayeredWindow(_hwnd, screen, ref position, ref sz, _dc, ref source, 0, ref blend, UlwAlpha);
                 ReleaseDC(0, screen);
             }
-            else
+            else if (position.X != _shownAt.X || position.Y != _shownAt.Y)
             {
-                // Only moved: no need to redraw.
+                // Only moved: no need to redraw. One that rests costs nothing: Windows would compose the screen again for it.
                 var blend = new BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = 1 };
                 UpdateLayeredWindowMove(_hwnd, 0, ref position, 0, 0, 0, 0, ref blend, UlwAlpha);
             }
+            _shownAt = position;
             if (v.Window != 0) StayAbove((nint)v.Window);
             else if (reassertTopmost || _above != 0)
             {

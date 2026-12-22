@@ -94,7 +94,6 @@ public sealed class WindowPreviews : IDisposable
         };
         RegisterClassExW(ref wc);
         _host = CreateWindowExW(0, WindowClass, "", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, wc.hInstance, 0);
-        SetTimer(_host, 1, 300, 0);
         _ready.Set();
         while (GetMessageW(out var msg, 0, 0, 0) > 0) DispatchMessageW(ref msg);
     }
@@ -164,10 +163,16 @@ public sealed class WindowPreviews : IDisposable
             if (!_previews.TryGetValue(control.DeviceId, out var preview)) preview = Open(control);
             Fit(preview);
         }
-        if (_previews.Count > 0) _drawing ??= CoveredWindows.KeepDrawing();
-        else
+        // Looked after every so often, but only while there are any.
+        if (_previews.Count > 0)
         {
-            _drawing?.Dispose();
+            if (_drawing is null) SetTimer(_host, 1, 300, 0);
+            _drawing ??= CoveredWindows.KeepDrawing();
+        }
+        else if (_drawing is not null)
+        {
+            KillTimer(_host, 1);
+            _drawing.Dispose();
             _drawing = null;
         }
     }
@@ -321,6 +326,7 @@ public sealed class WindowPreviews : IDisposable
     [DllImport("user32.dll")] private static extern nint DefWindowProcW(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);
     [DllImport("user32.dll")] private static extern nint SetTimer(nint hwnd, nint id, uint ms, nint callback);
+    [DllImport("user32.dll")] private static extern bool KillTimer(nint hwnd, nint id);
     [DllImport("user32.dll")] private static extern bool InvalidateRect(nint hwnd, nint rect, bool erase);
     [DllImport("user32.dll")] private static extern nint BeginPaint(nint hwnd, out PAINTSTRUCT paint);
     [DllImport("user32.dll")] private static extern bool EndPaint(nint hwnd, ref PAINTSTRUCT paint);

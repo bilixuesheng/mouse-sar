@@ -4,8 +4,8 @@ using MouseSar.Core.Settings;
 namespace MouseSar.App;
 
 /// <summary>
-/// One system-wide hotkey (RegisterHotKey) delivered to the main window's HWND, so it works while the window is
-/// hidden in the tray. Used for 一键断开.
+/// One system-wide hotkey (RegisterHotKey) delivered to a window's HWND: the <see cref="HiddenWindow"/>'s, so it works
+/// whether or not the main window exists. Used for 一键断开.
 /// </summary>
 internal sealed class GlobalHotkey : IDisposable
 {

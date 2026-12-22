@@ -21,6 +21,9 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
 
     public event Action<int, string>? CastFailed;
 
+    /// <summary>The last cast is over, and all that it used is taken down. Raised on its thread.</summary>
+    public event Action? AllEnded;
+
     public IReadOnlyList<CastDisplay> GetDisplays() => source.GetDisplays();
 
     public void StartCast(int deviceId, CastTarget target, CastSettings settings)
@@ -84,6 +87,9 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
             if (_senders.TryGetValue(deviceId, out var current) && current == sender) _senders.Remove(deviceId);
         }
         sender.Dispose();
+        bool last;
+        lock (_lock) last = _senders.Count == 0;
+        if (last) AllEnded?.Invoke();
     }
 
     public void Dispose()

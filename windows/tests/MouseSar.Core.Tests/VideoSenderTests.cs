@@ -185,6 +185,44 @@ public sealed class VideoSenderTests : IDisposable
         Assert.Equal([false, true], _source.Specs.Select(s => s.Compatible));
     }
 
+    [Fact]
+    public async Task Says_when_the_last_cast_is_over_and_taken_down()
+    {
+        using var casts = new CastManager(_source);
+        var over = new List<int>(); // how many casters were still there each time
+        casts.AllEnded += () => { lock (over) over.Add(_source.Casters.Count(c => !c.Disposed)); };
+        var (first, second) = (new QuietPhone(), new QuietPhone());
+        casts.StartCast(1, Screen, new CastSettings(0, 0, 60));
+        casts.StartCast(2, Screen, new CastSettings(0, 0, 60));
+        var threads = new[] { (Id: 1, first), (Id: 2, second) }.Select(p => Task.Run(() => casts.ServeVideo(p.Id, p.Item2))).ToArray();
+        Assert.True(SpinWait.SpinUntil(() => { lock (_source.Casters) return _source.Casters.Count == 2; }, 5000));
+
+        first.Dispose(); // it just goes away
+        await threads[0].WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(over);
+
+        casts.StopCast(2); // it says so
+        await threads[1].WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([0], over);
+    }
+
+    /// <summary>A video connection on which the 手机端 says nothing, until either side closes it.</summary>
+    private sealed class QuietPhone : Stream
+    {
+        private readonly ManualResetEventSlim _closed = new();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) { _closed.Wait(); return 0; }
+        public override void Write(byte[] buffer, int offset, int count) { }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) => _closed.Set();
+    }
+
     private sealed class FakeSource : ICastSource
     {
         public Action<CastSpec> OnCreate { get; set; } = _ => { };
@@ -198,8 +236,9 @@ public sealed class VideoSenderTests : IDisposable
         {
             Specs.Add(spec);
             OnCreate(spec);
-            Casters.Add(new FakeCaster(spec, OnStart));
-            return Casters[^1];
+            var caster = new FakeCaster(spec, OnStart);
+            lock (Casters) Casters.Add(caster);
+            return caster;
         }
     }
 

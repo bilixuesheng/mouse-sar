@@ -4,21 +4,29 @@ using MouseSar.Core.Update;
 
 namespace MouseSar.App;
 
-/// <summary>应用内更新: check on start, then 下载并安装 the Inno Setup installer from the fastest source.</summary>
+/// <summary>应用内更新: check when the window opens, then 下载并安装 the Inno Setup installer from the fastest source.</summary>
 public sealed partial class MainWindow
 {
+    /// <summary>The window may be opened often, and Mouse SAR run for weeks.</summary>
+    private static readonly TimeSpan CheckAgainAfter = TimeSpan.FromHours(1);
+
     private AppVersion? _availableUpdate;
+    private DateTimeOffset _updateCheckedAt;
     private bool _updateBusy;
 
     private static AppVersion CurrentVersion => AppVersion.From(typeof(MainWindow).Assembly.GetName().Version!);
 
-    private Updater NewUpdater() => new(new HttpUpdateTransport(), _settings.UpdateMirrors);
+    private Updater NewUpdater() => new(new HttpUpdateTransport(), Settings.UpdateMirrors);
 
     private void InitUpdate()
     {
-        MirrorsBox.Text = string.Join("\r", _settings.UpdateMirrors ?? Updater.BuiltInMirrors);
+        MirrorsBox.Text = string.Join("\r", Settings.UpdateMirrors ?? Updater.BuiltInMirrors);
         UpdateText.Text = $"当前版本 {CurrentVersion}";
-        _ = CheckForUpdateAsync(quiet: true);
+    }
+
+    private void CheckForUpdateNowAndThen()
+    {
+        if (DateTimeOffset.Now - _updateCheckedAt > CheckAgainAfter) _ = CheckForUpdateAsync(quiet: true);
     }
 
     private async void OnUpdateClicked(object sender, RoutedEventArgs e)
@@ -33,6 +41,7 @@ public sealed partial class MainWindow
         _updateBusy = true;
         UpdateButton.IsEnabled = false;
         if (!quiet) UpdateText.Text = "正在检查更新…";
+        _updateCheckedAt = DateTimeOffset.Now;
         try
         {
             _availableUpdate = await NewUpdater().CheckForUpdateAsync(CurrentVersion);
@@ -71,7 +80,7 @@ public sealed partial class MainWindow
             UpdateText.Text = $"下载完成，SHA256 校验通过（来自 {new Uri(source).Host}）。正在启动安装程序…";
             // The installer upgrades the existing install (same AppId) and offers to restart Mouse SAR.
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            ExitApp();
+            _exit();
         }
         catch (Exception ex)
         {
@@ -94,9 +103,8 @@ public sealed partial class MainWindow
             UpdateText.Text = $"镜像地址必须以 https:// 开头：{invalid}";
             return;
         }
-        _settings = _settings with { UpdateMirrors = mirrors.Count == 0 ? null : mirrors };
-        _settings.Save(SettingsPath);
-        MirrorsBox.Text = string.Join("\r", _settings.UpdateMirrors ?? Updater.BuiltInMirrors);
+        _background.Change(Settings with { UpdateMirrors = mirrors.Count == 0 ? null : mirrors });
+        MirrorsBox.Text = string.Join("\r", Settings.UpdateMirrors ?? Updater.BuiltInMirrors);
         UpdateText.Text = mirrors.Count == 0 ? "已恢复内置镜像列表。" : $"已保存 {mirrors.Count} 个镜像。";
     }
 }

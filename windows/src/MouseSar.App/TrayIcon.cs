@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 namespace MouseSar.App;
 
 /// <summary>
-/// System tray icon (WinUI 3 has none built in). Hooks the main window's HWND for the icon's callback messages,
-/// so it keeps working while the window is hidden. Menu: 打开主窗口 / 退出. <see cref="Notify"/> shows a notification.
+/// System tray icon (WinUI 3 has none built in). Hooks a window's HWND for the icon's callback messages; the
+/// <see cref="HiddenWindow"/>'s, so it works whether or not the main window exists. Menu: 打开主窗口 / 退出. <see cref="Notify"/> shows a notification.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
@@ -40,7 +40,11 @@ internal sealed class TrayIcon : IDisposable
         Add();
     }
 
-    public static void RequestRunningInstanceToShow() => PostMessageW(0xFFFF /* HWND_BROADCAST */, ShowRequest, 0, 0);
+    public static void RequestRunningInstanceToShow()
+    {
+        AllowSetForegroundWindow(-1 /* ASFW_ANY */); // this one was just started by the user, so it may; the running one may not
+        PostMessageW(0xFFFF /* HWND_BROADCAST */, ShowRequest, 0, 0);
+    }
 
     private void Add()
     {
@@ -145,5 +149,6 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern int TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint hwnd, nint rect);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll")] private static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
 }
