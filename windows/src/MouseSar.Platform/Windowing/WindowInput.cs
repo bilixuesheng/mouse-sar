@@ -368,7 +368,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         var alt = AltHeld && Generic(key) != VkMenu;
         var lParam = 1u | scan << 16 | (extended ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) | (down ? 0 : 3u << 30);
         var message = alt || Generic(key) == VkMenu ? down ? WmSysKeyDown : WmSysKeyUp : down ? WmKeyDown : WmKeyUp;
-        Trace($"post {key:x} {(down ? "down" : "up")}");
+        Trace($"post {key:x} {(down ? "down" : "up")} to {target:x} of thread {ThreadId(target)}, page {PageKeys(target)}");
         PostMessageW(target, message, Generic(key), unchecked((nint)(int)lParam));
     }
 
@@ -409,7 +409,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
             var took = clock.Elapsed.TotalMilliseconds;
             Thread.Sleep(10);
             waits = WaitsForMessages(hwnd) ? waits + 1 : 0;
-            Trace($"settle {i}: answered={answered} in {took:0.0} ms, waits={waits}");
+            Trace($"settle {i}: answered={answered} in {took:0.0} ms, waits={waits}, thread {ThreadId(hwnd)}, page {PageKeys(hwnd)}");
         }
     }
 
@@ -430,7 +430,9 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (_attachedTo != thread)
         {
             Detach();
-            if (AttachThreadInput(GetCurrentThreadId(), thread, true)) _attachedTo = thread;
+            var attached = AttachThreadInput(GetCurrentThreadId(), thread, true);
+            Trace($"attach to {thread}: {attached} {Marshal.GetLastPInvokeError()}");
+            if (attached) _attachedTo = thread;
         }
         var state = new byte[256];
         GetKeyboardState(state);
@@ -451,6 +453,15 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         Trace($"share: attached={_attachedTo} to {thread}, held={string.Join(',', _modifiers)}, set={set}, ctrl before={was[VkControl]:x}");
         if (_modifiers.Count == 0 && !_dragging) Detach();
     }
+
+    private static string PageKeys(nint hwnd)
+    {
+        var text = new char[1024];
+        var title = new string(text, 0, GetWindowTextW(GetAncestor(hwnd, GaRoot), text, text.Length));
+        return title.IndexOf("keys=") is var at and >= 0 ? title[at..].Replace(" — Mozilla Firefox", "") : title;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, [Out] char[] text, int size);
 
     private static bool Traces => Environment.GetEnvironmentVariable("MOUSESAR_TRACE") is not null;
 
