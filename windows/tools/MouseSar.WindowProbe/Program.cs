@@ -63,7 +63,11 @@ try
     TryFormsOnly(forms.Id);
     Try("wpf", wpf.Id);
     TryFolder(folder.Id);
-    foreach (var (name, page) in pages) TryPage(name, page.Id);
+    foreach (var (name, page) in pages)
+    {
+        using var cast = Casting(page.Id);
+        TryPage(name, page.Id);
+    }
 
     Check("the real mouse has not moved", GetCursorPos(out var at) && at == new Point(700, 500));
 
@@ -79,6 +83,7 @@ try
     Check("forms: text is typed", Until(() => Fixtures.State("forms")["text"].Contains('w')));
     foreach (var (name, page) in pages)
     {
+        using var cast = Casting(page.Id);
         ClickPage(page.Id, 0.25);
         Check($"{name}: a click presses a button", Until(() => Title(page.Id).Contains("clicks=2")), Title(page.Id));
         ScrollPage(name, page.Id);
@@ -192,6 +197,16 @@ void TryPage(string name, uint window)
     port.ReleaseKey(window, 'Q');
     Check($"{name}: Ctrl+A and a key replace it", Until(() => Title(window).Contains("text=q end")), Title(window));
     ScrollPage(name, window);
+}
+
+// As on the phone, where a window controlled on its own is always cast. Browsers need that: they scroll with the next picture they draw.
+IDisposable Casting(uint window)
+{
+    var place = port.Locate(window)!;
+    var sender = new VideoSender(Stream.Null, new ScreenCastSource(() => []), new WindowTarget(window, "", place.Width, place.Height), new CastSettings(480, 1000, 30), compatible: false);
+    sender.Start();
+    Thread.Sleep(1000);
+    return sender;
 }
 
 void ClickPage(uint window, double down)
@@ -377,6 +392,10 @@ List<string> StartBrowsers()
     {
         if (!File.Exists(path)) continue;
         var profile = Directory.CreateTempSubdirectory($"mousesar-{name}").FullName;
+        // No welcome in front of the page.
+        if (name == "firefox")
+            File.WriteAllLines(Path.Combine(profile, "user.js"), new[] { "browser.preonboarding.enabled", "browser.aboutwelcome.enabled" }.Select(p => $"user_pref(\"{p}\", false);")
+                .Concat(new[] { "termsofuse.bypassNotification", "datareporting.policy.dataSubmissionPolicyBypassNotification" }.Select(p => $"user_pref(\"{p}\", true);")));
         string[] options = name == "firefox"
             ? ["-no-remote", "-profile", profile, "-width", "560", "-height", "520", new Uri(html).ToString()]
             : [$"--app={new Uri(html)}", $"--user-data-dir={profile}", "--no-first-run", "--window-position=120,120", "--window-size=560,440"];
