@@ -43,6 +43,19 @@
 #   0x71 光标外观    手机端 → 电脑端，独立光标的样子，连接后和每次修改后发送。负载 = 3 字节边缘色 RGB + 3 字节发光色 RGB
 #                    + u8 发光强度（0~100）+ u8 标志（bit0 显示设备名标签）+ 可选的 u8 光标大小百分比（50~250，正好 100 时不发）。
 #                    填充色固定为黑色，协议里没有
+#   0x72 跟随光标    手机端 → 电脑端，投屏时用。负载 = u8（1 开、0 关）。开着时电脑端告诉手机它的光标在哪，手机让画面跟着光标走
+#   0x73 光标位置    电脑端 → 手机端，光标动了才发，每秒最多约 30 次。负载 = u16 x + u16 y，是正在投屏的显示器上的比例，同触屏输入
+#   0x80 剪贴板文字  双向，把文字放进对方的剪贴板。负载 = UTF-8 文字（长度由帧长决定）；放不下一帧的改用文件传
+#   0x81 取剪贴板    手机端 → 电脑端，负载为空。电脑端回剪贴板文字；剪贴板里是文件或图片时回文件邀请；什么都没有时回空的剪贴板文字
+#   0x82 剪贴板同步  手机端 → 电脑端。负载 = u8（1 开、0 关）。开着时电脑端剪贴板一有新文字就发给这台手机
+#   0x83 文件邀请    电脑端 → 手机端。负载 = u32 编号 + i64 字节数 + u16 文件名字节数 + UTF-8 文件名。手机端另开连接用 0x85 来取
+#   文件走单独的 TLS 连接，和控制连接互不耽误；手机端靠证书认出，不用握手，第一帧就是 0x84 或 0x85：
+#   0x84 发文件      手机端 → 电脑端。负载 = i64 字节数（-1 = 不知道）+ u16 文件名字节数 + UTF-8 文件名
+#   0x85 取文件      手机端 → 电脑端。负载 = u32 文件邀请的编号
+#   0x86 开始传      电脑端 → 手机端。负载为空。之后发送方发文件内容：若干块，每块 u32 字节数（1..1048576）+ 数据，最后 u32 0
+#   0x87 传不了      电脑端 → 手机端，代替 0x86 或 0x88。负载 = UTF-8 原因，给用户看
+#   0x88 收好了      接收方 → 发送方，文件已经完整存好。负载为空
+#   不认识的消息类型要忽略，不能断开：对方可能是新版本
 #
 # 视频连接：手机端为投屏另开一条 TLS 连接（同一端口），先发视频连接问候，之后只收电脑端的视频包，格式见 video-samples.txt。
 #
@@ -102,3 +115,19 @@ CursorAppearance edge=FFFFFF glow=3B82F6 glowStrength=70 showLabel=true | 00 09 
 CursorAppearance edge=FF5722 glow=000000 glowStrength=0 showLabel=false | 00 09 71 FF 57 22 00 00 00 00 00
 CursorAppearance edge=FFFFFF glow=1C94FF glowStrength=70 showLabel=true size=150 | 00 0A 71 FF FF FF 1C 94 FF 46 01 96
 CursorAppearance edge=FFFFFF glow=1C94FF glowStrength=70 showLabel=true size=250 | 00 0A 71 FF FF FF 1C 94 FF 46 01 FA
+FollowCursor on=true | 00 02 72 01
+FollowCursor on=false | 00 02 72 00
+CursorPosition x=0 y=65535 | 00 05 73 00 00 FF FF
+CursorPosition x=32768 y=1234 | 00 05 73 80 00 04 D2
+ClipboardText text=你好 | 00 07 80 E4 BD A0 E5 A5 BD
+ClipboardText text=https://example.com/a | 00 16 80 68 74 74 70 73 3A 2F 2F 65 78 61 6D 70 6C 65 2E 63 6F 6D 2F 61
+RequestClipboard | 00 01 81
+SetClipboardSync on=true | 00 02 82 01
+SetClipboardSync on=false | 00 02 82 00
+FileOffer id=7 size=1234567 name=报告.pdf | 00 19 83 00 00 00 07 00 00 00 00 00 12 D6 87 00 0A E6 8A A5 E5 91 8A 2E 70 64 66
+SendFile size=5000000000 name=video.mp4 | 00 14 84 00 00 00 01 2A 05 F2 00 00 09 76 69 64 65 6F 2E 6D 70 34
+SendFile size=-1 name=照片.jpg | 00 15 84 FF FF FF FF FF FF FF FF 00 0A E7 85 A7 E7 89 87 2E 6A 70 67
+FetchFile id=7 | 00 05 85 00 00 00 07
+FileAccepted | 00 01 86
+FileRefused reason=空间不够 | 00 0D 87 E7 A9 BA E9 97 B4 E4 B8 8D E5 A4 9F
+FileDone | 00 01 88

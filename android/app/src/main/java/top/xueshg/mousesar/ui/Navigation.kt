@@ -26,6 +26,7 @@ import top.xueshg.mousesar.shell.AppTab
  */
 enum class SubPage(val container: Boolean = false) {
     Touchpad, Cursor, Cast, Floating, Connection, Appearance, About,
+    Send(container = true),
     Popup(container = true),
     Pair(container = true),
 }

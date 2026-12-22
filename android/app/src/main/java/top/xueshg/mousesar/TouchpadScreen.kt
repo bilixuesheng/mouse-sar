@@ -106,14 +106,11 @@ private fun TouchpadHint() {
     val settings = AppSettings.get(LocalContext.current)
     val colors = MaterialTheme.colorScheme
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        val (title, color) = when (val s = state) {
-            is ConnectionManager.State.Connected -> s.pc.name to colors.onSurfaceVariant
-            is ConnectionManager.State.Reconnecting -> "正在重连 ${s.pc.name}…" to colors.error
-            else -> "未连接" to colors.onSurfaceVariant
+        if (state is ConnectionManager.State.Reconnecting) {
+            Text("正在重连…", style = MaterialTheme.typography.titleMedium, color = colors.error.copy(alpha = 0.7f))
         }
-        Text(title, style = MaterialTheme.typography.titleMedium, color = color.copy(alpha = 0.55f))
         Text(
-            (if (settings.independentCursor) "独立光标" else "接管光标") + "\n" + if (settings.tapDrag) "轻点左键 · 点两下按住拖动 · 双指滚动" else "轻点左键 · 双指滚动",
+            listOfNotNull("轻点 左键", "双指轻点 右键", "双指滑动 滚动", "点两下按住 拖动".takeIf { settings.tapDrag }).joinToString("\n"),
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant.copy(alpha = 0.45f),
             textAlign = TextAlign.Center,

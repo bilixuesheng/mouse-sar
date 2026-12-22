@@ -4,10 +4,10 @@
 
 ## 仓库结构与构建
 
-- `windows/`：电脑端。`MouseSar.slnx` = `src/MouseSar.Core`（net10.0，协议、会话核心、桌面端口和投屏端口接口、TLS 服务端、投屏的发送/监视/降级和码率自适应）+ `src/MouseSar.Platform`（不含 XAML 的 Windows 适配器：屏幕采集与 H.264 编码、触摸注入、独立光标的样式推断和渲染）+ `src/MouseSar.App`（WinUI 3，主窗口、托盘、真实桌面端口）+ `tests/MouseSar.Core.Tests`（xUnit，含记录器适配器）。在 `windows/` 下：`dotnet test`、`dotnet build`。
+- `windows/`：电脑端。`MouseSar.slnx` = `src/MouseSar.Core`（net10.0，协议、会话核心、桌面端口、投屏端口和互传端口接口、TLS 服务端、互传（`Transfer`）、投屏的发送/监视/降级和码率自适应）+ `src/MouseSar.Platform`（不含 XAML 的 Windows 适配器：屏幕采集与 H.264 编码、触摸注入、独立光标的样式推断和渲染、剪贴板）+ `src/MouseSar.App`（WinUI 3，主窗口、托盘、真实桌面端口）+ `tests/MouseSar.Core.Tests`（xUnit，含记录器适配器）。在 `windows/` 下：`dotnet test`、`dotnet build`。
   - 非 Windows 机器上：`dotnet test tests/MouseSar.Core.Tests` 和 `dotnet build src/MouseSar.Platform` 都能跑（Platform 开了 `EnableWindowsTargeting`）；App 的 XAML 只能在 Windows 上编译，改了 App 就看 CI 的 windows 任务。
-  - `tools/MouseSar.DevPc`：假电脑端（真实的服务端和会话核心，桌面操作只打印，投屏播放一个 H.264 文件），用来在任何系统上端到端试手机端；`tools/MouseSar.CastProbe` 和 `tools/MouseSar.CursorSheet` 在 CI 的 Windows 上跑，产物里有投屏录像和光标效果图。
-- `android/`：手机端。`:core`（纯 Kotlin/JVM：协议、手势识别器）+ `:app`（Compose）。在 `android/` 下：`./gradlew test assembleDebug`（需要 `local.properties` 写 `sdk.dir`，或设置 `ANDROID_HOME`）。
+  - `tools/MouseSar.DevPc`：假电脑端（真实的服务端和会话核心，桌面操作只打印，投屏播放一个 H.264 文件；数据目录里的 `clipboard.txt` 当剪贴板，放进 `outbox` 的文件会发给手机，收到的在 `received`），用来在任何系统上端到端试手机端；`tools/MouseSar.CastProbe` 和 `tools/MouseSar.CursorSheet` 在 CI 的 Windows 上跑，产物里有投屏录像和光标效果图；CastProbe 也检查剪贴板。
+- `android/`：手机端。`:core`（纯 Kotlin/JVM：协议、手势识别器、投屏画面位置、文件分块）+ `:app`（Compose）。在 `android/` 下：`./gradlew test assembleDebug`（需要 `local.properties` 写 `sdk.dir`，或设置 `ANDROID_HOME`）。
 - `protocol/`：两端测试都读的标准样例，改协议先改这里。`golden-samples.txt` 是控制连接的消息帧，`pairing-samples.txt` 是配对证明和二维码内容，`video-samples.txt` 是投屏视频连接的包。
 - CI：`.github/workflows/ci.yml` 每次推送都跑两端测试、编译 WinUI 电脑端和安卓 APK。
 - 版本号：只写在根目录 `VERSION`，两端和 CI 都读它；每次给用户新的安装包前都要加。发布的 tag 要和它一致。

@@ -19,7 +19,7 @@ namespace MouseSar.Platform.Cursors;
 internal sealed class CursorPainter : IDisposable
 {
     /// <summary>How far from the hotspot any style reaches, in drawing units.</summary>
-    private const float Reach = 1.6f;
+    private const float Reach = 1.75f;
 
     private readonly CursorCompositor _compositor = new();
     private Picture? _tile;
@@ -91,22 +91,12 @@ internal sealed class CursorPainter : IDisposable
         g.TranslateTransform(half, half);
         g.RotateTransform((float)v.Angle);
         g.ScaleTransform(unit * (float)v.Scale, unit * (float)v.Scale);
-        using var shape = CursorArt.Shape(v.Style, seconds);
-        using var badge = CursorArt.Badge(v.Style, seconds);
+        using var shape = CursorArt.Shape(v.Style);
         using var body = new SolidBrush(Color.FromArgb(255, 12, 12, 16));
         using var edge = new Pen(Rgb(v.EdgeRgb), CursorArt.EdgeWidth) { LineJoin = LineJoin.Round };
         g.FillPath(body, shape);
         g.DrawPath(edge, shape);
-        if (badge is not null)
-        {
-            g.FillPath(body, badge);
-            g.DrawPath(edge, badge);
-        }
-        if (CursorArt.Spinner(v.Style, seconds) is { } spinner)
-        {
-            using var arc = new Pen(Rgb(v.GlowRgb), 0.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawArc(arc, spinner.Ring, spinner.Start, 100);
-        }
+        CursorArt.DrawMarks(g, v.Style, Rgb(v.EdgeRgb), Rgb(v.GlowRgb), seconds);
         g.Flush(FlushIntention.Sync);
         return _tile;
     }

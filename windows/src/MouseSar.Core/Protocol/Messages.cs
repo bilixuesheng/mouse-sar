@@ -140,6 +140,46 @@ public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength
     public static readonly CursorAppearance Default = new(0xFFFFFF, 0x1C94FF, 70, true);
 }
 
+/// <summary>During 投屏: whether the 电脑端 should keep telling where this 手机端's cursor is, so the picture can go along with it.</summary>
+public sealed record FollowCursor(bool On) : Message;
+
+/// <summary>Where the 手机端's cursor (its 独立光标, or the system's) is on the cast display, as fractions 0..65535 like <see cref="TouchContact"/>.</summary>
+public sealed record CursorPosition(int X, int Y) : Message;
+
+/// <summary>剪贴板互传: puts this text on the other side's clipboard. Empty answers "there is nothing to send".</summary>
+public sealed record ClipboardText(string Text) : Message
+{
+    /// <summary>The most UTF-8 bytes one frame can hold; longer text travels as a file.</summary>
+    public const int MaxBytes = ushort.MaxValue - 1;
+}
+
+/// <summary>The 手机端 wants what is on the 电脑端's clipboard: text comes as <see cref="ClipboardText"/>, files and pictures as <see cref="FileOffer"/>.</summary>
+public sealed record RequestClipboard : Message;
+
+/// <summary>Whether the 电脑端 should send its clipboard text to this 手机端 whenever it changes.</summary>
+public sealed record SetClipboardSync(bool On) : Message;
+
+/// <summary>The 电脑端 has a file for the 手机端, which fetches it on a connection of its own with <see cref="FetchFile"/>.</summary>
+public sealed record FileOffer(int Id, long Size, string Name) : Message;
+
+/// <summary>First frame on a file connection: the 手机端 sends a file. <see cref="Size"/> is -1 when it does not know.</summary>
+public sealed record SendFile(long Size, string Name) : Message;
+
+/// <summary>First frame on a file connection: the 手机端 takes up a <see cref="FileOffer"/>.</summary>
+public sealed record FetchFile(int Id) : Message;
+
+/// <summary>The sending side may go on with the file's contents (see <see cref="FileChunks"/>).</summary>
+public sealed record FileAccepted : Message;
+
+/// <summary>The file cannot be sent or stored; the reason is for the user.</summary>
+public sealed record FileRefused(string Reason) : Message;
+
+/// <summary>The receiving side has the whole file safely stored.</summary>
+public sealed record FileDone : Message;
+
+/// <summary>A type this version does not know, from a newer one: to be ignored.</summary>
+public sealed record UnknownMessage(byte Type) : Message;
+
 public enum DisconnectReason : byte
 {
     /// <summary>The user disconnected this one 手机端 from the main window.</summary>

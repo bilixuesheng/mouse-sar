@@ -95,6 +95,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 
     public bool Has(int deviceId) => _cursors.ContainsKey(deviceId);
 
+    /// <summary>Where the device's cursor really is (not where it is drawn mid-animation); null when it has none.</summary>
+    public (double X, double Y)? Position(int deviceId) => _cursors.TryGetValue(deviceId, out var cursor) ? (cursor.X, cursor.Y) : null;
+
     /// <summary>Gives the device a cursor, starting where the system cursor is.</summary>
     public void Add(int deviceId, string name, CursorAppearance appearance)
     {

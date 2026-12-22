@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Downloaded update APKs (UpdateSection) are handed to the system installer through this FileProvider. -->
+<!--
+    Downloaded update APKs (UpdateSection) are handed to the system installer through this FileProvider, and on Android 9
+    received files (PhoneFiles) to the app that opens them.
+-->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <external-path name="downloads" path="Download/Mouse SAR/" />
+    <external-files-path name="received" path="Download/" />
+    <files-path name="received_inside" path="received/" />
 </paths>

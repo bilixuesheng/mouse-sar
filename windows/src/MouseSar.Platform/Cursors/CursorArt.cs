@@ -19,8 +19,11 @@ internal static class CursorArt
     /// <summary>One drawing unit; the arrow is 1 unit tall. Callers scale it to the display's DPI.</summary>
     public const float Unit = 22f;
 
-    /// <summary>The shapes for a style, hotspot at (0, 0), in drawing units. Extra marks (spinner, "?") come separately.</summary>
-    public static GraphicsPath Shape(CursorStyle style, double seconds)
+    /// <summary>The badge beside the arrow (busy, help, a place, a person): a disc of its own, so its mark reads at any size.</summary>
+    private const double BadgeAt = 0.92, BadgeRadius = 0.3;
+
+    /// <summary>The shapes for a style, hotspot at (0, 0), in drawing units; filled black with an edge. <see cref="DrawMarks"/> goes on top.</summary>
+    public static GraphicsPath Shape(CursorStyle style)
     {
         var path = new GraphicsPath();
         switch (style)
@@ -30,14 +33,12 @@ internal static class CursorArt
                     -0.25, 0.58, -0.25, 0.41, -Stem, 0.41, -Stem, -0.41, -0.25, -0.41));
                 break;
             case CursorStyle.Hand:
-                // Index finger pointing up from a rounded palm; hotspot at the fingertip.
-                path.AddPath(Rounded(-0.07, 0, 0.14, 0.55, 0.07), false);
-                path.AddPath(Rounded(-0.22, 0.4, 0.5, 0.5, 0.14), false);
-                path.CloseAllFigures();
+                // A hand with its index finger up and its thumb out; hotspot at the fingertip.
+                path.AddPath(RoundedPolygon(Hand, HandRadii), false);
                 break;
             case CursorStyle.Wait:
-                path.AddEllipse(R(-0.36, -0.36, 0.72, 0.72));
-                path.AddEllipse(R(-0.22, -0.22, 0.44, 0.44));
+                path.AddEllipse(Disc(0, 0, 0.42));
+                path.AddEllipse(Disc(0, 0, 0.17));
                 break;
             case CursorStyle.Cross:
                 path.AddPolygon(Pts(-Stem, -0.5, Stem, -0.5, Stem, -Stem, 0.5, -Stem, 0.5, Stem, Stem, Stem, Stem, 0.5,
@@ -59,59 +60,92 @@ internal static class CursorArt
                 path.AddPolygon(DoubleArrow(135));
                 break;
             case CursorStyle.SizeAll:
-                path.AddPolygon(DoubleArrow(0));
-                path.AddPolygon(DoubleArrow(90));
-                path.FillMode = FillMode.Winding;
+                PointF[] arm = Pts(0, -0.62, 0.25, -0.36, Stem, -0.36, Stem, -Stem, 0.36, -Stem, 0.36, -0.25);
+                path.AddPolygon([.. Enumerable.Range(0, 4).SelectMany(quarter => arm.Select(p => Turned(p, quarter * 90)))]);
                 break;
             case CursorStyle.No:
-                path.AddEllipse(R(-0.36, -0.36, 0.72, 0.72));
-                path.AddEllipse(R(-0.24, -0.24, 0.48, 0.48));
-                path.AddPolygon(Pts(-0.2, -0.27, -0.27, -0.2, 0.2, 0.27, 0.27, 0.2));
-                path.FillMode = FillMode.Alternate;
+                // A disc with two half discs cut out, which leaves the ring and its bar.
+                path.AddEllipse(Disc(0, 0, 0.46));
+                var bar = (float)(Math.Asin(Stem / 0.25) * 180 / Math.PI);
+                foreach (var side in new[] { 45, 225 })
+                {
+                    path.AddArc(Disc(0, 0, 0.25), side + bar, 180 - 2 * bar);
+                    path.CloseFigure();
+                }
                 break;
             default:
                 // Arrow (also the base of AppStarting, Help, Pin and Person): a tailless dart with rounded corners.
                 path.AddPath(RoundedPolygon(Dart, DartRadii), false);
+                if (style is CursorStyle.AppStarting or CursorStyle.Help or CursorStyle.Pin or CursorStyle.Person)
+                    path.AddEllipse(Disc(BadgeAt, BadgeAt, BadgeRadius));
                 break;
         }
         return path;
     }
 
-    /// <summary>Small companions drawn beside the arrow: a spinner, a question mark, a pin, a person.</summary>
-    public static GraphicsPath? Badge(CursorStyle style, double seconds)
+    /// <summary>What lies on the black: the hand's fingers, the mark in a badge, and the arc that turns while something is busy.</summary>
+    public static void DrawMarks(Graphics g, CursorStyle style, Color edge, Color glow, double seconds)
     {
-        var path = new GraphicsPath();
+        const double x = BadgeAt, y = BadgeAt;
+        using var brush = new SolidBrush(edge);
         switch (style)
         {
+            case CursorStyle.Hand:
+                Line(g, edge, 0.05, Pts(0.17, 0.6, 0.17, 0.74));
+                Line(g, edge, 0.05, Pts(0.37, 0.62, 0.37, 0.76));
+                break;
+            case CursorStyle.Wait:
+                Arc(g, glow, 0.09, Disc(0, 0, 0.295), seconds * 360 % 360, 100);
+                break;
             case CursorStyle.AppStarting:
-            {
-                var angle = (float)(seconds * 360 % 360);
-                path.AddArc(R(0.55, 0.55, 0.38, 0.38), angle, 270);
-                path.AddArc(R(0.62, 0.62, 0.24, 0.24), angle + 270, -270);
-                path.CloseFigure();
-                return path;
-            }
+                Arc(g, glow, 0.075, Disc(x, y, 0.15), seconds * 360 % 360, 250);
+                break;
             case CursorStyle.Help:
-                path.AddString("?", FontFamily.GenericSansSerif, (int)FontStyle.Bold, 0.7f, new PointF(0.5f, 0.35f), StringFormat.GenericDefault);
-                return path;
+                using (var hook = new GraphicsPath())
+                using (var pen = RoundPen(edge, 0.062))
+                {
+                    hook.AddArc(Disc(x, y - 0.075, 0.085), 180, 270);
+                    hook.AddLine((float)x, (float)y + 0.01f, (float)x, (float)y + 0.055f);
+                    g.DrawPath(pen, hook);
+                }
+                g.FillEllipse(brush, Disc(x, y + 0.15, 0.038));
+                break;
             case CursorStyle.Pin:
-                path.AddEllipse(R(0.58, 0.5, 0.3, 0.3));
-                path.AddPolygon(Pts(0.6, 0.7, 0.86, 0.7, 0.73, 0.98));
-                path.FillMode = FillMode.Winding;
-                return path;
+                using (var pin = new GraphicsPath())
+                {
+                    pin.AddArc(Disc(x, y - 0.06, 0.12), 160, 220);
+                    pin.AddLine((float)x, (float)y + 0.19f, (float)x, (float)y + 0.19f);
+                    pin.CloseFigure();
+                    pin.AddEllipse(Disc(x, y - 0.06, 0.045));
+                    g.FillPath(brush, pin);
+                }
+                break;
             case CursorStyle.Person:
-                path.AddEllipse(R(0.63, 0.48, 0.2, 0.2));
-                path.AddPath(Rounded(0.55, 0.7, 0.36, 0.26, 0.1), false);
-                return path;
-            default:
-                path.Dispose();
-                return null;
+                g.FillEllipse(brush, Disc(x, y - 0.08, 0.075));
+                g.FillPie(brush, (float)x - 0.14f, (float)y + 0.02f, 0.28f, 0.26f, 180, 180);
+                break;
         }
     }
 
-    /// <summary>The Wait spinner's moving arc, drawn in the glow colour on top of the ring.</summary>
-    public static (RectangleF Ring, float Start)? Spinner(CursorStyle style, double seconds) =>
-        style == CursorStyle.Wait ? (R(-0.29, -0.29, 0.58, 0.58), (float)(seconds * 360 % 360)) : null;
+    private static Pen RoundPen(Color color, double width) =>
+        new(color, (float)width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+
+    private static void Line(Graphics g, Color color, double width, PointF[] points)
+    {
+        using var pen = RoundPen(color, width);
+        g.DrawLines(pen, points);
+    }
+
+    private static void Arc(Graphics g, Color color, double width, RectangleF circle, double start, float sweep)
+    {
+        using var pen = RoundPen(color, width);
+        g.DrawArc(pen, circle, (float)start, sweep);
+    }
+
+    private static readonly PointF[] Hand = Pts(-0.115, -0.06, 0.115, -0.06, 0.115, 0.36, 0.36, 0.4, 0.6, 0.47, 0.66, 0.62, 0.6, 0.98,
+        0.5, 1.16, -0.1, 1.16, -0.22, 0.98, -0.5, 0.66, -0.36, 0.52, -0.115, 0.7);
+
+    private static readonly float[] HandRadii = [0.112f, 0.112f, 0.03f, 0.05f, 0.12f, 0.09f, 0.12f, 0.09f, 0.09f, 0.14f, 0.1f, 0.09f, 0.03f];
 
     /// <summary>
     /// The 独立光标 arrow: the shape the user picked (black fill, thick white edge, a soft concave notch), turned to
@@ -179,21 +213,16 @@ internal static class CursorArt
     {
         PointF[] arrow = Pts(-0.56, 0, -0.26, -0.27, -0.26, -Stem, 0.26, -Stem, 0.26, -0.27, 0.56, 0, 0.26, 0.27, 0.26, Stem,
             -0.26, Stem, -0.26, 0.27);
-        var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
-        return [.. arrow.Select(p => new PointF((float)(p.X * cos - p.Y * sin), (float)(p.X * sin + p.Y * cos)))];
+        return [.. arrow.Select(p => Turned(p, degrees))];
     }
 
-    private static GraphicsPath Rounded(double x, double y, double w, double h, double r)
+    private static PointF Turned(PointF p, double degrees)
     {
-        var path = new GraphicsPath();
-        var d = (float)(r * 2);
-        path.AddArc((float)x, (float)y, d, d, 180, 90);
-        path.AddArc((float)(x + w) - d, (float)y, d, d, 270, 90);
-        path.AddArc((float)(x + w) - d, (float)(y + h) - d, d, d, 0, 90);
-        path.AddArc((float)x, (float)(y + h) - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
+        var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
+        return new((float)(p.X * cos - p.Y * sin), (float)(p.X * sin + p.Y * cos));
     }
+
+    private static RectangleF Disc(double x, double y, double radius) => R(x - radius, y - radius, 2 * radius, 2 * radius);
 
     private static RectangleF R(double x, double y, double w, double h) => new((float)x, (float)y, (float)w, (float)h);
 

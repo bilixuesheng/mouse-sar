@@ -135,6 +135,43 @@ public class CastTests
         Assert.IsType<CastStopped>(replies[^1]);
     }
 
+    [Fact]
+    public void A_phone_that_follows_its_cursor_hears_where_it_is_on_the_cast_display()
+    {
+        var device = Connect();
+        device.Receive(new StartCast(1, 0, 0, 60)); // starts at x = 2560, 1920x1080
+        _desktop.SystemCursor = (2560 + 1919, 540);
+        _session.ReportCursors(); // did not ask
+        device.Receive(new FollowCursor(true));
+        _replies.Clear();
+
+        _session.ReportCursors();
+        _session.ReportCursors(); // has not moved
+        _desktop.SystemCursor = (100, 0); // on the other display
+        _session.ReportCursors();
+        device.Receive(new FollowCursor(false));
+        _desktop.SystemCursor = (3000, 0);
+        _session.ReportCursors();
+
+        Assert.Equal([new CursorPosition(65535, 32798), new CursorPosition(0, 0)], _replies);
+    }
+
+    [Fact]
+    public void With_an_independent_cursor_that_is_the_one_the_picture_follows()
+    {
+        var device = Connect();
+        device.Receive(new StartCast(0, 0, 0, 60));
+        device.Receive(new SetCursorMode(CursorMode.Independent)); // starts at the system cursor: 100, 100
+        device.Receive(new FollowCursor(true));
+        _replies.Clear();
+
+        device.Receive(new RelativeMove(-100, -100));
+        _desktop.SystemCursor = (900, 900);
+        _session.ReportCursors();
+
+        Assert.Equal([new CursorPosition(0, 0)], _replies);
+    }
+
     private static TouchContact C(int id, TouchPhase phase, int x, int y) => new(id, phase, x, y);
 
     [Fact]

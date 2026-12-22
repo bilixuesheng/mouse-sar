@@ -19,6 +19,8 @@
     <!-- 后台保持连接: a foreground service for the connection to the PC, and the question to leave it out of battery optimization. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 文件互传 on Android 9: later versions let every app add files to 下载. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -31,10 +33,18 @@
             android:exported="true"
             android:theme="@style/Theme.MouseSar.Splash"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 分享到 Mouse SAR: files go to the PC, text onto its clipboard. -->
+            <intent-filter android:label="发到电脑">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
         <!-- QR scanner: follow the phone's rotation instead of the library's fixed landscape. -->

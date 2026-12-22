@@ -2,9 +2,19 @@ package top.xueshg.mousesar.cast
 
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
-import android.view.Surface
+import android.os.SystemClock
+import android.view.Surface as VideoSurface
 import android.view.TextureView
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,19 +22,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,14 +57,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -51,32 +84,59 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import top.xueshg.mousesar.TouchpadArea
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.cast.PictureTransform
 import top.xueshg.mousesar.core.protocol.CastStarted
 import top.xueshg.mousesar.core.protocol.CastStopped
+import top.xueshg.mousesar.core.protocol.CursorPosition
 import top.xueshg.mousesar.core.protocol.DisplayInfo
 import top.xueshg.mousesar.core.protocol.DisplayList
+import top.xueshg.mousesar.core.protocol.FollowCursor
 import top.xueshg.mousesar.core.protocol.RequestDisplays
 import top.xueshg.mousesar.core.protocol.StartCast
 import top.xueshg.mousesar.core.protocol.StopCast
+import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.settings.CAST_BITRATES
 import top.xueshg.mousesar.settings.CAST_HEIGHTS
 import top.xueshg.mousesar.settings.CAST_RATES
+import top.xueshg.mousesar.ui.EmphasizedDecelerate
+import top.xueshg.mousesar.ui.MouseSarIcons
+import top.xueshg.mousesar.ui.buzz
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
 
-/** 输入方式 in 投屏模式. */
-enum class CastInput(val label: String) { Touchpad("触控板输入"), Touchscreen("触屏输入"), Keyboard("键盘输入") }
+/** 输入方式 in 投屏模式: what a finger on the picture does. 键盘输入 is a panel that opens beside either. */
+enum class CastInput(val label: String, val icon: ImageVector) {
+    Touchpad("触控板", MouseSarIcons.Touchpad),
+    Touchscreen("触屏", MouseSarIcons.Touch),
+}
+
+private val ToolSize = 52.dp
+
+/** How long the picture stays put after a finger lifted in 触屏输入, before it follows the cursor again. */
+private const val SETTLE_MILLIS = 400L
+
+/** Time constant of the picture's glide towards the cursor. */
+private const val GLIDE_MILLIS = 110f
 
 /**
- * 投屏模式: the 电脑端 display, live, filling the screen. The chosen 输入方式 sits on top of it; with 缩放画面 on,
- * two fingers zoom and move the picture instead (that never reaches the 电脑端). 画面设置 picks the display,
- * resolution and bitrate.
+ * 投屏模式: the 电脑端 display, live. The toolbar chooses what fingers on the picture do (触控板 or 触屏), opens the
+ * keyboard panel below the picture, zooms, hides everything else ([full]) and leads to 画面设置 (display, resolution
+ * and bitrate).
+ *
+ * The keyboard leaves less height, so the picture then fills what is left and keeps this phone's cursor (the 独立光标,
+ * or the system's) in the middle; with the 触控板 it does the same when zoomed in. [sideways] puts the toolbar at the
+ * right edge, so it costs no height.
  */
 @Composable
-fun CastScreen(contentPadding: PaddingValues) {
+fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, onFull: (Boolean) -> Unit) {
     val context = LocalContext.current
     val settings = AppSettings.get(context)
     val scope = rememberCoroutineScope()
@@ -85,10 +145,13 @@ fun CastScreen(contentPadding: PaddingValues) {
     var started by remember { mutableStateOf<CastStarted?>(null) }
     /** Why there is no cast, as the 电脑端 or this page sees it; the player's own state is separate. */
     var refused by remember { mutableStateOf<String?>(null) }
-    var input by remember { mutableStateOf(CastInput.Touchpad) }
+    var input by rememberSaveable { mutableStateOf(CastInput.Touchpad) }
+    var keyboard by rememberSaveable { mutableStateOf(false) }
     var zoomMode by remember { mutableStateOf(false) }
-    var transform by remember { mutableStateOf(PictureTransform()) }
-    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    /** What the user zoomed to, or the picture has glided to; what shows is [shown]. */
+    var chosen by remember { mutableStateOf(PictureTransform()) }
+    var cursor by remember { mutableStateOf<CursorPosition?>(null) }
+    var touching by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val player = remember { CastPlayer(scope) }
     val videoSize = player.videoSize
@@ -119,6 +182,7 @@ fun CastScreen(contentPadding: PaddingValues) {
                         player.want()
                     }
                     is CastStopped -> refused = message.reason
+                    is CursorPosition -> cursor = message
                     else -> Unit
                 }
             }
@@ -132,61 +196,133 @@ fun CastScreen(contentPadding: PaddingValues) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { viewSize = it }) {
+    val following = !zoomMode && (keyboard || (input == CastInput.Touchpad && chosen.scale > 1f))
+    LaunchedEffect(following, connected?.connection) { if (following) ConnectionManager.send(listOf(FollowCursor(true))) }
+    LaunchedEffect(following, keyboard) {
+        if (!following) return@LaunchedEffect
+        var liftedAt = 0L
+        var lastFrame = 0L
+        snapshotFlow { cursor to touching }.drop(if (keyboard) 0 else 1).collectLatest { (to, held) ->
+            if (held) {
+                // The picture must not slide away from under the fingers.
+                liftedAt = Long.MAX_VALUE
+                return@collectLatest
+            }
+            if (liftedAt == Long.MAX_VALUE) liftedAt = SystemClock.uptimeMillis()
+            delay(liftedAt + SETTLE_MILLIS - SystemClock.uptimeMillis())
+            val x = (to ?: return@collectLatest).x / 65535f
+            val y = to.y / 65535f
+            while (abs(chosen.focusX - x) + abs(chosen.focusY - y) > 0.0003f) {
+                withFrameMillis { now ->
+                    val step = 1 - exp(-(now - lastFrame).coerceIn(1, 34) / GLIDE_MILLIS)
+                    lastFrame = now
+                    chosen = chosen.copy(focusX = chosen.focusX + (x - chosen.focusX) * step, focusY = chosen.focusY + (y - chosen.focusY) * step)
+                }
+            }
+        }
+    }
+    BackHandler(full) { onFull(false) }
+    BackHandler(keyboard) { keyboard = false }
+
+    // Where the picture may be: what the toolbar and the keyboard panel leave.
+    var page by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var room by remember { mutableStateOf(Rect.Zero) }
+    val filled by animateFloatAsState(if (keyboard) 1f else 0f, tween(300, easing = EmphasizedDecelerate), label = "fill")
+    val shown: () -> PictureTransform = {
+        val video = player.videoSize
+        if (video == null || room.isEmpty || filled == 0f) chosen
+        else {
+            val cover = PictureTransform.coverScale(room.width, room.height, video.width.toFloat(), video.height.toFloat())
+            chosen.copy(scale = max(chosen.scale, 1 + (cover - 1) * filled))
+        }
+    }
+
+    val tools: @Composable () -> Unit = {
+        CastInput.entries.forEach { method ->
+            Tool(method.icon, method.label, selected = input == method && !zoomMode) { input = method; zoomMode = false }
+        }
+        Tool(MouseSarIcons.Keyboard, "键盘", selected = keyboard) { keyboard = !keyboard }
+        Tool(MouseSarIcons.Zoom, "缩放", selected = zoomMode) { zoomMode = !zoomMode }
+        Tool(MouseSarIcons.Fullscreen, "全屏", selected = false) { onFull(true) }
+        Tool(MouseSarIcons.Settings, "画面", selected = false) { showSettings = true }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { page = it }) {
         AndroidView(
             factory = { ctx -> TextureView(ctx).apply { surfaceTextureListener = player.surfaceListener } },
-            update = { view -> view.setTransform(pictureMatrix(transform, viewSize, videoSize)) },
+            update = { view -> view.setTransform(pictureMatrix(shown(), room, page?.size, videoSize)) },
             modifier = Modifier.fillMaxSize(),
         )
 
-        val video = videoSize
-        when {
-            zoomMode && video != null -> Box(
-                Modifier.fillMaxSize().pointerInput(video, viewSize) {
-                    detectTransformGestures { centroid, pan, zoom, _ ->
-                        transform = transform.gesture(
-                            centroid.x, centroid.y, zoom, pan.x, pan.y,
-                            viewSize.width.toFloat(), viewSize.height.toFloat(), video.width.toFloat(), video.height.toFloat(),
+        val picture = @Composable { modifier: Modifier ->
+            Box(modifier.onGloballyPositioned { here -> page?.takeIf { it.isAttached }?.let { room = it.localBoundingBoxOf(here, clipBounds = false) } }) {
+                val video = videoSize
+                when {
+                    zoomMode && video != null -> Box(
+                        Modifier.fillMaxSize().pointerInput(video) {
+                            detectTransformGestures { centroid, pan, zoom, _ ->
+                                chosen = shown().gesture(
+                                    centroid.x, centroid.y, zoom, pan.x, pan.y, room.width, room.height, video.width.toFloat(), video.height.toFloat(),
+                                )
+                            }
+                        },
+                    )
+                    input == CastInput.Touchpad -> TouchpadArea(ConnectionManager::send, Modifier.fillMaxSize())
+                    else -> started?.let {
+                        TouchscreenInput(
+                            it.displayId,
+                            pictureRect = {
+                                player.videoSize?.takeIf { !room.isEmpty }?.let { size ->
+                                    shown().pictureRect(room.width, room.height, size.width.toFloat(), size.height.toFloat())
+                                }
+                            },
+                            onTouching = { down -> touching = down },
+                            Modifier.fillMaxSize(),
                         )
                     }
-                },
-            )
-            input == CastInput.Touchpad -> TouchpadArea(ConnectionManager::send, Modifier.fillMaxSize())
-            else -> CastInputOverlay(input, transform, viewSize, video, started, contentPadding)
-        }
-
-        (refused ?: player.state.describe())?.let { text ->
-            val over = refused != null || player.state is VideoState.Ended
-            Column(
-                Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (!over) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-                Text(text, color = Color.White, textAlign = TextAlign.Center)
-                if (over) Button(onClick = { ConnectionManager.send(listOf(RequestDisplays)); player.stop(); started = null }) { Text("重试") }
+                }
+                (refused ?: player.state.describe())?.let { text ->
+                    CastMessage(text, over = refused != null || player.state is VideoState.Ended, Modifier.align(Alignment.Center)) {
+                        ConnectionManager.send(listOf(RequestDisplays))
+                        player.stop()
+                        started = null
+                    }
+                }
+                if (chosen.scale > 1f) {
+                    PictureButton(Modifier.align(Alignment.BottomCenter).padding(8.dp), "还原画面大小", { chosen = PictureTransform() }) {
+                        Text("%.1f 倍 · 还原".format(chosen.scale), Modifier.padding(horizontal = 14.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                if (full) {
+                    Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PictureButton(Modifier, "退出全屏", { onFull(false) }) { Icon(MouseSarIcons.ExitFullscreen, null, tint = Color.White) }
+                        PictureButton(Modifier, if (keyboard) "收起键盘" else "键盘", { keyboard = !keyboard }) { Icon(MouseSarIcons.Keyboard, null, tint = Color.White) }
+                    }
+                }
             }
         }
+        val panel = @Composable { modifier: Modifier ->
+            AnimatedVisibility(
+                keyboard,
+                enter = expandVertically(tween(300, easing = EmphasizedDecelerate), Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(tween(200), Alignment.Top) + fadeOut(),
+            ) { KeyboardPanel(sideways, onClose = { keyboard = false }, modifier) }
+        }
 
-        val direction = LocalLayoutDirection.current
-        // The cast page's own toolbar: a translucent strip across the top of the picture.
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .padding(start = contentPadding.calculateStartPadding(direction) + 12.dp, top = contentPadding.calculateTopPadding() + 6.dp, end = 12.dp, bottom = 6.dp)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            CastInput.entries.forEach { method ->
-                FilterChip(selected = input == method && !zoomMode, onClick = { input = method; zoomMode = false }, label = { Text(method.label) })
+        if (sideways) {
+            Row(Modifier.fillMaxSize().padding(contentPadding)) {
+                Column(Modifier.weight(1f)) {
+                    picture(Modifier.weight(1f).fillMaxWidth())
+                    panel(Modifier.fillMaxHeight(0.62f))
+                }
+                if (!full) Column(Modifier.width(ToolSize + 8.dp).fillMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) { tools() }
             }
-            FilterChip(selected = zoomMode, onClick = { zoomMode = !zoomMode }, label = { Text("缩放画面") })
-            if (transform.scale > 1f) {
-                FilterChip(selected = false, onClick = { transform = PictureTransform() }, label = { Text("还原") })
+        } else {
+            Column(Modifier.fillMaxSize().padding(contentPadding)) {
+                if (!full) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceEvenly) { tools() }
+                picture(Modifier.weight(1f).fillMaxWidth())
+                panel(Modifier.height(300.dp))
             }
-            FilterChip(selected = false, onClick = { showSettings = true }, label = { Text("画面设置") })
         }
     }
 
@@ -200,13 +336,71 @@ fun CastScreen(contentPadding: PaddingValues) {
     }
 }
 
-/** Places the video in the TextureView: fitted, then zoomed and moved by [transform]. */
-private fun pictureMatrix(transform: PictureTransform, view: IntSize, video: IntSize?): Matrix {
+/** A toolbar button: an icon with its name below, so nobody has to guess. */
+@Composable
+private fun Tool(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val view = LocalView.current
+    val color = if (selected) colors.onPrimaryContainer else colors.onSurface
+    Column(
+        Modifier
+            .size(ToolSize)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .clickable(role = Role.Button) { view.buzz(); onClick() }
+            .semantics { this.selected = selected },
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = color)
+        Text(label, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}
+
+/** A small see-through button on the picture itself. */
+@Composable
+private fun PictureButton(modifier: Modifier, description: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** In place of the picture: what it is waiting for, or why there is none and a way to try again. */
+@Composable
+private fun CastMessage(text: String, over: Boolean, modifier: Modifier, onRetry: () -> Unit) {
+    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!over) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+        Text(text, color = Color.White, textAlign = TextAlign.Center)
+        if (over) Button(onClick = onRetry) { Text("重试") }
+    }
+}
+
+/**
+ * 键盘输入: the 键盘模式 input below the picture, with a button to close it. Upright it shows the text box and function
+ * keys, [sideways] the full PC keyboard. With the phone's input method open only the text box is left, and the panel
+ * shrinks to it ([modifier] sizes it otherwise).
+ */
+@Composable
+private fun KeyboardPanel(sideways: Boolean, onClose: () -> Unit, modifier: Modifier) {
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // A Surface keeps touches on the panel from reaching what is behind it.
+    Surface(
+        (if (typing) Modifier else modifier).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        KeyboardScreen(ConnectionManager::send, Modifier.padding(8.dp), fitHeight = true, fullKeyboard = sideways, onClose = onClose)
+    }
+}
+
+/** Places the video, which fills the TextureView on its own, in the [room] there is for it. */
+private fun pictureMatrix(transform: PictureTransform, room: Rect, view: IntSize?, video: IntSize?): Matrix {
     val matrix = Matrix()
-    if (video == null || view.width == 0 || view.height == 0) return matrix
-    val rect = transform.pictureRect(view.width.toFloat(), view.height.toFloat(), video.width.toFloat(), video.height.toFloat())
+    if (video == null || view == null || view.width == 0 || view.height == 0 || room.isEmpty) return matrix
+    val rect = transform.pictureRect(room.width, room.height, video.width.toFloat(), video.height.toFloat())
     matrix.setScale(rect[2] / view.width, rect[3] / view.height)
-    matrix.postTranslate(rect[0], rect[1])
+    matrix.postTranslate(room.left + rect[0], room.top + rect[1])
     return matrix
 }
 
@@ -221,13 +415,13 @@ private class CastPlayer(private val scope: CoroutineScope) {
         private set
     var state by mutableStateOf<VideoState>(VideoState.Connecting)
         private set
-    private var surface: Surface? = null
+    private var surface: VideoSurface? = null
     private var stream: VideoStream? = null
     private var wanted = false
 
     val surfaceListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-            surface = Surface(texture)
+            surface = VideoSurface(texture)
             update()
         }
 
@@ -307,7 +501,7 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
         onDismissRequest = onDismiss,
         title = { Text("画面设置") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("显示器", style = MaterialTheme.typography.titleSmall)
                 displays.forEach { d ->
                     val selected = display == d.id || (display !in displays.map { it.id } && d.primary)

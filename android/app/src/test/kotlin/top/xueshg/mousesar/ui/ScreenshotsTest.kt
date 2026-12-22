@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -30,6 +33,8 @@ import org.junit.Rule
 import org.junit.Test
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.PopupComposePage
+import top.xueshg.mousesar.cast.CastScreen
+import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.home.PairPage
 import top.xueshg.mousesar.home.PairTarget
@@ -40,7 +45,12 @@ import top.xueshg.mousesar.settings.CursorSettings
 import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.settings.TouchpadSettings
 import top.xueshg.mousesar.shell.AppTab
+import top.xueshg.mousesar.shell.CursorMode
 import top.xueshg.mousesar.shell.visibleTabs
+import top.xueshg.mousesar.transfer.SendPage
+import top.xueshg.mousesar.transfer.Transfer
+import top.xueshg.mousesar.transfer.TransferRow
+import top.xueshg.mousesar.transfer.TransferState
 
 /**
  * Renders the main pages on the JVM (Paparazzi) to look at the layout without a phone. Run
@@ -63,9 +73,9 @@ class ScreenshotsTest {
     }
 
     @Composable
-    private fun Frame(tab: AppTab, tabs: List<AppTab>, sideways: Boolean = false, content: @Composable () -> Unit) {
+    private fun Frame(tab: AppTab, tabs: List<AppTab>, sideways: Boolean = false, dark: Boolean = false, content: @Composable () -> Unit) {
         Registry {
-            MouseSarTheme {
+            MouseSarTheme(dark) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                     content()
                     LiquidNavBar(
@@ -80,7 +90,7 @@ class ScreenshotsTest {
     }
 
     @Composable
-    private fun Page(content: @Composable () -> Unit) = Registry { MouseSarTheme(content = content) }
+    private fun Page(dark: Boolean = false, content: @Composable () -> Unit) = Registry { MouseSarTheme(dark, content) }
 
     @Test
     fun home() = paparazzi.snapshot { Frame(AppTab.Home, listOf(AppTab.Home, AppTab.Settings)) { HomePage(page) {} } }
@@ -140,18 +150,67 @@ class ScreenshotsTest {
     @Test
     fun touchpad() = paparazzi.snapshot {
         Frame(AppTab.Touchpad, visibleTabs(connected = true)) {
-            TouchpadScreen({}, Modifier.fillMaxSize().padding(page).padding(horizontal = 14.dp, vertical = 8.dp))
+            Column(Modifier.padding(page).padding(horizontal = 14.dp)) {
+                ControlHeader("DESKTOP-7Q2", there = true, CursorMode.Independent, {}, {})
+                TouchpadScreen({}, Modifier.fillMaxSize().padding(vertical = 8.dp))
+            }
         }
     }
 
-    /** With the input method open, everything has to fit into the upper half of the screen. */
     @Test
-    fun keyboardWithInputMethodOpen() = paparazzi.snapshot {
+    fun keyboard() = paparazzi.snapshot {
         Frame(AppTab.Keyboard, visibleTabs(connected = true)) {
-            KeyboardScreen(
-                {}, Modifier.fillMaxSize().padding(top = 32.dp, bottom = 380.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-                fullKeyboard = false,
-            )
+            Column(Modifier.padding(page).padding(horizontal = 14.dp)) {
+                ControlHeader("书房里那台名字特别特别长的电脑", there = false, CursorMode.Takeover, {}, {})
+                KeyboardScreen({}, Modifier.fillMaxSize().padding(vertical = 8.dp), fullKeyboard = false)
+            }
+        }
+    }
+
+    @Test
+    fun cast() = paparazzi.snapshot {
+        Frame(AppTab.Cast, visibleTabs(connected = true), dark = true) { CastScreen(page, sideways = false, full = false) {} }
+    }
+
+    @Test
+    fun castSideways() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_6.copy(orientation = ScreenOrientation.LANDSCAPE))
+        paparazzi.snapshot {
+            Frame(AppTab.Cast, visibleTabs(connected = true), sideways = true, dark = true) {
+                CastScreen(PaddingValues(start = 118.dp, end = 14.dp), sideways = true, full = false) {}
+            }
+        }
+    }
+
+    @Test
+    fun send() = paparazzi.snapshot { Page { SendPage({}) {} } }
+
+    @Test
+    fun transfers() {
+        val pc = PairedPc("f", "电脑", "10.0.0.2", 47831)
+        val files = listOf(
+            Transfer(1, pc, "IMG_20261222_103015.jpg", 3_400_000, false, TransferState.Running, 1_200_000),
+            Transfer(2, pc, "一个名字非常非常长所以中间要省略的文件最终版（3）.docx", 18_000, true, TransferState.Done),
+            Transfer(3, pc, "会议录像.mp4", 734_003_200, false, TransferState.Failed, problem = "电脑磁盘空间不够"),
+            Transfer(4, pc, "截图.png", 220_000, true, TransferState.Waiting),
+        )
+        paparazzi.snapshot { Page { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(16.dp)) { SettingGroup("文件") { files.forEach { TransferRow(it) } } } } }
+    }
+
+    /** 投屏 with its keyboard panel, upright (function keys) and sideways (the whole keyboard). */
+    @Test
+    fun castKeyboard() = paparazzi.snapshot { Page(dark = true) { Panel(Modifier.height(300.dp), full = false) } }
+
+    @Test
+    fun castKeyboardSideways() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_6.copy(orientation = ScreenOrientation.LANDSCAPE))
+        paparazzi.snapshot { Page(dark = true) { Panel(Modifier.height(230.dp), full = true) } }
+    }
+
+    @Composable
+    private fun Panel(modifier: Modifier, full: Boolean) = Box(Modifier.fillMaxSize().background(Color.Black), Alignment.BottomCenter) {
+        Surface(modifier.fillMaxWidth().padding(6.dp), RoundedCornerShape(22.dp), MaterialTheme.colorScheme.surfaceContainerLow) {
+            KeyboardScreen({}, Modifier.padding(8.dp), fitHeight = true, fullKeyboard = full, onClose = {})
         }
     }
 }

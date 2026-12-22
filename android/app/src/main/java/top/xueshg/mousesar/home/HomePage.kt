@@ -2,6 +2,7 @@ package top.xueshg.mousesar.home
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,8 +15,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +33,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -48,7 +54,8 @@ import top.xueshg.mousesar.ui.SettingGroup
 import top.xueshg.mousesar.ui.sharedContainer
 
 /**
- * 主页, shown while no 电脑端 is connected: pairing (扫码 / PIN), 已配对 and nearby 电脑端. Connects automatically, once per app start, to the most recent 已配对 电脑端 it can hear.
+ * 主页, shown while no 电脑端 is connected: 已配对 and nearby 电脑端, and pairing (扫码 / PIN). Connects automatically,
+ * once per app start, to the most recent 已配对 电脑端 it can hear.
  */
 @Composable
 fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
@@ -88,39 +95,47 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
         (state as? ConnectionManager.State.Connecting)?.let {
             SectionCard { Text("正在连接 ${it.pcName}…", color = MaterialTheme.colorScheme.primary) }
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 6.dp)) }
+        error?.let { SectionCard(color = MaterialTheme.colorScheme.errorContainer) { Text(it, color = MaterialTheme.colorScheme.onErrorContainer) } }
 
-        SectionCard("配对新电脑") {
-            Hint("在电脑上打开 Mouse SAR，扫主窗口上的二维码最快；扫不了就输入电脑显示的 PIN。")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(enabled = !busy, onClick = {
-                    scanner.launch(
-                        ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            .setPrompt("扫描电脑端主窗口上的二维码").setBeepEnabled(false).setOrientationLocked(false),
-                    )
-                }) {
-                    Icon(MouseSarIcons.Scan, null, Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("扫码配对")
-                }
-                FilledTonalButton(enabled = !busy, modifier = Modifier.sharedContainer(PairTarget().key), onClick = { openPairing(PairTarget()) }) {
-                    Icon(MouseSarIcons.Dialpad, null, Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("输入地址")
+        val pairNew = @Composable {
+            SectionCard("配对新电脑") {
+                Hint("在电脑上打开 Mouse SAR，扫主窗口上的二维码最快；扫不了就输入电脑显示的 PIN。")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(enabled = !busy, onClick = {
+                        scanner.launch(
+                            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                .setPrompt("扫描电脑端主窗口上的二维码").setBeepEnabled(false).setOrientationLocked(false),
+                        )
+                    }) {
+                        Icon(MouseSarIcons.Scan, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("扫码配对")
+                    }
+                    FilledTonalButton(enabled = !busy, modifier = Modifier.sharedContainer(PairTarget().key), onClick = { openPairing(PairTarget()) }) {
+                        Icon(MouseSarIcons.Dialpad, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("输入地址")
+                    }
                 }
             }
         }
-
-        SettingGroup("已配对的电脑", note = if (paired.isEmpty()) "还没有配对过电脑。" else null) {
+        // Who has paired before is here to connect again: that comes first.
+        if (paired.isEmpty()) pairNew()
+        else SettingGroup("已配对的电脑") {
             paired.forEach { pc ->
                 val online = discovered.firstOrNull { it.fingerprint == pc.fingerprint }
+                val connect = { run { ConnectionManager.connect(context, pc, online?.host ?: pc.host) } }
                 ListRow(
                     title = pc.name,
-                    subtitle = if (online != null) "在线 · ${online.host} · 点按连接" else "不在线 · 上次 ${pc.host}",
+                    subtitle = if (online != null) "在线 · ${online.host}" else "没有找到它 · 上次在 ${pc.host}",
                     icon = MouseSarIcons.Pc,
                     enabled = !busy,
-                    onClick = { run { ConnectionManager.connect(context, pc, online?.host ?: pc.host) } },
-                    trailing = { TextButton(onClick = { removing = pc }, enabled = !busy) { Text("移除") } },
+                    onClick = connect,
+                    trailing = {
+                        if (online != null) Button(onClick = connect, enabled = !busy) { Text("连接") }
+                        else FilledTonalButton(onClick = connect, enabled = !busy) { Text("连接") }
+                        PcMenu(enabled = !busy, onRemove = { removing = pc })
+                    },
                 )
             }
         }
@@ -135,6 +150,7 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
                 )
             }
         }
+        if (paired.isNotEmpty()) pairNew()
         Spacer(Modifier.height(8.dp))
     }
 
@@ -151,5 +167,17 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
+    }
+}
+
+/** What is seldom done to a 已配对 电脑端, behind three dots. */
+@Composable
+private fun PcMenu(enabled: Boolean, onRemove: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "更多" }) { Icon(MouseSarIcons.More, null) }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("移除这台电脑") }, onClick = { open = false; onRemove() })
+        }
     }
 }

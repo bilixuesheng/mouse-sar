@@ -13,8 +13,10 @@ using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
+using MouseSar.Core.Transfer;
 using MouseSar.Platform.Cast;
 using MouseSar.Platform.Cursors;
+using MouseSar.Platform.Transfer;
 using QRCoder;
 using Windows.System;
 using Windows.UI.Core;
@@ -32,8 +34,11 @@ public sealed partial class MainWindow : Window
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
     private readonly CastManager _cast = new(new ScreenCastSource());
+    private readonly WindowsClipboard _clipboard = new();
+    private readonly TransferCenter _transfers;
     private readonly CursorOverlay _cursorOverlay;
     private readonly System.Threading.Timer _cursorStyles;
+    private readonly System.Threading.Timer _cursorReports;
     private readonly TrayIcon _tray;
     private readonly GlobalHotkey _hotkey;
     private Hotkey? _pendingHotkey;
@@ -51,16 +56,20 @@ public sealed partial class MainWindow : Window
         SizeWindow(1040, 760);
         Root.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         AppIcon.Apply(AppWindow);
+        _transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"));
         _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
         {
             PcName = Environment.MachineName,
             ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
             PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
             ScreenCast = _cast,
+            Transfers = _transfers,
         }) { PopupsEnabled = _settings.ReceivePopups };
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(_session.CursorFrame);
         _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
+        // Phones that follow their cursor in the 投屏 picture smooth the way between these.
+        _cursorReports = new System.Threading.Timer(_ => _session.ReportCursors(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(33));
         // Getting ready to hide the system cursor takes a moment the first time: not during the first click.
         ThreadPool.QueueUserWorkItem(_ => SystemCursor.Show(true));
         _cast.Report += CastLog.Write;
@@ -73,7 +82,7 @@ public sealed partial class MainWindow : Window
         ShowStatus();
 
         _ = Task.Run(() => FirewallRule.Ensure(Environment.ProcessPath!));
-        _server = new ControlServer(_session, _cast, _identity, _settings.Port);
+        _server = new ControlServer(_session, _cast, _identity, _settings.Port, _transfers);
         try { _server.Start(); }
         catch (SocketException) { SettingsHint.Text = $"端口 {_settings.Port} 被占用，请换一个端口并重启 Mouse SAR。"; }
         _broadcaster = new DiscoveryBroadcaster(new Announce(_settings.Port, _session.ServerFingerprint, _session.PcName));
@@ -106,11 +115,14 @@ public sealed partial class MainWindow : Window
             _server.Dispose();
             _cast.Dispose();
             _cursorStyles.Dispose();
+            _cursorReports.Dispose();
+            _clipboard.Dispose();
             _cursorOverlay.Dispose();
         };
 
         _ = LoadAutostartAsync();
         InitUpdate();
+        InitTransfers();
     }
 
     /// <summary>Opens at <paramref name="width"/> x <paramref name="height"/> DIPs (scaled to the display), centred, never bigger than the work area.</summary>
@@ -238,6 +250,7 @@ public sealed partial class MainWindow : Window
         if (devices.Count == 0) ConnectedList.Children.Add(Caption("没有手机端连接。"));
         foreach (var device in devices)
             ConnectedList.Children.Add(DeviceRow(device.Name, null, "断开", () => _session.Disconnect(device.Id)));
+        ShowSendTargets(devices);
     }
 
     private void ShowPairedDevices()
@@ -266,18 +279,22 @@ public sealed partial class MainWindow : Window
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) _session.RemovePairedDevice(device.Fingerprint);
     }
 
-    private static Grid DeviceRow(string name, string? detail, string action, Action onClick)
+    private static Grid DeviceRow(string name, string? detail, string? action, Action? onClick)
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        text.Children.Add(new TextBlock
+        {
+            Text = name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis,
+        });
         if (detail is not null) text.Children.Add(Caption(detail));
-        var button = new Button { Content = action, HorizontalAlignment = HorizontalAlignment.Right };
-        button.Click += (_, _) => onClick();
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(button, 1);
         row.Children.Add(text);
+        if (action is null) return row;
+        var button = new Button { Content = action, HorizontalAlignment = HorizontalAlignment.Right };
+        button.Click += (_, _) => onClick!();
+        Grid.SetColumn(button, 1);
         row.Children.Add(button);
         return row;
     }

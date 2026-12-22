@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using MouseSar.Core.Cast;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
+using MouseSar.Core.Transfer;
 
 namespace MouseSar.Core.Session;
 
@@ -30,6 +31,9 @@ public sealed class SessionOptions
 
     /// <summary>投屏; null when this 电脑端 cannot cast.</summary>
     public IScreenCastPort? ScreenCast { get; init; }
+
+    /// <summary>剪贴板互传 and 文件互传; null when this 电脑端 offers neither.</summary>
+    public ITransferPort? Transfers { get; init; }
 }
 
 /// <summary>The PIN and QR token a new 手机端 must prove it knows to pair. Both change after every pairing.</summary>
@@ -76,6 +80,7 @@ public sealed class SessionCore
         _paired = [.. _options.PairedDeviceStore.Load()];
         _code = NewCode();
         if (_options.ScreenCast is { } cast) cast.CastFailed += OnCastFailed;
+        if (_options.Transfers is { } transfers) transfers.Outgoing += SendTo;
     }
 
     /// <summary>Raised (on the calling thread) whenever <see cref="ConnectedDeviceCount"/> changes.</summary>
@@ -95,7 +100,7 @@ public sealed class SessionCore
     /// <summary>Paired 手机端 connected right now, in connection order.</summary>
     public IReadOnlyList<ConnectedDevice> ConnectedDevices
     {
-        get { lock (_lock) return [.. _ready.Select(d => new ConnectedDevice(d.Id, d.Name, d.Fingerprint!))]; }
+        get { lock (_lock) return [.. _ready.Select(Shown)]; }
     }
 
     public PairingCode CurrentPairingCode
@@ -171,6 +176,7 @@ public sealed class SessionCore
         var events = new Events();
         Message? reply = null;
         string? askToPair = null;
+        ConnectedDevice? transferFrom = null;
         lock (_lock)
         {
             switch (message)
@@ -204,6 +210,11 @@ public sealed class SessionCore
                     throw new ProtocolException("Unexpected pair request");
                 case not Handshake when device.State != DeviceState.Ready:
                     throw new ProtocolException("This device is not paired");
+                case UnknownMessage:
+                    break; // from a newer 手机端
+                case ClipboardText or RequestClipboard or SetClipboardSync:
+                    transferFrom = Shown(device);
+                    break;
                 case SetCursorMode { Mode: CursorMode.Independent }:
                     _cursors.Add(device.Id, device.Name, device.Appearance);
                     break;
@@ -269,6 +280,10 @@ public sealed class SessionCore
                 case StartCast c:
                     reply = StartCast(device, c);
                     break;
+                case FollowCursor f:
+                    device.FollowsCursor = f.On;
+                    device.LastPosition = null;
+                    break;
                 case StopCast:
                     if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
                     device.Casting = false;
@@ -284,18 +299,30 @@ public sealed class SessionCore
             }
         }
         if (reply is not null) device.Send(reply);
+        if (transferFrom is not null) _options.Transfers?.Handle(transferFrom, message);
         if (askToPair is not null) _desktop.AskToPair(askToPair, allowed => Decide(device, allowed));
         events.Raise(this);
     }
 
+    private void SendTo(int deviceId, Message message)
+    {
+        DeviceConnection? device;
+        lock (_lock) device = _ready.Find(d => d.Id == deviceId);
+        device?.Send(message);
+    }
+
+    private static ConnectedDevice Shown(DeviceConnection device) => new(device.Id, device.Name, device.Fingerprint!);
+
     private Message StartCast(DeviceConnection device, StartCast request)
     {
         if (_options.ScreenCast is not { } cast) return new CastStopped("这台电脑不支持投屏");
-        var display = cast.GetDisplays().FirstOrDefault(d => d.Info.Id == request.DisplayId)?.Info;
-        if (display is null) return new CastStopped("找不到这块显示器，可能已经拔掉了");
+        var found = cast.GetDisplays().FirstOrDefault(d => d.Info.Id == request.DisplayId);
+        if (found?.Info is not { } display) return new CastStopped("找不到这块显示器，可能已经拔掉了");
         if (request.Fps is < 1 or > 120) throw new ProtocolException($"Bad frame rate {request.Fps}");
         cast.StartCast(device.Id, display, request);
         device.Casting = true;
+        device.CastDisplay = found;
+        device.LastPosition = null;
         return new CastStarted(display.Id, display.Width, display.Height);
     }
 
@@ -373,6 +400,31 @@ public sealed class SessionCore
     }
 
     /// <summary>
+    /// Tells every 手机端 that follows its cursor where that is now, if it has moved. Call about 30 times a second: the
+    /// 手机端 smooths the way between.
+    /// </summary>
+    public void ReportCursors()
+    {
+        List<(DeviceConnection Device, Message News)>? news = null;
+        lock (_lock)
+        {
+            foreach (var device in _ready)
+            {
+                if (!device.FollowsCursor || !device.Casting || device.CastDisplay is not { } display) continue;
+                var (x, y) = _cursors.Position(device.Id) ?? _desktop.GetCursorPosition();
+                var position = new CursorPosition(Fraction(x - display.Left, display.Info.Width), Fraction(y - display.Top, display.Info.Height));
+                if (position == device.LastPosition) continue;
+                device.LastPosition = position;
+                (news ??= []).Add((device, position));
+            }
+        }
+        foreach (var (device, message) in news ?? []) device.Send(message);
+
+        // On another display: the nearest edge of this one.
+        static int Fraction(double at, int size) => (int)Math.Round(Math.Clamp(at / Math.Max(1, size - 1), 0, 1) * 65535);
+    }
+
+    /// <summary>
     /// Works out the style under 独立光标 that came to rest. Call a few times a second, off the UI thread. The (slow)
     /// inference runs outside the lock, so input is never held up by it.
     /// </summary>
@@ -395,6 +447,16 @@ public sealed class SessionCore
     {
         if (fingerprint is null) return null;
         lock (_lock) return _ready.LastOrDefault(d => d.Fingerprint == fingerprint && d.Casting)?.Id;
+    }
+
+    /// <summary>
+    /// Whose a new file connection is: the connected, paired 手机端 with this certificate. Null means the file
+    /// connection must be closed.
+    /// </summary>
+    public ConnectedDevice? AuthorizeTransfer(string? fingerprint)
+    {
+        if (fingerprint is null) return null;
+        lock (_lock) return _ready.LastOrDefault(d => d.Fingerprint == fingerprint) is { } device ? Shown(device) : null;
     }
 
     private Message? HandlePairRequest(DeviceConnection device, PairRequest request, ref Events events, out string? askToPair)
@@ -515,6 +577,7 @@ public sealed class SessionCore
             foreach (var button in device.HeldButtons) _desktop.ReleaseButton(button);
             device.HeldButtons.Clear();
         }
+        _options.Transfers?.Gone(device.Id);
         ConnectionsChanged?.Invoke();
     }
 
@@ -588,6 +651,13 @@ public sealed class DeviceConnection
 
     /// <summary>Whether this device has a 投屏 going.</summary>
     internal bool Casting { get; set; }
+
+    /// <summary>The display it watches, or last watched.</summary>
+    internal Cast.CastDisplay? CastDisplay { get; set; }
+
+    /// <summary>Whether it wants to know where its cursor is during 投屏, and what it was told last.</summary>
+    internal bool FollowsCursor { get; set; }
+    internal CursorPosition? LastPosition { get; set; }
 
     /// <summary>触屏输入: the finger (contact id) the 独立光标 goes along with: the one that landed last.</summary>
     internal int CursorFinger { get; set; }
