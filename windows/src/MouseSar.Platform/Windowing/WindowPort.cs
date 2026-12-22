@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
+using MouseSar.Core.Transfer;
 using MouseSar.Platform.Cursors;
 using static MouseSar.Platform.Windowing.WindowNative;
 
@@ -13,27 +14,32 @@ public sealed class WindowPort : IWindowPort, IDisposable
     private const int SwShowNoActivate = 4, SwRestore = 9;
     private static readonly nint HwndBottom = 1;
 
+    private readonly IClipboardPort? _clipboard;
     private readonly BlockingCollection<Action> _work = [];
     private readonly Dictionary<uint, WindowInput> _inputs = [];
     private readonly ConcurrentDictionary<uint, (int X, int Y)> _moves = new();
     private readonly CursorStyleProbe _styles = new();
     private WindowElements? _elements;
 
-    public WindowPort()
+    /// <param name="clipboard">For Ctrl+C, X and V where the program does not take keys in the background.</param>
+    public WindowPort(IClipboardPort? clipboard = null)
     {
-        var thread = new Thread(() =>
-        {
-            foreach (var action in _work.GetConsumingEnumerable())
-            {
-                try { action(); }
-                catch (Exception e) when (e is COMException or InvalidOperationException or ArgumentException or InvalidCastException)
-                {
-                    // The window or what was in it is gone, or its program does not answer.
-                }
-            }
-        }) { IsBackground = true, Name = "Mouse SAR window input" };
+        _clipboard = clipboard;
+        var thread = new Thread(Work) { IsBackground = true, Name = "Mouse SAR window input" };
         thread.SetApartmentState(ApartmentState.MTA);
         thread.Start();
+    }
+
+    private void Work()
+    {
+        foreach (var action in _work.GetConsumingEnumerable())
+        {
+            try { action(); }
+            catch (Exception e) when (e is COMException or InvalidOperationException or ArgumentException or InvalidCastException)
+            {
+                // The window or what was in it is gone, or its program does not answer.
+            }
+        }
     }
 
     public event Action<uint>? InputIgnored;
@@ -69,6 +75,14 @@ public sealed class WindowPort : IWindowPort, IDisposable
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         if (attached) AttachThreadInput(mine, theirs, false);
+    }
+
+    public bool IsInFront(uint window) => GetForegroundWindow() == (nint)window;
+
+    public uint? TakesInputAt(int x, int y)
+    {
+        var top = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GaRoot);
+        return top != 0 && WindowInput.TakesAllInput(top, x, y) ? (uint)top : null;
     }
 
     public void MoveTo(uint window, int x, int y)
@@ -131,7 +145,7 @@ public sealed class WindowPort : IWindowPort, IDisposable
             if (!_inputs.TryGetValue(window, out var input))
             {
                 foreach (var closed in _inputs.Keys.Where(w => !IsWindow((nint)w)).ToList()) _inputs.Remove(closed);
-                _inputs[window] = input = new WindowInput((nint)window, _elements ??= new WindowElements());
+                _inputs[window] = input = new WindowInput((nint)window, _elements ??= new WindowElements(), _clipboard);
                 input.Ignored += () => InputIgnored?.Invoke(window);
             }
             action(input);

@@ -225,6 +225,7 @@ public sealed partial class SessionCore
                 case SetCursorMode m:
                     device.OwnCursor = m.Mode == CursorMode.Independent;
                     if (device.Window is not null) break; // on a controlled window it always has its own
+                    LetGoOfPointed(device);
                     if (device.OwnCursor) _cursors.Add(device.Id, device.Name, device.Appearance);
                     else _cursors.Remove(device.Id);
                     break;
@@ -245,6 +246,8 @@ public sealed partial class SessionCore
                     PutInFront(device, f.On);
                     break;
                 case not null when device.Window is { InFront: false } w && InBackground(device, w, message):
+                    break;
+                case not null when _backgroundClicks && device.Window is null && _cursors.Has(device.Id) && WhereItPoints(device, message):
                     break;
                 case RelativeMove m when _cursors.Has(device.Id):
                     _cursors.MoveBy(device.Id, m.Dx, m.Dy);
@@ -601,6 +604,7 @@ public sealed partial class SessionCore
             device.Casting = false;
             LiftTouches(device);
             LeaveWindow(device, ref events);
+            LetGoOfPointed(device);
             _cursors.Remove(device.Id);
             // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
@@ -693,6 +697,9 @@ public sealed class DeviceConnection
 
     /// <summary>The window it controls alone, if any.</summary>
     internal ControlledWindow? Window { get; set; }
+
+    /// <summary>后台点击: the window its 独立光标 clicked last, when that click was given to it in the background.</summary>
+    internal ControlledWindow? Pointed { get; set; }
 
     /// <summary>Whether it wants to know where its cursor is during 投屏, and what it was told last.</summary>
     internal bool FollowsCursor { get; set; }

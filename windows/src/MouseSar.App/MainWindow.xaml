@@ -59,8 +59,11 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                                     <TextBlock Text="在手机端扫码，或输入 PIN" Style="{StaticResource BodyTextBlockStyle}" />
-                                    <TextBlock x:Name="PinText" FontSize="40" FontWeight="SemiBold" IsTextSelectionEnabled="True"
-                                               CharacterSpacing="60" />
+                                    <!-- All six digits always fit, however narrow the window. -->
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="PinText" FontSize="40" FontWeight="SemiBold" IsTextSelectionEnabled="True"
+                                                   CharacterSpacing="60" />
+                                    </Viewbox>
                                     <TextBlock Text="PIN 配对还要在这台电脑上点“允许”。每次配对后，二维码和 PIN 都会更换。"
                                                Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -103,6 +106,10 @@
                             <TextBlock Text="设置" Style="{StaticResource CardTitle}" />
                             <ToggleSwitch x:Name="PopupsSwitch" Header="接收弹窗消息" Toggled="OnPopupsToggled" />
                             <ToggleSwitch x:Name="PreviewSwitch" Header="手机单独控制某个窗口时，弹出小预览窗" Toggled="OnPreviewToggled" />
+                            <StackPanel Spacing="4">
+                                <ToggleSwitch x:Name="BackgroundClicksSwitch" Header="独立光标点击时不动真鼠标（实验）" Toggled="OnBackgroundClicksToggled" />
+                                <TextBlock Text="程序支持时，点击直接送给光标下的窗口，也不会把它调到最前面；不支持的程序照旧。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
                             <ToggleSwitch x:Name="AutostartSwitch" Header="开机自启（最高权限，不弹 UAC）" IsEnabled="False" Toggled="OnAutostartToggled" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <NumberBox x:Name="PortBox" Header="监听端口" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Hidden" Width="160" />

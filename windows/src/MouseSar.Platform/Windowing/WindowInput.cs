@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
-using Interop.UIAutomationClient;
 using MouseSar.Core.Protocol;
+using MouseSar.Core.Transfer;
 using static MouseSar.Platform.Windowing.WindowNative;
 
 namespace MouseSar.Platform.Windowing;
@@ -10,7 +10,7 @@ namespace MouseSar.Platform.Windowing;
 /// would have caused; where a program's controls do not listen to those (WPF, WinUI, store apps), UI Automation does
 /// what the click means. All calls come from one thread.
 /// </summary>
-internal sealed class WindowInput(nint window, WindowElements elements)
+internal sealed class WindowInput(nint window, WindowElements elements, IClipboardPort? clipboard)
 {
     private const uint WmSysCommand = 0x112, WmCommand = 0x111;
     private const uint WmMouseMove = 0x200, WmLButtonDown = 0x201, WmRButtonDown = 0x204, WmMButtonDown = 0x207, WmMouseWheel = 0x20A, WmMouseHWheel = 0x20E;
@@ -18,7 +18,7 @@ internal sealed class WindowInput(nint window, WindowElements elements)
     private const uint BmClick = 0xF5, MnGetHMenu = 0x1E1, MnSelectItem = 0x1E5;
     private const int ScMinimize = 0xF020, ScMaximize = 0xF030, ScRestore = 0xF120, ScClose = 0xF060, ScKeyMenu = 0xF100;
     private const int HtCaption = 2, HtMenu = 5, HtMinButton = 8, HtMaxButton = 9, HtClose = 20;
-    private const int VkBack = 8, VkReturn = 13, VkShift = 16, VkControl = 17, VkMenu = 18, VkDown = 40, VkRight = 39;
+    private const int VkTab = 9, VkReturn = 13, VkShift = 16, VkControl = 17, VkMenu = 18, VkDown = 40, VkRight = 39;
     private const int CsDblClks = 8, GclStyle = -26;
     private const int ClickSlop = 6;
 
@@ -34,7 +34,9 @@ internal sealed class WindowInput(nint window, WindowElements elements)
     private Pressed? _pressed;
     private (nint Control, MouseButton Button, int X, int Y, long At) _lastClick;
     private nint _typeInto;
-    private IUIAutomationElement? _typeIntoElement;
+    private ElementText? _typeIntoElement;
+    private readonly HashSet<int> _keysForElement = [];
+    private bool _dragging;
 
     /// <summary>A button that is down: where, on what, and what kind of target it is.</summary>
     private sealed record Pressed(MouseButton Button, nint Top, nint Control, int Hit, int X, int Y, bool Twice);
@@ -42,10 +44,26 @@ internal sealed class WindowInput(nint window, WindowElements elements)
     /// <summary>The program had no way to take a click or a key.</summary>
     public event Action? Ignored;
 
+    /// <summary>Whether a click, a drag and the wheel here all work with messages alone.</summary>
+    public static bool TakesAllInput(nint top, int x, int y)
+    {
+        if (IsHungAppWindow(top) || ProcessId(top) == Environment.ProcessId || IsMenu(top)) return false;
+        var name = ClassName(top);
+        if (Deaf.Any(name.StartsWith) || name.StartsWith("Shell_")) return false;
+        var control = WindowFinder.ChildAt(top, x, y);
+        return !IsDrawn(control) && WindowFinder.HitTest(ref control, x, y) == WindowFinder.HtClient;
+    }
+
     public void MoveTo(int x, int y)
     {
         if (_pressed is { Hit: WindowFinder.HtClient } held && !IsDrawn(held.Control))
         {
+            if (!_dragging)
+            {
+                // Windows Forms asks Windows which button is down while the mouse moves.
+                _dragging = true;
+                ShareKeys(ThreadId(held.Control));
+            }
             Post(held.Control, WmMouseMove, ButtonFlag(held.Button) | ModifierFlags(), At(held.Control, x, y));
             return;
         }
@@ -99,6 +117,10 @@ internal sealed class WindowInput(nint window, WindowElements elements)
         {
             Post(pressed.Control, Down(button) + 1, ModifierFlags(), At(pressed.Control, x, y));
         }
+        if (!_dragging) return;
+        Thread.Sleep(50); // as with the modifiers
+        _dragging = false;
+        ShareKeys(ThreadId(pressed.Control));
     }
 
     public void Wheel(int dx, int dy, int x, int y, bool ctrl)
@@ -114,7 +136,11 @@ internal sealed class WindowInput(nint window, WindowElements elements)
 
     public void Type(string text)
     {
-        if (EditElement(old => old + text)) return;
+        if (_typeIntoElement is not null)
+        {
+            WithElement(element => element.Insert(text));
+            return;
+        }
         var target = TypingTarget();
         foreach (var c in text.ReplaceLineEndings("\r"))
         {
@@ -136,16 +162,29 @@ internal sealed class WindowInput(nint window, WindowElements elements)
             PostKey(TypingTarget(), key, down);
             return;
         }
-        if (_typeIntoElement is not null && _modifiers.Count == 0 && key is (VkBack or VkReturn))
+        if (!down && _keysForElement.Remove(key)) return;
+        if (down && _typeIntoElement is not null && !_modifiers.Contains(VkMenu) && WithElement(element => KeyFor(element, key)))
         {
-            if (down) EditElement(old => key == VkReturn ? old + "\r\n" : WithoutLast(old));
+            _keysForElement.Add(key);
             return;
         }
+        if (key == VkTab) _typeIntoElement = null;
         PostKey(TypingTarget(), key, down);
     }
 
-    private static string WithoutLast(string text) =>
-        text[..^Math.Min(text.Length, text.EndsWith("\r\n") || text.Length > 1 && char.IsLowSurrogate(text[^1]) ? 2 : 1)];
+    private bool KeyFor(ElementText element, int key)
+    {
+        var ctrl = _modifiers.Contains(VkControl);
+        if (element.Key(key, ctrl)) return true;
+        if (ctrl) return false;
+        var state = new byte[256];
+        state[VkShift] = _modifiers.Contains(VkShift) ? (byte)0x80 : (byte)0;
+        var typed = new char[8];
+        var length = ToUnicode((uint)key, MapVirtualKeyW((uint)key, 0), state, typed, typed.Length, 0x4 /* leaves the dead keys alone */);
+        if (length <= 0 || char.IsControl(typed[0])) return false;
+        element.Insert(new string(typed, 0, length));
+        return true;
+    }
 
     /// <summary>Lets go of the program's keyboard state. Call when the control ends.</summary>
     public void LetGo()
@@ -185,9 +224,8 @@ internal sealed class WindowInput(nint window, WindowElements elements)
         if (click.Button != MouseButton.Left) return;
         if (path.Count > 0 && WindowElements.TakesText(path[^1]))
         {
-            // WPF takes the cursor and the typing by messages; the others only take text through UI Automation.
-            if (ClassName(click.Control).StartsWith("HwndWrapper[")) PostClick(click);
-            else _typeIntoElement = path[^1];
+            _typeIntoElement = new ElementText(path[^1], clipboard);
+            WithElement(element => element.Point(click.X, click.Y, click.Twice));
             return;
         }
         if (WindowElements.Click(path, click.Twice)) return;
@@ -289,17 +327,26 @@ internal sealed class WindowInput(nint window, WindowElements elements)
         return _typeInto != 0 && IsWindow(_typeInto) ? _typeInto : top;
     }
 
-    private bool EditElement(Func<string, string> change)
+    private void WithElement(Action<ElementText> action) => WithElement(element =>
     {
-        if (_typeIntoElement is not { } element) return false;
+        action(element);
+        return true;
+    });
+
+    /// <summary>True as well when the text box would not have it.</summary>
+    private bool WithElement(Func<ElementText, bool> action)
+    {
         try
         {
-            if (WindowElements.Edit(element, change)) return true;
+            return action(_typeIntoElement!);
         }
-        catch (COMException) { /* gone */ }
-        _typeIntoElement = null;
-        Ignored?.Invoke();
-        return false;
+        catch (Exception e) when (e is COMException or InvalidOperationException)
+        {
+            // Read-only, a password (which nobody may read), or gone.
+            _typeIntoElement = null;
+            Ignored?.Invoke();
+            return true;
+        }
     }
 
     private static void PostKey(nint target, int key, bool down)
@@ -316,8 +363,8 @@ internal sealed class WindowInput(nint window, WindowElements elements)
     private static bool AltHeld { get; set; }
 
     /// <summary>
-    /// Programs ask Windows whether Ctrl is held when a key arrives. While a modifier is held, the program's keyboard
-    /// state is shared with this thread, which keeps the modifier down in it.
+    /// Programs ask Windows whether Ctrl is held when a key arrives. While a modifier is held, or something is dragged,
+    /// the program's keyboard state is shared with this thread, which keeps the modifier or button down in it.
     /// </summary>
     private void SetModifiers(int key, bool down)
     {
@@ -329,7 +376,11 @@ internal sealed class WindowInput(nint window, WindowElements elements)
             _modifiers.Remove(generic);
         }
         AltHeld = _modifiers.Contains(VkMenu) && !_modifiers.Contains(VkControl);
-        var thread = !down && _attachedTo != 0 ? _attachedTo : ThreadId(TypingTarget());
+        ShareKeys(!down && _attachedTo != 0 ? _attachedTo : ThreadId(TypingTarget()));
+    }
+
+    private void ShareKeys(uint thread)
+    {
         if (_attachedTo != thread)
         {
             Detach();
@@ -345,8 +396,11 @@ internal sealed class WindowInput(nint window, WindowElements elements)
             state[left] = state[modifier];
             if (!held) state[right] = 0;
         }
+        state[1] = _dragging && _pressed?.Button == MouseButton.Left ? (byte)0x80 : (byte)0;
+        state[2] = _dragging && _pressed?.Button == MouseButton.Right ? (byte)0x80 : (byte)0;
+        state[4] = _dragging && _pressed?.Button == MouseButton.Middle ? (byte)0x80 : (byte)0;
         SetKeyboardState(state);
-        if (_modifiers.Count == 0) Detach();
+        if (_modifiers.Count == 0 && !_dragging) Detach();
     }
 
     private void Detach()
@@ -391,6 +445,7 @@ internal sealed class WindowInput(nint window, WindowElements elements)
         _ => 0x10,
     };
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ToUnicode(uint key, uint scan, byte[] state, [Out] char[] text, int size, uint flags);
     [DllImport("user32.dll")] private static extern nint GetMenu(nint hwnd);
     [DllImport("user32.dll")] private static extern nint GetSubMenu(nint menu, int index);
     [DllImport("user32.dll")] private static extern uint GetMenuItemID(nint menu, int index);

@@ -54,6 +54,53 @@ public sealed partial class SessionCore
     /// <summary>The person at the PC ends a 手机端's 单独控制; the 手机端 hears about it.</summary>
     public void StopControllingWindow(int deviceId) => EndControl(deviceId, "电脑上结束了单独控制");
 
+    private volatile bool _backgroundClicks;
+
+    /// <summary>
+    /// 后台点击, a 电脑端 setting: 独立光标 give their clicks to the window under them in the background where that works,
+    /// so the system cursor need not go there (ADR 0001). Such a click does not bring the window to the front.
+    /// </summary>
+    public bool BackgroundClicks
+    {
+        get => _backgroundClicks;
+        set => _backgroundClicks = value;
+    }
+
+    /// <summary>后台点击 for one message of an 独立光标. False when it has to be done with real input.</summary>
+    private bool WhereItPoints(DeviceConnection device, Message message)
+    {
+        if (_options.Windows is not { } port || _cursors.Position(device.Id) is not { } at) return false;
+        switch (message)
+        {
+            case ButtonDown or Scroll or Zoom when device.Pointed is not { HeldButtons.Count: > 0 }:
+                var id = port.TakesInputAt((int)Math.Round(at.X), (int)Math.Round(at.Y));
+                if (device.Pointed?.Id != id)
+                {
+                    if (message is not ButtonDown)
+                    {
+                        // The wheel turns whatever is under the cursor; typing stays where the last click was.
+                        return id is { } over && port.Locate(over) is { } where && InBackground(device, new ControlledWindow(over, "", where, default), message);
+                    }
+                    LetGoOfPointed(device);
+                    if (id is { } hit && port.Locate(hit) is { } place) device.Pointed = new ControlledWindow(hit, "", place, _options.Clock());
+                }
+                break;
+            case RelativeMove when device.Pointed is not { HeldButtons.Count: > 0 }:
+                return false;
+            case TextInput or KeyDown when device.Pointed is { } typing && (port.IsInFront(typing.Id) || port.Locate(typing.Id) is null):
+                return false; // real typing goes there anyway, or it is closed
+            case TouchFrame:
+                return false;
+        }
+        return device.Pointed is { } window && InBackground(device, window, message);
+    }
+
+    private void LetGoOfPointed(DeviceConnection device)
+    {
+        if (device.Pointed is { } window) ReleaseHeld(window);
+        device.Pointed = null;
+    }
+
     private Message StartWindow(DeviceConnection device, StartWindowCast request, ref Events events)
     {
         if (request.Fps is < 1 or > 120) throw new ProtocolException($"Bad frame rate {request.Fps}");
@@ -68,6 +115,7 @@ public sealed partial class SessionCore
         var (width, height) = (Math.Max(2, place.Width), Math.Max(2, place.Height));
 
         LiftTouches(device);
+        LetGoOfPointed(device);
         // Starting the same one again (other settings, or after it was minimized) leaves the cursor and InFront as they are.
         var again = device.Window?.Id == found.Id ? device.Window : null;
         if (again is not null) ReleaseHeld(again);

@@ -10,7 +10,7 @@ namespace MouseSar.Platform.Windowing;
 internal sealed class WindowElements
 {
     private const int BoundingRectangle = 30001, ControlType = 30003, IsOffscreen = 30022;
-    private const int Invoke = 10000, Value = 10002, Scroll = 10004, ExpandCollapse = 10005, SelectionItem = 10010, Toggle = 10015, Legacy = 10018;
+    private const int Invoke = 10000, Scroll = 10004, ExpandCollapse = 10005, SelectionItem = 10010, Toggle = 10015, Legacy = 10018;
     private const int EditControl = 50004, DocumentControl = 50030;
     private const int DeepestLevel = 40;
 
@@ -100,14 +100,6 @@ internal sealed class WindowElements
         return false;
 
         static ScrollAmount Step(bool onward) => onward ? ScrollAmount.ScrollAmount_SmallIncrement : ScrollAmount.ScrollAmount_SmallDecrement;
-    }
-
-    /// <summary>Changes the text in a text box. False if it does not let anyone.</summary>
-    public static bool Edit(IUIAutomationElement element, Func<string, string> change)
-    {
-        if (Pattern<IUIAutomationValuePattern>(element, Value) is not { } value || value.CurrentIsReadOnly != 0) return false;
-        value.SetValue(change(value.CurrentValue ?? ""));
-        return true;
     }
 
     private static T? Pattern<T>(IUIAutomationElement element, int id) where T : class

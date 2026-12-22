@@ -63,6 +63,20 @@ internal static class Fixtures
         Forms.Application.Run(form);
     }
 
+    /// <summary>Covers the whole screen and has the keyboard, like the program the person at the PC is using.</summary>
+    public static void RunCover() => Forms.Application.Run(Cover("正在用的程序"));
+
+    public static Forms.Form Cover(string title)
+    {
+        var form = new Forms.Form
+        {
+            Text = title, FormBorderStyle = Forms.FormBorderStyle.None, BackColor = System.Drawing.Color.FromArgb(240, 240, 235),
+            WindowState = Forms.FormWindowState.Maximized,
+        };
+        form.Shown += (_, _) => form.Activate();
+        return form;
+    }
+
     private static string _dialogButton = "";
 
     private static string Centre(Forms.Control control)

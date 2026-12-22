@@ -6,6 +6,7 @@ using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Platform.Cast;
 using MouseSar.Platform.Cursors;
+using MouseSar.Platform.Transfer;
 using MouseSar.Platform.Windowing;
 using MouseSar.WindowProbe;
 
@@ -17,7 +18,7 @@ using MouseSar.WindowProbe;
 System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
 if (args is ["fixture", var kind])
 {
-    var ui = new Thread(kind == "wpf" ? Fixtures.RunWpf : Fixtures.RunForms);
+    var ui = new Thread(kind switch { "wpf" => Fixtures.RunWpf, "cover" => Fixtures.RunCover, _ => Fixtures.RunForms });
     ui.SetApartmentState(ApartmentState.STA);
     ui.Start();
     ui.Join();
@@ -27,7 +28,9 @@ if (args is ["fixture", var kind])
 var output = Directory.CreateDirectory(args.Length > 0 ? args[0] : ".").FullName;
 var failed = 0;
 var programs = new List<Process>();
-using var port = new WindowPort();
+using var clipboard = new WindowsClipboard();
+using var port = new WindowPort(clipboard);
+nint front = 0;
 var ignored = new HashSet<uint>();
 port.InputIgnored += w => { lock (ignored) ignored.Add(w); };
 try
@@ -44,11 +47,15 @@ try
     Thread.Sleep(2000);
     Console.WriteLine("Windows: " + string.Join(" | ", port.GetWindows().Select(w => $"{w.Title} [{w.Program}] {w.Width}x{w.Height}")));
 
-    var cover = ShowCover();
+    programs.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["fixture", "cover"]))!);
+    var cover = WaitFor("正在用的程序");
+    port.BringToFront(cover!.Id);
     Thread.Sleep(1000);
     SetCursorPos(700, 500);
-    var front = GetForegroundWindow();
-    Console.WriteLine($"Cover {cover:X}, in front {front:X}");
+    front = GetForegroundWindow();
+    Check("the covering window is in front", front == (nint)cover.Id);
+    // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
+    using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
 
     Try("forms", forms!.Id);
     TryFormsOnly(forms.Id);
@@ -56,10 +63,29 @@ try
     if (page is not null) TryPage(page.Id);
 
     Check("the real mouse has not moved", GetCursorPos(out var at) && at == new Point(700, 500));
-    Check("the window in front is still in front", GetForegroundWindow() == front);
+
+    // The same while Mouse SAR's own window is the one in front.
+    front = ShowOwnCover();
+    Thread.Sleep(1000);
+    Check("the own window is in front", GetForegroundWindow() == front);
+    Console.WriteLine("--- behind the own window");
+    Click(wpf.Id, "wpf", "check");
+    Check("wpf: a click unticks the box", Is("wpf", "checked", "False"));
+    Click(forms.Id, "forms", "textBox");
+    port.TypeText(forms.Id, "w");
+    Check("forms: text is typed", Until(() => Fixtures.State("forms")["text"].Contains('w')));
+    if (page is not null)
+    {
+        var place = port.Locate(page.Id)!;
+        port.Press(page.Id, MouseButton.Left, place.Left + place.Width / 2, place.Top + place.Height * 45 / 100);
+        port.Release(page.Id, MouseButton.Left, place.Left + place.Width / 2, place.Top + place.Height * 45 / 100);
+        Check("browser: a click presses a button", Until(() => Title(page.Id).Contains("clicks=2")), Title(page.Id));
+    }
     Cast(forms.Id);
     Preview(forms.Id);
 
+    typist.Change(Timeout.Infinite, Timeout.Infinite);
+    front = 0;
     port.BringToFront(forms.Id);
     Thread.Sleep(500);
     Check("can be brought to the front", GetForegroundWindow() == (nint)forms.Id);
@@ -246,6 +272,13 @@ static bool Until(Func<bool> done)
 
 void Check(string what, bool good, string? detail = null)
 {
+    if (front != 0 && GetForegroundWindow() is var now && now != front)
+    {
+        failed++;
+        Console.WriteLine($"FAIL by the end of this, another window has come to the front: {port.GetWindows().FirstOrDefault(w => w.Id == (uint)now)?.Title ?? now.ToString("X")}");
+        port.BringToFront((uint)front);
+        Thread.Sleep(300);
+    }
     if (!good) failed++;
     Console.WriteLine($"{(good ? "ok  " : "FAIL")} {what}{(good || detail is null ? "" : $": {detail}")}");
     if (good) return;
@@ -278,21 +311,15 @@ Process? StartBrowser()
     return process;
 }
 
-// Covers the whole screen and has the keyboard, like the program the person at the PC is using.
-static nint ShowCover()
+static nint ShowOwnCover()
 {
     nint handle = 0;
     using var shown = new ManualResetEventSlim();
     var ui = new Thread(() =>
     {
-        var form = new System.Windows.Forms.Form
-        {
-            Text = "正在用的程序", FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, BackColor = Color.FromArgb(240, 240, 235),
-            WindowState = System.Windows.Forms.FormWindowState.Maximized,
-        };
+        var form = Fixtures.Cover("Mouse SAR");
         form.Shown += (_, _) =>
         {
-            form.Activate();
             SetForegroundWindow(form.Handle);
             handle = form.Handle;
             shown.Set();
@@ -303,6 +330,12 @@ static nint ShowCover()
     ui.Start();
     shown.Wait();
     return handle;
+}
+
+static void PressRealKey(byte key)
+{
+    keybd_event(key, 0, 0, 0);
+    keybd_event(key, 0, 2 /* up */, 0);
 }
 
 static Point? SelectAllItem()
@@ -322,6 +355,7 @@ static VideoPacket? Next(Stream stream)
 }
 
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
 [DllImport("user32.dll")] static extern nint GetForegroundWindow();
 [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);

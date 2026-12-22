@@ -292,6 +292,36 @@ public class WindowControlTests
         Assert.Empty(_windows.Log);
     }
 
+    /// <summary>后台点击: an 独立光标 on the whole desktop that leaves the system cursor alone where it can.</summary>
+    [Fact]
+    public void An_independent_cursor_can_click_what_is_under_it_in_the_background()
+    {
+        _session.BackgroundClicks = true;
+        _windows.TakesInput = (x, _) => x < 960 ? Notes : null; // the left half of the screen
+        var device = Connect();
+        device.Receive(new SetCursorMode(CursorMode.Independent));
+        var (x, y) = ((int)_session.CursorFrame().Single().X, (int)_session.CursorFrame().Single().Y);
+        device.Receive(new RelativeMove(500 - x, 300 - y));
+        Assert.Empty(_windows.Log); // only pointing
+
+        device.Receive(new ButtonDown(MouseButton.Left));
+        device.Receive(new RelativeMove(1000, 0)); // dragging beyond the window still is its business
+        device.Receive(new ButtonUp(MouseButton.Left));
+        device.Receive(new TextInput("字"));
+        Assert.Equal(["press Left 500 300", "move 1500 300", "release Left 1500 300", "type 字"], _windows.Log);
+        Assert.Empty(_desktop.Actions);
+
+        _windows.Front = Notes; // someone put it in front: real typing arrives there, and is better
+        device.Receive(new TextInput("真"));
+        Assert.Equal([new TextTyped("真")], _desktop.Actions);
+        _desktop.Actions.Clear();
+
+        device.Receive(new ButtonDown(MouseButton.Left)); // at 1500: only real input works there
+        device.Receive(new ButtonUp(MouseButton.Left));
+        Assert.Contains(new ButtonPressed(MouseButton.Left), _desktop.Actions);
+        Assert.Equal(4, _windows.Log.Count);
+    }
+
     private sealed class RecordingWindows : IWindowPort
     {
         public List<string> Log { get; } = [];
@@ -305,6 +335,10 @@ public class WindowControlTests
         public WindowPlace? Locate(uint window) => Closed ? null : Place;
         public void Restore(uint window) => Log.Add($"restore {window}");
         public void BringToFront(uint window) => Log.Add("front");
+        public uint? Front { get; set; }
+        public Func<int, int, uint?> TakesInput { get; set; } = (_, _) => null;
+        public bool IsInFront(uint window) => Front == window;
+        public uint? TakesInputAt(int x, int y) => TakesInput(x, y);
         public void MoveTo(uint window, int x, int y) => Log.Add($"move {x} {y}");
         public void Press(uint window, MouseButton button, int x, int y) => Log.Add($"press {button} {x} {y}");
         public void Release(uint window, MouseButton button, int x, int y) => Log.Add($"release {button} {x} {y}");

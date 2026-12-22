@@ -130,6 +130,8 @@ internal sealed class PrintingWindows((int Width, int Height) size) : IWindowPor
     }
 
     public void BringToFront(uint window) => Print(window, "放到前台");
+    public bool IsInFront(uint window) => false;
+    public uint? TakesInputAt(int x, int y) => null;
     public void MoveTo(uint window, int x, int y) => Print(window, $"光标到 {x},{y}");
 
     public void Press(uint window, MouseButton button, int x, int y)

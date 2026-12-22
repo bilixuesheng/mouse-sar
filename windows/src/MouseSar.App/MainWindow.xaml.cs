@@ -35,7 +35,7 @@ public sealed partial class MainWindow : Window
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
     private readonly CastManager _cast;
-    private readonly WindowPort _windows = new();
+    private readonly WindowPort _windows;
     private readonly WindowPreviews _previews = new();
     private readonly WindowsClipboard _clipboard = new();
     private readonly TransferCenter _transfers;
@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
         Root.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         AppIcon.Apply(AppWindow);
         _cast = new CastManager(new ScreenCastSource(() => _session!.CursorFrame()));
+        _windows = new WindowPort(_clipboard);
         _transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"));
         _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
         {
@@ -69,7 +70,7 @@ public sealed partial class MainWindow : Window
             ScreenCast = _cast,
             Windows = _windows,
             Transfers = _transfers,
-        }) { PopupsEnabled = _settings.ReceivePopups };
+        }) { PopupsEnabled = _settings.ReceivePopups, BackgroundClicks = _settings.BackgroundClicks };
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(() => _previews.WithCursors(_session.CursorFrame()));
         _session.ControlledWindowsChanged += ShowPreviews;
@@ -84,6 +85,7 @@ public sealed partial class MainWindow : Window
         _cast.CastFailed += (_, reason) => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{reason}（详情见 {CastLog.Path}）");
         PopupsSwitch.IsOn = _settings.ReceivePopups;
         PreviewSwitch.IsOn = _settings.WindowPreview;
+        BackgroundClicksSwitch.IsOn = _settings.BackgroundClicks;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
         PortBox.Value = _settings.Port;
@@ -225,6 +227,14 @@ public sealed partial class MainWindow : Window
         _settings = _settings with { WindowPreview = PreviewSwitch.IsOn };
         _settings.Save(SettingsPath);
         ShowPreviews();
+    }
+
+    private void OnBackgroundClicksToggled(object sender, RoutedEventArgs e)
+    {
+        if (BackgroundClicksSwitch.IsOn == _settings.BackgroundClicks) return; // initial load, not a user change
+        _session.BackgroundClicks = BackgroundClicksSwitch.IsOn;
+        _settings = _settings with { BackgroundClicks = BackgroundClicksSwitch.IsOn };
+        _settings.Save(SettingsPath);
     }
 
     /// <summary>单独控制预览: with the switch off, only the 独立光标 on the window shows that someone controls it.</summary>

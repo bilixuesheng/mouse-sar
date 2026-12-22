@@ -27,6 +27,14 @@ public interface IWindowPort
     /// <summary>Makes it the foreground window, if it is not; real mouse and keyboard input reaches it when this returns.</summary>
     void BringToFront(uint window);
 
+    bool IsInFront(uint window);
+
+    /// <summary>
+    /// The window on top at this point, if everything a click there may turn into can be done in the background; null for
+    /// what only real input does (title bars, games, controls without a window of their own).
+    /// </summary>
+    uint? TakesInputAt(int x, int y);
+
     /// <summary>The cursor is over the window here now; a drag while a button is held.</summary>
     void MoveTo(uint window, int x, int y);
 

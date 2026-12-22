@@ -7,7 +7,7 @@ Windows 允许多画一个光标。做法是一个置顶、鼠标可穿透的透
 
 ## Considered Options
 
-- **PostMessage 直接发点击消息**：不动鼠标，但 WinUI、UWP、Chromium、Electron 这类没有子窗口句柄的界面收不到，不可靠。
+- **PostMessage 直接发点击消息**：不动鼠标，但 WinUI、UWP、Chromium、Electron 这类没有子窗口句柄的界面收不到，不可靠。单独控制窗口用它加 UI 自动化，见 `0003`。
 - **用注入触摸来点击**：系统鼠标不闪，但右键、滚轮、拖拽都会变成触摸的语义，而且触摸本身也可能移动、隐藏系统光标。
 - **MultiPoint Mouse SDK**：已废弃，只能在它自己的 WPF 控件里用，不能操作整个系统。
 - **不做独立光标**：用户希望多人能各有一个光标，所以否决。

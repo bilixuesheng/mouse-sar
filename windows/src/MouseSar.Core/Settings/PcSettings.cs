@@ -14,6 +14,9 @@ public sealed record PcSettings
     /// <summary>单独控制预览: show a small live picture of a window while a 手机端 controls it alone.</summary>
     public bool WindowPreview { get; init; } = true;
 
+    /// <summary>后台点击: 独立光标 click without moving the system cursor, where the program allows it.</summary>
+    public bool BackgroundClicks { get; init; }
+
     /// <summary>一键断开 hotkey, as text like "Ctrl+Alt+Shift+D"; <see cref="DisconnectHotkey"/> parses it.</summary>
     public string DisconnectAllHotkey { get; init; } = Hotkey.DisconnectAllDefault.ToString();
 
