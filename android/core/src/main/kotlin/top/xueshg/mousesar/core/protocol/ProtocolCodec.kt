@@ -67,6 +67,9 @@ object ProtocolCodec {
     private const val TYPE_WINDOW_CAST_STARTED: Byte = 0x93.toByte()
     private const val TYPE_WINDOW_STATE: Byte = 0x94.toByte()
     private const val TYPE_SET_WINDOW_IN_FRONT: Byte = 0x95.toByte()
+    private const val TYPE_LIST_FOLDER: Byte = 0xA0.toByte()
+    private const val TYPE_FOLDER_ENTRIES: Byte = 0xA1.toByte()
+    private const val TYPE_FETCH_PATH: Byte = 0xA2.toByte()
     private const val MAX_TOUCH_CONTACTS = 10
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
@@ -74,7 +77,7 @@ object ProtocolCodec {
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
         0x24, 0x30, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x60, 0x70, 0x71,
         0x72, 0x73, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
-        0x90, 0x91, 0x92, 0x93, 0x94, 0x95,
+        0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0xA0, 0xA1, 0xA2,
     )
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
@@ -128,7 +131,14 @@ object ProtocolCodec {
             is SetClipboardSync -> byteArrayOf(TYPE_SET_CLIPBOARD_SYNC, if (message.on) 1 else 0)
             is FileOffer -> ByteBuffer.allocate(13).put(TYPE_FILE_OFFER).putInt(message.id).putLong(message.size).array() +
                 utf8WithLength(message.name)
-            is SendFile -> ByteBuffer.allocate(9).put(TYPE_SEND_FILE).putLong(message.size).array() + utf8WithLength(message.name)
+            is SendFile -> ByteBuffer.allocate(9).put(TYPE_SEND_FILE).putLong(message.size).array() + utf8WithLength(message.name) +
+                if (message.folder.isEmpty()) byteArrayOf() else utf8WithLength(message.folder)
+            is ListFolder -> byteArrayOf(TYPE_LIST_FOLDER) + message.path.toByteArray(Charsets.UTF_8)
+            is FolderEntries -> ByteBuffer.allocate(4).put(TYPE_FOLDER_ENTRIES).put(if (message.last) 1 else 0).putShort(message.entries.size.toU16Checked()).array() +
+                message.entries.fold(byteArrayOf()) { all, e ->
+                    all + ByteBuffer.allocate(17).put(e.kind.ordinal.toByte()).putLong(e.size).putLong(e.time).array() + utf8WithLength(e.name) + utf8WithLength(e.path)
+                }
+            is FetchPath -> byteArrayOf(TYPE_FETCH_PATH) + message.path.toByteArray(Charsets.UTF_8)
             is FetchFile -> ByteBuffer.allocate(5).put(TYPE_FETCH_FILE).putInt(message.id).array()
             FileAccepted -> byteArrayOf(TYPE_FILE_ACCEPTED)
             is FileRefused -> byteArrayOf(TYPE_FILE_REFUSED) + message.reason.toByteArray(Charsets.UTF_8)
@@ -244,8 +254,11 @@ object ProtocolCodec {
                 FileOffer(payload.getInt(), payload.getLong(), payload.readUtf8WithLength()).also { payload.requireEnd() }
             }
             body[0] == TYPE_SEND_FILE -> malformedOnUnderflow("file") {
-                SendFile(payload.getLong(), payload.readUtf8WithLength()).also { payload.requireEnd() }
+                SendFile(payload.getLong(), payload.readUtf8WithLength(), if (payload.hasRemaining()) payload.readUtf8WithLength() else "").also { payload.requireEnd() }
             }
+            body[0] == TYPE_LIST_FOLDER -> ListFolder(utf8(payload))
+            body[0] == TYPE_FOLDER_ENTRIES -> decodeFolderEntries(payload)
+            body[0] == TYPE_FETCH_PATH && size > 0 -> FetchPath(utf8(payload))
             body[0] == TYPE_FETCH_FILE && size == 4 -> FetchFile(payload.getInt())
             body[0] == TYPE_FILE_ACCEPTED && size == 0 -> FileAccepted
             body[0] == TYPE_FILE_REFUSED -> FileRefused(utf8(payload))
@@ -357,6 +370,19 @@ object ProtocolCodec {
         }
         payload.requireEnd()
         WindowList(windows)
+    }
+
+    private fun decodeFolderEntries(payload: ByteBuffer): FolderEntries = malformedOnUnderflow("folder entries") {
+        val last = payload.get().toInt()
+        if (last !in 0..1) throw ProtocolException("Malformed folder entries")
+        val entries = List(payload.readU16()) {
+            val kind = PcEntryKind.entries.getOrNull(payload.get().toInt()) ?: throw ProtocolException("Malformed folder entries")
+            val size = payload.getLong()
+            val time = payload.getLong()
+            PcEntry(kind, payload.readUtf8WithLength(), size, time, payload.readUtf8WithLength())
+        }
+        payload.requireEnd()
+        FolderEntries(last == 1, entries)
     }
 
     private fun decodeAnnounce(payload: ByteBuffer): Announce = malformedOnUnderflow("announce") {

@@ -66,9 +66,19 @@ fun PageTitle(title: String, subtitle: String? = null) {
     }
 }
 
-/** The frame of a [SubPage]: a back button and title that stay at the top, the content scrolling under them. */
+/**
+ * The frame of a [SubPage]: a back button, title and [actions] that stay at the top, the content scrolling under them.
+ * With [scrolling] off the content fills what is left and scrolls by itself, for long lists.
+ */
 @Composable
-fun SubPageFrame(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun SubPageFrame(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    scrolling: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
     Column(
@@ -82,9 +92,14 @@ fun SubPageFrame(title: String, onBack: () -> Unit, modifier: Modifier = Modifie
                 modifier = Modifier.semantics { contentDescription = "返回" },
             ) { Icon(MouseSarIcons.Back, null) }
             Spacer(Modifier.size(12.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+            Text(
+                title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            actions()
         }
-        Column(
+        if (!scrolling) Column(Modifier.weight(1f).widthIn(max = MaxPageWidth).fillMaxWidth(), content = content)
+        else Column(
             Modifier.weight(1f).widthIn(max = MaxPageWidth).fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             content = content,

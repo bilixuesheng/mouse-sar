@@ -18,7 +18,8 @@ Directory.CreateDirectory(folder);
 var identity = PcIdentity.LoadOrCreate(Path.Combine(folder, "identity.pfx"));
 using var cast = new CastManager(new FileCastSource(video, size));
 var clipboard = new FileClipboard(Path.Combine(folder, "clipboard.txt"));
-var transfers = new TransferCenter(clipboard, Path.Combine(folder, "received"), Path.Combine(folder, "sent"));
+var transfers = new TransferCenter(clipboard, Path.Combine(folder, "received"), Path.Combine(folder, "sent"),
+    new PcFolders([("桌面", Directory.CreateDirectory(Path.GetFullPath(Path.Combine(folder, "desktop"))).FullName)])) { BrowsingAllowed = true };
 transfers.Received += t => Print($"收到文件：{t.Path}（{t.Size} 字节，来自 {t.DeviceName}）");
 transfers.TextReceived += (d, text) => Print($"{d.Name} 发来剪贴板：{text}");
 var session = new SessionCore(new PrintingDesktop(), new SessionOptions

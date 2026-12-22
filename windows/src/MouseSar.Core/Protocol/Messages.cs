@@ -163,7 +163,8 @@ public sealed record SetClipboardSync(bool On) : Message;
 public sealed record FileOffer(int Id, long Size, string Name) : Message;
 
 /// <summary>First frame on a file connection: the 手机端 sends a file. <see cref="Size"/> is -1 when it does not know.</summary>
-public sealed record SendFile(long Size, string Name) : Message;
+/// <param name="Folder">浏览磁盘: the folder it goes to; empty for where received files go.</param>
+public sealed record SendFile(long Size, string Name, string Folder = "") : Message;
 
 /// <summary>First frame on a file connection: the 手机端 takes up a <see cref="FileOffer"/>.</summary>
 public sealed record FetchFile(int Id) : Message;
@@ -176,6 +177,36 @@ public sealed record FileRefused(string Reason) : Message;
 
 /// <summary>The receiving side has the whole file safely stored.</summary>
 public sealed record FileDone : Message;
+
+/// <summary>浏览磁盘, first frame on a connection of its own: what is in this folder? Empty asks for the drives and usual folders.</summary>
+public sealed record ListFolder(string Path) : Message;
+
+public enum PcEntryKind : byte
+{
+    File = 0,
+    Folder = 1,
+    Drive = 2,
+
+    /// <summary>A usual folder, such as 桌面, among the drives.</summary>
+    Place = 3,
+}
+
+/// <summary>Something in a folder, or among the drives.</summary>
+/// <param name="Size">Of a file; of a drive, what is free on it.</param>
+/// <param name="Time">When it was changed, in Unix seconds.</param>
+/// <param name="Path">Of drives and places only: the others are in the folder that was asked for.</param>
+public sealed record PcEntry(PcEntryKind Kind, string Name, long Size = 0, long Time = 0, string Path = "");
+
+/// <summary>Part of the answer to <see cref="ListFolder"/>, in no particular order.</summary>
+public sealed record FolderEntries(bool Last, IReadOnlyList<PcEntry> Entries) : Message
+{
+    public bool Equals(FolderEntries? other) => other is not null && Last == other.Last && Entries.SequenceEqual(other.Entries);
+
+    public override int GetHashCode() => Entries.Aggregate(Last.GetHashCode(), HashCode.Combine);
+}
+
+/// <summary>浏览磁盘, first frame on a file connection: the 手机端 takes this file. Goes on as after <see cref="FetchFile"/>.</summary>
+public sealed record FetchPath(string Path) : Message;
 
 /// <summary>单独控制窗口: asks for the <see cref="WindowList"/>.</summary>
 public sealed record RequestWindows : Message;

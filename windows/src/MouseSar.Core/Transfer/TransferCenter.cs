@@ -23,8 +23,13 @@ public sealed record Transfer(
 /// <summary>剪贴板互传 and 文件互传 with every connected 手机端. Thread-safe.</summary>
 /// <param name="receiveFolder">Where files from 手机端 go; created when the first one arrives.</param>
 /// <param name="sentFolder">For clipboard pictures and long texts on their way out, which are no files yet.</param>
-public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolder, string sentFolder, TimeProvider? time = null) : ITransferPort
+/// <param name="folders">浏览磁盘; null when this 电脑端 has none to show.</param>
+public sealed class TransferCenter(
+    IClipboardPort clipboard, string receiveFolder, string sentFolder, PcFolders? folders = null, TimeProvider? time = null) : ITransferPort
 {
+    /// <summary>For the user of a 手机端 that asks while <see cref="BrowsingAllowed"/> is off.</summary>
+    public const string BrowsingOff = "电脑端没有开这个功能。在电脑上打开 Mouse SAR，把设置里的“允许手机浏览电脑磁盘”打开，再回来重试。";
+
     /// <summary>Finished transfers that stay in <see cref="Transfers"/>.</summary>
     private const int MaxFinished = 20;
 
@@ -34,6 +39,7 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
     private readonly Dictionary<int, string?> _syncing = []; // 手机端 that follow the clipboard, and the last text each has
     private int _nextId;
     private bool _listening;
+    private volatile bool _browsingAllowed;
 
     public event Action<int, Message>? Outgoing;
 
@@ -52,6 +58,20 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
     public IReadOnlyList<Transfer> Transfers
     {
         get { lock (_lock) return [.. _items.Select(i => i.Shown).Reverse()]; }
+    }
+
+    /// <summary>浏览磁盘: whether 手机端 may look into the folders here, take files from them and put files there. Off stops what is running.</summary>
+    public bool BrowsingAllowed
+    {
+        get => _browsingAllowed;
+        set
+        {
+            _browsingAllowed = value;
+            if (value) return;
+            List<int> running;
+            lock (_lock) running = [.. _items.Where(i => i.Browsed).Select(i => i.Shown.Id)];
+            foreach (var id in running) Cancel(id);
+        }
     }
 
     /// <summary>Offers a file to a 手机端, which then fetches it.</summary>
@@ -138,9 +158,29 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
     {
         switch (request)
         {
-            case SendFile file: Receive(from, file, stream, drop); break;
+            case SendFile { Folder: "" } file: Receive(from, file, null, stream, drop); break;
+            case SendFile file: Browse(stream, _ => Receive(from, file, PcFolders.Full(file.Folder), stream, drop)); break;
             case FetchFile fetch: Deliver(from, fetch.Id, stream, drop); break;
+            case FetchPath fetch: Browse(stream, _ => Deliver(from, new FileInfo(PcFolders.Full(fetch.Path)), stream, drop)); break;
+            case ListFolder list:
+                Browse(stream, f =>
+                {
+                    foreach (var part in PcFolders.InFrames(f.List(list.Path))) Write(stream, part);
+                });
+                break;
         }
+    }
+
+    /// <summary>浏览磁盘: serves a request, or tells the 手机端 why not.</summary>
+    private void Browse(Stream stream, Action<PcFolders> serve)
+    {
+        if (folders is null || !BrowsingAllowed)
+        {
+            TryWrite(stream, new FileRefused(BrowsingOff));
+            return;
+        }
+        try { serve(folders); }
+        catch (Exception e) when (IsTransferProblem(e)) { TryWrite(stream, new FileRefused(Explain(e, "手机那边断开了"))); }
     }
 
     /// <summary>The clipboard has changed: every 手机端 that follows it gets the text it does not have yet.</summary>
@@ -199,10 +239,25 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
             return;
         }
         Changed?.Invoke();
+        Deliver(item, stream);
+    }
+
+    /// <summary>电脑端 → 手机端: a file that the 手机端 found itself.</summary>
+    private void Deliver(ConnectedDevice to, FileInfo file, Stream stream, Action drop)
+    {
+        if (!file.Exists) throw new FileNotFoundException();
+        Deliver(Add(to, file.Name, file.Length, incoming: false, file.FullName, drop, browsed: true), stream);
+    }
+
+    private void Deliver(Item item, Stream stream)
+    {
+        var accepted = false;
         try
         {
-            using var file = File.OpenRead(item.Shown.Path!);
+            // Also one that a program is still writing to, such as a log.
+            using var file = new FileStream(item.Shown.Path!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             Write(stream, new FileAccepted());
+            accepted = true;
             FileChunks.Send(file, stream, moved => Progress(item, moved));
             if (ProtocolCodec.ReadFrame(stream) is not FileDone) throw new IOException("手机没有存好这个文件");
             Finish(item, item.Shown.Path!);
@@ -211,19 +266,22 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
         {
             if (!Fail(item, Explain(e, "手机那边断开了"))) return;
             // Before any contents went out the 手机端 can still be told why.
-            if (item.Shown.Moved == 0 && e is FileNotFoundException or UnauthorizedAccessException) TryWrite(stream, new FileRefused(item.Shown.Problem!));
+            if (!accepted) TryWrite(stream, new FileRefused(item.Shown.Problem!));
         }
     }
 
     /// <summary>手机端 → 电脑端.</summary>
-    private void Receive(ConnectedDevice from, SendFile request, Stream stream, Action drop)
+    /// <param name="chosen">浏览磁盘: the folder it goes to instead of <see cref="ReceiveFolder"/>.</param>
+    private void Receive(ConnectedDevice from, SendFile request, string? chosen, Stream stream, Action drop)
     {
-        var item = Add(from, ReceivedFiles.SafeName(request.Name), request.Size, incoming: true, path: null, drop);
-        var part = Path.Combine(receiveFolder, $"{Guid.NewGuid():N}.part");
+        if (chosen is not null && !Directory.Exists(chosen)) throw new DirectoryNotFoundException();
+        var folder = chosen ?? receiveFolder;
+        var item = Add(from, ReceivedFiles.SafeName(request.Name), request.Size, incoming: true, path: null, drop, browsed: chosen is not null);
+        var part = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
         try
         {
-            Directory.CreateDirectory(receiveFolder);
-            if (request.Size > FreeSpace(receiveFolder)) throw new IOException("电脑磁盘空间不够");
+            if (chosen is null) Directory.CreateDirectory(folder);
+            if (request.Size > FreeSpace(folder)) throw new IOException("电脑磁盘空间不够");
             long size;
             using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.Write))
             {
@@ -231,7 +289,7 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
                 size = FileChunks.Receive(stream, file, moved => Progress(item, moved));
             }
             if (request.Size >= 0 && size != request.Size) throw new IOException("文件在传输过程中变了，请重发");
-            var path = ReceivedFiles.MoveIntoPlace(part, receiveFolder, request.Name);
+            var path = ReceivedFiles.MoveIntoPlace(part, folder, request.Name);
             Finish(item, path);
             TryWrite(stream, new FileDone());
             Received?.Invoke(item.Shown);
@@ -256,6 +314,10 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
     {
         EndOfStreamException or ObjectDisposedException or InvalidOperationException or ProtocolException => brokeOff,
         IOException { InnerException: System.Net.Sockets.SocketException } => brokeOff,
+        UnauthorizedAccessException => "电脑上没有权限读写这里",
+        FileNotFoundException or DirectoryNotFoundException => "它已经不在电脑上了",
+        IOException { HResult: unchecked((int)0x80070020) } => "电脑上别的程序正占着它", // ERROR_SHARING_VIOLATION
+        IOException { HResult: unchecked((int)0x80070070) } => "电脑磁盘空间不够", // ERROR_DISK_FULL
         _ => e.Message,
     };
 
@@ -277,13 +339,13 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
-    private Item Add(ConnectedDevice device, string name, long size, bool incoming, string? path, Action? drop)
+    private Item Add(ConnectedDevice device, string name, long size, bool incoming, string? path, Action? drop, bool browsed = false)
     {
         Item item;
         lock (_lock)
         {
-            var state = incoming ? TransferState.Running : TransferState.Waiting;
-            item = new Item(device, new Transfer(++_nextId, device.Name, name, size, incoming, state, 0, path, null)) { Drop = drop };
+            var state = incoming || browsed ? TransferState.Running : TransferState.Waiting;
+            item = new Item(device, new Transfer(++_nextId, device.Name, name, size, incoming, state, 0, path, null)) { Drop = drop, Browsed = browsed };
             _items.Add(item);
         }
         Changed?.Invoke();
@@ -326,7 +388,7 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
     /// <summary>After <paramref name="item"/> is over: drops its temporary file, and the oldest finished transfers from the list.</summary>
     private void Tidy(Item item)
     {
-        if (!item.Shown.Incoming && Path.GetDirectoryName(item.Shown.Path) == sentFolder)
+        if (!item.Shown.Incoming && !item.Browsed && Path.GetDirectoryName(item.Shown.Path) == sentFolder)
         {
             try { File.Delete(item.Shown.Path!); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -341,5 +403,8 @@ public sealed class TransferCenter(IClipboardPort clipboard, string receiveFolde
         public string Fingerprint => device.Fingerprint;
         public Transfer Shown { get; set; } = shown;
         public Action? Drop { get; set; }
+
+        /// <summary>浏览磁盘: from or to a folder that the 手机端 chose.</summary>
+        public bool Browsed { get; init; }
     }
 }

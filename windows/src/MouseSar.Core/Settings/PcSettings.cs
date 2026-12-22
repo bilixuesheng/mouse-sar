@@ -17,6 +17,9 @@ public sealed record PcSettings
     /// <summary>后台点击: 独立光标 click without moving the system cursor, where the program allows it.</summary>
     public bool BackgroundClicks { get; init; }
 
+    /// <summary>浏览磁盘: paired 手机端 may look through the folders here, take files and put files there.</summary>
+    public bool BrowseFolders { get; init; }
+
     /// <summary>一键断开 hotkey, as text like "Ctrl+Alt+Shift+D"; <see cref="DisconnectHotkey"/> parses it.</summary>
     public string DisconnectAllHotkey { get; init; } = Hotkey.DisconnectAllDefault.ToString();
 

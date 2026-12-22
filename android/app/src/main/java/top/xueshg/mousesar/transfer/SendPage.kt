@@ -49,12 +49,13 @@ import top.xueshg.mousesar.ui.SubPageFrame
 import top.xueshg.mousesar.ui.SwitchRow
 import top.xueshg.mousesar.ui.sharedContainer
 
-/** Ties the page to the button that opens it. */
+/** Tie each page to the button that opens it. */
 const val SEND_CONTAINER = "send"
+const val BROWSE_CONTAINER = "browse"
 
-/** 互传: photos, files and the clipboard to the 电脑端 and back, 弹窗消息, and every file on its way. */
+/** 互传: photos, files and the clipboard to the 电脑端 and back, its disks, 弹窗消息, and every file on its way. */
 @Composable
-fun SendPage(onPopup: () -> Unit, onBack: () -> Unit) {
+fun SendPage(onPopup: () -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = AppSettings.get(context)
     val transfers by Transfers.list.collectAsState()
@@ -76,6 +77,7 @@ fun SendPage(onPopup: () -> Unit, onBack: () -> Unit) {
                 Tile("把手机剪贴板\n发给电脑", MouseSarIcons.ClipboardOut, Modifier.weight(1f)) { Transfers.sendClipboard(context) }
                 Tile("把电脑剪贴板\n拿到手机", MouseSarIcons.ClipboardIn, Modifier.weight(1f)) { Transfers.fetchClipboard() }
             }
+            WideTile("浏览电脑磁盘", "把电脑上的文件拿到手机，或放进任意文件夹", MouseSarIcons.Drive, Modifier.sharedContainer(BROWSE_CONTAINER), onBrowse)
         }
         SettingGroup(note = "安卓不允许后台读取剪贴板：在别处复制的内容，回到 Mouse SAR 时才会发给电脑；电脑上复制的会马上到手机。") {
             SwitchRow("剪贴板自动同步", "一边复制文字，另一边直接粘贴", settings.clipboardSync) {
@@ -110,6 +112,22 @@ private fun Tile(label: String, icon: ImageVector, modifier: Modifier, onClick: 
     }
 }
 
+@Composable
+private fun WideTile(label: String, description: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick, modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = colors.primaryContainer) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(28.dp), tint = colors.onPrimaryContainer)
+            Spacer(Modifier.size(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall, color = colors.onPrimaryContainer)
+                Text(description, style = MaterialTheme.typography.bodySmall, color = colors.onPrimaryContainer)
+            }
+            Icon(MouseSarIcons.Forward, null, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+        }
+    }
+}
+
 /** One file: what became of it, how far it is, and what can be done about it. Tapping one that is here opens it. */
 @Composable
 internal fun TransferRow(transfer: Transfer) {
@@ -140,7 +158,8 @@ internal fun TransferRow(transfer: Transfer) {
             }
             when {
                 !over -> IconButton(onClick = { Transfers.cancel(transfer.id) }, Modifier.semantics { contentDescription = "取消" }) { Icon(MouseSarIcons.Close, null) }
-                transfer.state == TransferState.Failed && !transfer.incoming -> TextButton(onClick = { Transfers.retry(context, transfer) }) { Text("重发") }
+                transfer.state == TransferState.Failed && Transfers.canRetry(transfer) ->
+                    TextButton(onClick = { Transfers.retry(context, transfer) }) { Text(if (transfer.incoming) "重试" else "重发") }
             }
         }
         if (transfer.state == TransferState.Running) {

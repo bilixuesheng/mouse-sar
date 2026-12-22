@@ -110,6 +110,10 @@
                                 <ToggleSwitch x:Name="BackgroundClicksSwitch" Header="独立光标点击时不动真鼠标（实验）" Toggled="OnBackgroundClicksToggled" />
                                 <TextBlock Text="程序支持时，点击直接送给光标下的窗口，也不会把它调到最前面；不支持的程序照旧。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
+                            <StackPanel Spacing="4">
+                                <ToggleSwitch x:Name="BrowseSwitch" Header="允许手机浏览电脑磁盘" Toggled="OnBrowseToggled" />
+                                <TextBlock Text="已配对的手机连着时，可以翻看所有磁盘、把文件拿到手机、把手机里的文件放进任意文件夹。不能删除、改名或覆盖；隐藏的文件不显示。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
                             <ToggleSwitch x:Name="AutostartSwitch" Header="开机自启（最高权限，不弹 UAC）" IsEnabled="False" Toggled="OnAutostartToggled" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <NumberBox x:Name="PortBox" Header="监听端口" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Hidden" Width="160" />

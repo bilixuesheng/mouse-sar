@@ -82,7 +82,7 @@ public sealed class ControlServer(
             return;
         }
 
-        if (first is SendFile or FetchFile)
+        if (first is SendFile or FetchFile or FetchPath or ListFolder)
         {
             tls.ReadTimeout = tls.WriteTimeout = FileTimeoutMillis;
             if (session.AuthorizeTransfer(fingerprint) is { } device) transfers?.Serve(device, first, tls, client.Dispose);

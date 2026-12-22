@@ -116,7 +116,7 @@ class ProtocolGoldenSampleTest {
             "RequestClipboard" -> RequestClipboard
             "SetClipboardSync" -> SetClipboardSync(fields.getValue("on").toBooleanStrict())
             "FileOffer" -> FileOffer(fields.getValue("id").toInt(), fields.getValue("size").toLong(), fields.getValue("name"))
-            "SendFile" -> SendFile(fields.getValue("size").toLong(), fields.getValue("name"))
+            "SendFile" -> SendFile(fields.getValue("size").toLong(), fields.getValue("name"), fields["folder"].orEmpty())
             "FetchFile" -> FetchFile(fields.getValue("id").toInt())
             "FileAccepted" -> FileAccepted
             "FileRefused" -> FileRefused(fields.getValue("reason"))
@@ -138,6 +138,15 @@ class ProtocolGoldenSampleTest {
             )
             "WindowState" -> WindowState(WindowCondition.valueOf(fields.getValue("state")))
             "SetWindowInFront" -> SetWindowInFront(fields.getValue("on").toBooleanStrict())
+            "ListFolder" -> ListFolder(fields.getValue("path"))
+            "FolderEntries" -> FolderEntries(
+                fields.getValue("last").toBooleanStrict(),
+                fields.getValue("entries").takeIf { it.isNotEmpty() }?.split(";")?.map { e ->
+                    val p = e.split(",")
+                    PcEntry(PcEntryKind.valueOf(p[0]), p[3], p[1].toLong(), p[2].toLong(), p[4])
+                } ?: emptyList(),
+            )
+            "FetchPath" -> FetchPath(fields.getValue("path"))
             else -> error("Unknown message in golden sample: $text")
         }
     }

@@ -21,6 +21,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +40,8 @@ import top.xueshg.mousesar.cast.CastTargetList
 import top.xueshg.mousesar.cast.WindowBar
 import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.core.protocol.DisplayInfo
+import top.xueshg.mousesar.core.protocol.PcEntry
+import top.xueshg.mousesar.core.protocol.PcEntryKind
 import top.xueshg.mousesar.core.protocol.WindowCondition
 import top.xueshg.mousesar.core.protocol.WindowInfo
 import top.xueshg.mousesar.home.HomePage
@@ -54,6 +58,10 @@ import top.xueshg.mousesar.settings.TouchpadSettings
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.shell.CursorMode
 import top.xueshg.mousesar.shell.visibleTabs
+import top.xueshg.mousesar.transfer.BrowseFolders
+import top.xueshg.mousesar.transfer.Crumb
+import top.xueshg.mousesar.transfer.FolderRows
+import top.xueshg.mousesar.transfer.PickedBar
 import top.xueshg.mousesar.transfer.SendPage
 import top.xueshg.mousesar.transfer.Transfer
 import top.xueshg.mousesar.transfer.TransferRow
@@ -104,6 +112,9 @@ class ScreenshotsTest {
 
     @Test
     fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true)) { SettingsPage(page, {}) {} } }
+
+    @Test
+    fun settingsDark() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true), dark = true) { SettingsPage(page, {}) {} } }
 
     @Test
     fun touchpadSettings() = paparazzi.snapshot { Page { TouchpadSettings {} } }
@@ -204,7 +215,7 @@ class ScreenshotsTest {
     }
 
     @Test
-    fun send() = paparazzi.snapshot { Page { SendPage({}) {} } }
+    fun send() = paparazzi.snapshot { Page { SendPage({}, {}) {} } }
 
     @Test
     fun transfers() {
@@ -216,6 +227,40 @@ class ScreenshotsTest {
             Transfer(4, pc, "截图.png", 220_000, true, TransferState.Waiting),
         )
         paparazzi.snapshot { Page { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(16.dp)) { SettingGroup("文件") { files.forEach { TransferRow(it) } } } } }
+    }
+
+    private val photos = listOf(
+        PcEntry(PcEntryKind.Folder, "2026 年旅行", time = 1_790_000_000),
+        PcEntry(PcEntryKind.Folder, "证件", time = 1_780_000_000),
+        PcEntry(PcEntryKind.File, "IMG_20261222_103015.jpg", 3_400_000, 1_797_900_000),
+        PcEntry(PcEntryKind.File, "一个名字非常非常长所以要折成两行才放得下的文件最终版（3）.docx", 18_000, 1_797_000_000),
+        PcEntry(PcEntryKind.File, "会议录像.mp4", 734_003_200, 1_796_000_000),
+    )
+
+    /** 浏览电脑磁盘: where it starts, in a folder, and with files picked. */
+    @Composable
+    private fun Browse(path: String = "") {
+        val drives = listOf("桌面", "下载", "文档", "图片").map { PcEntry(PcEntryKind.Place, it, path = it) } +
+            PcEntry(PcEntryKind.Drive, "Windows (C:)", 88_000_000_000, path = "C:\\") + PcEntry(PcEntryKind.Drive, "数据 (D:)", 1_200_000_000_000, path = "D:\\")
+        val known = remember { mutableStateMapOf("" to drives, "D:\\照片" to photos) }
+        val trail = if (path.isEmpty()) emptyList() else listOf(Crumb("数据 (D:)", "D:\\"), Crumb("照片", path))
+        BrowseFolders("pc", { known.getValue(it) }, emptyList(), {}, { _, _ -> }, {}, known = known, start = trail)
+    }
+
+    @Test
+    fun browseDrives() = paparazzi.snapshot { Page { Browse() } }
+
+    @Test
+    fun browseFolder() = paparazzi.snapshot { Page { Browse("D:\\照片") } }
+
+    @Test
+    fun browsePicked() = paparazzi.snapshot {
+        Page(dark = true) {
+            SubPageFrame("照片", {}, scrolling = false) {
+                Box(Modifier.weight(1f)) { FolderRows(photos, setOf(photos[2].name, photos[4].name), {}) {} }
+                PickedBar(listOf(photos[2], photos[4]), all = false, {}, {}, {})
+            }
+        }
     }
 
     /** 投什么, and the bar over the picture of a window that is controlled on its own. */
