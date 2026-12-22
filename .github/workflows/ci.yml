@@ -75,6 +75,12 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
+      - if: matrix.copy <= 2
+        shell: bash
+        run: | # two with the code from before the fix, to see that the check notices
+          git fetch -q --depth 1 origin 66aa5c84240984cd308408c926b3bbdae429f898
+          git checkout -q FETCH_HEAD -- windows/src/MouseSar.Platform/Windowing/WindowInput.cs
+          git diff --cached --stat
       - name: Cursor sheet (what the 独立光标 looks like)
         working-directory: windows
         run: dotnet run --project tools/MouseSar.CursorSheet -c Release -- ../dist/cursors.png 2
