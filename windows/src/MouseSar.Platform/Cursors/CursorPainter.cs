@@ -37,7 +37,7 @@ internal sealed class CursorPainter : IDisposable
         var (sin, cos) = Math.SinCos(v.Angle * Math.PI / 180);
         var centre = (X: CursorArt.GlowCentre.X * unit * v.Scale, Y: CursorArt.GlowCentre.Y * unit * v.Scale);
         var halo = ((float)(origin + centre.X * cos - centre.Y * sin), (float)(origin + centre.X * sin + centre.Y * cos), CursorArt.GlowReach * unit);
-        _compositor.Compose(canvas, width, height, tile.Pixels, tile.Width, origin, (v.BlurX, v.BlurY), halo, (v.GlowRgb, strength), dpi);
+        _compositor.Compose(canvas, width, height, tile.Pixels, tile.Width, origin, Streak(v, unit), halo, (v.GlowRgb, strength), dpi);
 
         if (v.Label is { Length: > 0 } text)
         {
@@ -54,7 +54,7 @@ internal sealed class CursorPainter : IDisposable
     public (Size Size, int Origin) Measure(CursorVisual v, float unit, float dpi)
     {
         var glow = (CursorArt.GlowReach + 0.5f) * unit;
-        var streak = Reach * unit + CursorVisual.MaxBlur + 12 * dpi;
+        var streak = Reach * unit + MaxStreak(unit) + 12 * dpi;
         var origin = (int)Math.Ceiling(Math.Max(glow, streak));
         var (right, bottom) = (origin, origin);
         if (v.Label is { Length: > 0 } text)
@@ -65,6 +65,16 @@ internal sealed class CursorPainter : IDisposable
         }
         return (new Size(origin + right, origin + bottom), origin);
     }
+
+    /// <summary>The motion streak to draw, no longer than fits the cursor's size.</summary>
+    private static (double X, double Y) Streak(CursorVisual v, float unit)
+    {
+        var length = Math.Sqrt(v.BlurX * v.BlurX + v.BlurY * v.BlurY);
+        var shorten = Math.Min(1, MaxStreak(unit) / Math.Max(length, 1e-9));
+        return (v.BlurX * shorten, v.BlurY * shorten);
+    }
+
+    private static double MaxStreak(float unit) => Math.Min(CursorVisual.MaxBlur, CursorVisual.MaxBlurSizes * unit);
 
     /// <summary>The sharp cursor on its own, hotspot in the middle of a square.</summary>
     private Picture DrawCursor(CursorVisual v, float unit, double seconds)

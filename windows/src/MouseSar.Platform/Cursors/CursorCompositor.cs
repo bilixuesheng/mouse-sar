@@ -151,7 +151,7 @@ internal sealed class CursorCompositor
         var copies = (int)Math.Round(Math.Max(Math.Abs(blur.X), Math.Abs(blur.Y)));
         if (copies < 2) return;
         var weights = new float[copies];
-        for (var k = 0; k < copies; k++) weights[k] = MathF.Pow(1 - (k + 1f) / copies, 1.4f);
+        for (var k = 0; k < copies; k++) weights[k] = 1 - 0.7f * (k + 1f) / copies; // as in the phone's preview
         var share = StreakStrength / weights.Sum();
         for (var k = 0; k < copies; k++)
         {

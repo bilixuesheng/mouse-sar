@@ -44,6 +44,7 @@ fun SettingsPage(padding: PaddingValues, openFloating: () -> Unit) {
             SensitivitySlider("独立光标灵敏度", settings.sensitivityIndependent) { settings.sensitivityIndependent = it }
             Hint("接管光标时 Windows 还会按自己的指针速度设置加速；独立光标用 Mouse SAR 自己的加速。")
             SwitchRow("自然滚动", "内容跟着手指走；关闭后双指下滑向下滚动", settings.naturalScroll) { settings.naturalScroll = it }
+            SwitchRow("双击按住拖动", "点一下再按住滑动，就是按着左键拖；关闭后单击没有延迟", settings.tapDrag) { settings.tapDrag = it }
         }
         SectionCard("独立光标") { CursorSettingsSection() }
         SectionCard("悬浮窗") {

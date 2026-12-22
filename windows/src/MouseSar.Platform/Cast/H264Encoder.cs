@@ -119,24 +119,58 @@ internal sealed class H264Encoder : IDisposable
         }
     }
 
+    /// <summary>
+    /// The asynchronous model hardware encoders use: they announce when they can take a frame and when they have output.
+    /// Frames are fed from a thread of their own, so waiting for the next one never holds back output that is ready.
+    /// </summary>
     private void RunAsync(Func<EncoderInput?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
     {
         using var events = _transform.QueryInterface<IMFMediaEventGenerator>();
-        using var registration = stop.Register(Shutdown);
-        while (!stop.IsCancellationRequested)
+        using var wanted = new SemaphoreSlim(0);
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        using var registration = ending.Token.Register(Shutdown); // wakes GetEvent below
+        Exception? feedFailure = null;
+        var feeder = new Thread(() =>
         {
-            using var e = events.GetEvent(0);
-            if (e.EventType == MediaEventTypes.TransformNeedInput)
+            try
             {
-                if (nextFrame() is not { Texture: { } texture } frame) return;
-                using var sample = GpuSample(texture, frame.Time);
-                _transform.ProcessInput(0, sample, 0);
+                while (true)
+                {
+                    wanted.Wait(ending.Token);
+                    if (nextFrame() is not { Texture: { } texture } frame) return;
+                    using var sample = GpuSample(texture, frame.Time);
+                    _transform.ProcessInput(0, sample, 0);
+                }
             }
-            else if (e.EventType == MediaEventTypes.TransformHaveOutput)
+            catch (OperationCanceledException) { }
+            catch (Exception) when (ending.IsCancellationRequested) { }
+            catch (Exception e)
             {
-                Drain(output);
+                feedFailure = e;
+                ending.Cancel();
+            }
+        }) { IsBackground = true, Name = "Mouse SAR encoder input", Priority = ThreadPriority.AboveNormal };
+        feeder.Start();
+        try
+        {
+            while (!ending.IsCancellationRequested)
+            {
+                using var e = events.GetEvent(0);
+                switch (e.EventType)
+                {
+                    case MediaEventTypes.TransformNeedInput: wanted.Release(); break;
+                    case MediaEventTypes.TransformHaveOutput: Drain(output); break;
+                    case MediaEventTypes.Error: e.Status.CheckError(); break;
+                }
             }
         }
+        catch (SharpGenException) when (feedFailure is not null) { /* woken by the feeder's failure, thrown below */ }
+        finally
+        {
+            ending.Cancel();
+            feeder.Join(TimeSpan.FromSeconds(2));
+        }
+        if (feedFailure is not null) throw new InvalidOperationException($"编码器不接受画面：{feedFailure.Message}", feedFailure);
     }
 
     private void RunSync(Func<EncoderInput?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)
@@ -168,6 +202,8 @@ internal sealed class H264Encoder : IDisposable
             {
                 using var type = _transform.GetOutputAvailableType(0, 0);
                 _transform.SetOutputType(0, type, 0);
+                // A hardware encoder announces its output again; asking before that is an error (E_UNEXPECTED).
+                if (IsHardware) return;
                 continue;
             }
             result.CheckError();
@@ -245,7 +281,6 @@ internal sealed class H264Encoder : IDisposable
         return sample;
     }
 
-    /// <summary>The first encoder that activates; for hardware ones (<paramref name="vendorId"/> set), only that GPU vendor's.</summary>
     /// <summary>An NV12 frame already in system memory (the CPU fallback path).</summary>
     private IMFSample MemorySample(byte[] nv12, long time)
     {
@@ -262,6 +297,7 @@ internal sealed class H264Encoder : IDisposable
         return sample;
     }
 
+    /// <summary>The first encoder that activates; for hardware ones (<paramref name="vendorId"/> set), only that GPU vendor's.</summary>
     private static (IMFTransform, bool)? Create(int flags, RegisterTypeInfo input, RegisterTypeInfo output, uint? vendorId)
     {
         using var found = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)flags, input, output);

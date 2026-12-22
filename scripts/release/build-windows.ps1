@@ -1,9 +1,10 @@
 # Builds the Windows release assets into $OutDir:
 #   MouseSar-<version>-win-x64-portable.zip  (unzip and run MouseSar.exe)
 #   MouseSar-<version>-win-x64-setup.exe     (Inno Setup installer; needs ISCC.exe)
+# Without -Version, the one in the VERSION file.
 # Used by .github/workflows/release.yml; runs the same locally (Windows PowerShell 5.1 or pwsh).
 param(
-    [Parameter(Mandatory = $true)][string]$Version,
+    [string]$Version = (Get-Content "$PSScriptRoot\..\..\VERSION" -Raw).Trim(),
     [string]$OutDir = "dist",
     [switch]$SkipInstaller
 )

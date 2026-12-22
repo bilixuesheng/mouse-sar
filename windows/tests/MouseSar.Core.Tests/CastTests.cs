@@ -63,6 +63,18 @@ public class CastTests
     }
 
     [Fact]
+    public void A_cast_that_breaks_down_tells_the_phone_why()
+    {
+        var device = Connect();
+        device.Receive(new StartCast(0, 0, 0, 60));
+
+        _cast.Fail(device.Id, "显卡罢工");
+
+        Assert.Equal(new CastStopped("显卡罢工"), _replies[^1]);
+        Assert.Null(_session.AuthorizeVideo(Phone)); // it has to ask again
+    }
+
+    [Fact]
     public void An_unknown_display_is_refused()
     {
         Connect().Receive(new StartCast(7, 0, 0, 60));
@@ -243,6 +255,9 @@ public class CastTests
         public void StartCast(int deviceId, DisplayInfo display, StartCast r) =>
             Log.Add($"start {deviceId} {display.Id} {r.MaxHeight} {r.BitrateKbps} {r.Fps}");
         public void StopCast(int deviceId) => Log.Add($"stop {deviceId}");
+        public void ServeVideo(int deviceId, Stream stream) { }
+        public event Action<int, string>? CastFailed;
+        public void Fail(int deviceId, string reason) => CastFailed?.Invoke(deviceId, reason);
     }
 }
 

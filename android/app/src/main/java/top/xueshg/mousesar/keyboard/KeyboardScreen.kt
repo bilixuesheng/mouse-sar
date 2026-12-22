@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,7 +45,7 @@ import top.xueshg.mousesar.core.protocol.TextInput
  * Portrait shows a row of common function and modifier keys; landscape (wider than tall) shows a full PC keyboard.
  * Modifiers: hold while pressing another key, tap once for the next key only, tap twice to lock.
  * Self-contained: the host only forwards [onMessages] to the 电脑端. [fitHeight] squeezes the key rows into whatever
- * height is left (the 悬浮窗) instead of giving each row a comfortable fixed height. [fullKeyboard] forces the full
+ * height is left (the 悬浮窗) instead of giving each row a comfortable height. [fullKeyboard] forces the full
  * PC keyboard (true) or the function-key rows (false) instead of choosing by the screen's shape.
  */
 @Composable
@@ -84,7 +84,9 @@ fun KeyboardScreen(
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             DraftField(draft, { draft = it }, ::sendDraft, compact = landscape || fitHeight)
             val rows = if (landscape) FULL_KEYBOARD else FUNCTION_ROWS
-            val keysModifier = if (landscape || fitHeight) Modifier.weight(1f) else Modifier.height((rows.size * 56).dp)
+            // Comfortable rows where there is room, squeezed ones where there is not (a small phone's input method is open).
+            val keysModifier = if (landscape || fitHeight) Modifier.weight(1f)
+                else Modifier.weight(1f, fill = false).heightIn(max = (rows.size * 56).dp)
             KeyRows(rows, keys, keysModifier.fillMaxWidth())
         }
     }

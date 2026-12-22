@@ -19,6 +19,8 @@ internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPor
 
     public void SetCursorPosition(int x, int y) => SystemCursor.MoveTo(x, y);
 
+    public void ShowSystemCursor(bool visible) => SystemCursor.Show(visible);
+
     public (int Left, int Top, int Width, int Height) VirtualScreen() => SystemCursor.VirtualScreen();
 
     public CursorStyle GetSystemCursorStyle() => SystemCursor.CurrentStyle();

@@ -73,6 +73,9 @@ public interface IDesktopPort
     /// <summary>Puts the system cursor at an absolute virtual-desktop position (瞬移点击).</summary>
     void SetCursorPosition(int x, int y);
 
+    /// <summary>Hides the system cursor everywhere, or shows it again (瞬移点击 hides it while it is away).</summary>
+    void ShowSystemCursor(bool visible);
+
     /// <summary>The virtual desktop (all displays) in pixels: left, top, width, height.</summary>
     (int Left, int Top, int Width, int Height) VirtualScreen();
 

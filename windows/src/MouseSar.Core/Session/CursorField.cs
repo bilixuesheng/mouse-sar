@@ -15,7 +15,13 @@ public sealed record CursorVisual(
     int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0, double Size = 1)
 {
     /// <summary>The longest motion blur there is, in pixels.</summary>
-    public const double MaxBlur = 56;
+    public const double MaxBlur = 140;
+
+    /// <summary>
+    /// The longest streak a renderer should draw, in cursor sizes: 设置 on the phone previews the cursor with the same
+    /// limit, so both look alike whatever the display scaling and 光标大小.
+    /// </summary>
+    public const double MaxBlurSizes = 1.8;
 }
 
 /// <summary>
@@ -38,7 +44,10 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public const double ClickScale = 0.78;
     private static readonly TimeSpan RestBeforeInference = TimeSpan.FromMilliseconds(80);
 
-    /// <summary>How long the motion blur "shutter" is open: the streak covers this much of the recent travel.</summary>
+    /// <summary>
+    /// How long the motion blur "shutter" is open: the streak covers this much of the recent travel. The renderer also
+    /// limits it to a little over the cursor's own size (<see cref="CursorVisual.MaxBlurSizes"/>).
+    /// </summary>
     public static readonly TimeSpan Exposure = TimeSpan.FromMilliseconds(14);
 
     /// <summary>
@@ -181,6 +190,15 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         (cursor.X, cursor.Y) = (x, y);
     }
 
+    /// <summary>触屏输入: the finger the cursor flew to has moved. Mid-flight the cursor heads for the new spot instead.</summary>
+    public void FollowTo(int deviceId, int x, int y)
+    {
+        if (!_cursors.TryGetValue(deviceId, out var cursor) || (cursor.X, cursor.Y) == (x, y)) return;
+        (cursor.X, cursor.Y) = (x, y);
+        cursor.LastMove = clock();
+        if (cursor.Flight is { } f) cursor.Flight = f with { X1 = x, Y1 = y };
+    }
+
     /// <summary>Cursors that came to rest somewhere new, and where: their style should be inferred there.</summary>
     public IReadOnlyList<(int DeviceId, double X, double Y)> StylesToInfer()
     {
@@ -298,13 +316,17 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         else _waiting.Enqueue((cursor, action));
     }
 
-    /// <summary>瞬移: remember where the system cursor is and move it to this cursor.</summary>
+    /// <summary>
+    /// 瞬移: remember where the system cursor is and move it to this cursor. It is hidden until it is back, or it would
+    /// flash up beside the 独立光标.
+    /// </summary>
     private void Take(Cursor cursor)
     {
         if (_owner != cursor)
         {
             _owner = cursor;
             _restoreTo = desktop.GetCursorPosition();
+            desktop.ShowSystemCursor(false);
         }
         desktop.SetCursorPosition(Round(cursor.X), Round(cursor.Y));
     }
@@ -313,6 +335,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     private void ReleaseOwnership()
     {
         desktop.SetCursorPosition(_restoreTo.X, _restoreTo.Y);
+        desktop.ShowSystemCursor(true);
         _owner = null;
         // Run waiting actions in order; once one takes the system cursor, only that device's next ones may follow.
         while (_waiting.TryPeek(out var next) && (_owner is null || _owner == next.Cursor))

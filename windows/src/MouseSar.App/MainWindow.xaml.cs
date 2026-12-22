@@ -7,6 +7,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
+using MouseSar.Core.Cast;
+using MouseSar.Core.Net;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
@@ -29,7 +31,7 @@ public sealed partial class MainWindow : Window
     private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Path.Combine(DataDir, "identity.pfx"));
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
-    private readonly CastManager _cast = new();
+    private readonly CastManager _cast = new(new ScreenCastSource());
     private readonly CursorOverlay _cursorOverlay;
     private readonly System.Threading.Timer _cursorStyles;
     private readonly TrayIcon _tray;
@@ -59,11 +61,10 @@ public sealed partial class MainWindow : Window
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(_session.CursorFrame);
         _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
-        _cast.Problem += (message, e) =>
-        {
-            CrashReport.Write(e, message);
-            DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{message}（详情见 {CrashReport.LogPath}）");
-        };
+        // Getting ready to hide the system cursor takes a moment the first time: not during the first click.
+        ThreadPool.QueueUserWorkItem(_ => SystemCursor.Show(true));
+        _cast.Report += CastLog.Write;
+        _cast.CastFailed += (_, reason) => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{reason}（详情见 {CastLog.Path}）");
         PopupsSwitch.IsOn = _settings.ReceivePopups;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
