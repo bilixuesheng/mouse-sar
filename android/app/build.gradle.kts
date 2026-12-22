@@ -48,6 +48,7 @@ android {
 
     testOptions {
         unitTests.all { it.useJUnitPlatform() }
+        unitTests.isIncludeAndroidResources = true
     }
 
     compileOptions {
@@ -75,6 +76,10 @@ dependencies {
     // Paparazzi screenshot tests (JUnit 4 rules, run on the JUnit Platform through the vintage engine).
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit.vintage)
+    // Tests that touch the screens (Robolectric, JUnit 4 as well).
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
 // Paparazzi's renderer needs Java 21; the app itself still targets Java 17.
