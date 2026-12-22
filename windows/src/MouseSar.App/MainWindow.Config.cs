@@ -33,15 +33,15 @@ public sealed partial class MainWindow
         if (FolderPicker.Pick(WinRT.Interop.WindowNative.GetWindowHandle(this), "把配置放到哪个文件夹") is { } place) MoveConfig(Config.Folder.In(place));
     }
 
-    private void OnConfigOpenClicked(object sender, RoutedEventArgs e) => Open(Config.Folder.Path, SettingsHint);
+    private void OnConfigOpenClicked(object sender, RoutedEventArgs e) => Open(Config.Folder.Path, Say);
 
-    /// <summary>Shows a folder in Explorer, or in <paramref name="hint"/> why that is not possible (its drive is gone, say).</summary>
-    private static void Open(string folder, TextBlock hint)
+    /// <summary>Shows a folder in Explorer, or <paramref name="say"/>s why that is not possible (its drive is gone, say).</summary>
+    private static void Open(string folder, Action<string> say)
     {
         try { Directory.CreateDirectory(folder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            hint.Text = $"打不开 {folder}：{e.Message}";
+            say($"打不开 {folder}：{e.Message}");
             return;
         }
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = false });
@@ -68,16 +68,16 @@ public sealed partial class MainWindow
                     case ContentDialogResult.None: return;
                     case ContentDialogResult.Primary:
                         Config.Folder.UseNextTime(to);
-                        SettingsHint.Text = $"重启 Mouse SAR 后改用 {to} 里的配置。";
+                        Say($"重启 Mouse SAR 后改用 {to} 里的配置。");
                         return;
                 }
             }
             Config.Folder.MoveTo(to);
-            SettingsHint.Text = $"配置已搬到 {to}。";
+            Say($"配置已搬到 {to}。");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            SettingsHint.Text = $"配置没搬成，还在原来的地方：{e.Message}";
+            Say($"配置没搬成，还在原来的地方：{e.Message}");
         }
         ShowConfigFolder();
     }

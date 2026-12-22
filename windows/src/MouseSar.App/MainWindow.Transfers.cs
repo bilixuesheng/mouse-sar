@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         TransferHint.Text = sent ? $"已把剪贴板发给“{target.Name}”。" : "剪贴板里没有能发的内容。";
     }
 
-    private void OnOpenReceivedClicked(object sender, RoutedEventArgs e) => Open(_background.Transfers.ReceiveFolder, TransferHint);
+    private void OnOpenReceivedClicked(object sender, RoutedEventArgs e) => Open(_background.Transfers.ReceiveFolder, why => TransferHint.Text = why);
 
     private void ShowReceiveFolder()
     {
@@ -85,13 +85,13 @@ public sealed partial class MainWindow
         if (FolderPicker.Pick(WinRT.Interop.WindowNative.GetWindowHandle(this), "手机发来的文件放到哪个文件夹") is not { } folder) return;
         if (Config.Folder.IsOwn(folder))
         {
-            SettingsHint.Text = "这个文件夹里是 Mouse SAR 自己的文件，请换一个，或者在里面新建一个。";
+            Say("这个文件夹里是 Mouse SAR 自己的文件，请换一个，或者在里面新建一个。");
             return;
         }
         try { File.Create(Path.Combine(folder, $"{Guid.NewGuid():N}.part"), 1, FileOptions.DeleteOnClose).Dispose(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            SettingsHint.Text = $"这个文件夹存不了文件：{ex.Message}";
+            Say($"这个文件夹存不了文件：{ex.Message}");
             return;
         }
         ReceiveIn(folder);
@@ -102,7 +102,7 @@ public sealed partial class MainWindow
     {
         _background.Change(Settings with { ReceiveFolder = folder });
         ShowReceiveFolder();
-        SettingsHint.Text = $"以后手机发来的文件放到 {_background.Transfers.ReceiveFolder}。以前收到的还在原来的地方。";
+        Say($"以后手机发来的文件放到 {_background.Transfers.ReceiveFolder}。以前收到的还在原来的地方。");
     }
 
     private void ShowTransfers()

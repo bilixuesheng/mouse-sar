@@ -33,7 +33,11 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
         var headerIcon = Path.Combine(AppContext.BaseDirectory, "Assets", "MouseSar-256.png");
         // Decoded no larger than it is shown, on displays of up to 200%.
-        if (File.Exists(headerIcon)) HeaderIcon.Source = new BitmapImage(new Uri(headerIcon)) { DecodePixelWidth = 112 };
+        if (File.Exists(headerIcon))
+        {
+            HeaderIcon.Source = new BitmapImage(new Uri(headerIcon)) { DecodePixelWidth = 112 };
+            TopIcon.Source = new BitmapImage(new Uri(headerIcon)) { DecodePixelWidth = 32 };
+        }
         SizeWindow(1040, 760);
         Root.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         AppIcon.Apply(AppWindow);
@@ -45,7 +49,7 @@ public sealed partial class MainWindow : Window
         StartInTraySwitch.IsOn = Settings.StartInTray;
         PortBox.Value = Settings.Port;
         HotkeyBox.Text = Settings.DisconnectHotkey().ToString();
-        ShowNotice();
+        InitPages();
         ShowAddress();
         ShowStatus();
         ShowPairingCode();
@@ -100,11 +104,14 @@ public sealed partial class MainWindow : Window
     /// <summary>Runs this on the window's thread.</summary>
     private void Later(Action show) => DispatcherQueue.TryEnqueue(() => show());
 
-    private void ShowNotice() => SettingsHint.Text = _background.Notice;
+    private void ShowNotice() => Say(_background.Notice);
 
     private void ShowAddress() => AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_background.Port}";
 
-    /// <summary>Opens at <paramref name="width"/> x <paramref name="height"/> DIPs (scaled to the display), centred, never bigger than the work area.</summary>
+    /// <summary>
+    /// Opens at <paramref name="width"/> x <paramref name="height"/> DIPs (scaled to the display), centred, never bigger than
+    /// the work area, and can be made smaller only as far as everything still fits.
+    /// </summary>
     private void SizeWindow(int width, int height)
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -112,15 +119,20 @@ public sealed partial class MainWindow : Window
         var work = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         var w = Math.Min((int)(width * scale), work.Width * 9 / 10);
         var h = Math.Min((int)(height * scale), work.Height * 9 / 10);
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = Math.Min((int)(660 * scale), w);
+            presenter.PreferredMinimumHeight = Math.Min((int)(480 * scale), h);
+        }
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(work.X + (work.Width - w) / 2, work.Y + (work.Height - h) / 2, w, h));
     }
 
-    /// <summary>Two columns when there is room; one (settings under devices) when the window is narrow.</summary>
+    /// <summary>主页 in two columns when there is room; one (the phones under the pairing) when the window is narrow.</summary>
     private void Arrange(double width)
     {
-        var narrow = width < 860;
-        Grid.SetColumn(RightPanel, narrow ? 0 : 1);
-        Grid.SetRow(RightPanel, narrow ? 2 : 1);
+        var narrow = width < 930;
+        Grid.SetColumn(PhonesPanel, narrow ? 0 : 1);
+        Grid.SetRow(PhonesPanel, narrow ? 1 : 0);
         RightColumn.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
     }
 
@@ -137,7 +149,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception e)
         {
-            SettingsHint.Text = $"读取开机自启状态失败：{e.Message}";
+            Say($"读取开机自启状态失败：{e.Message}");
         }
     }
 
@@ -149,11 +161,11 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Run(() => { if (on) _background.Autostart.Enable(); else _background.Autostart.Disable(); });
-            SettingsHint.Text = on ? "已开启开机自启（任务计划，最高权限，不弹 UAC）。" : "已关闭开机自启。";
+            Say(on ? "已开启开机自启（任务计划，最高权限，不弹 UAC）。" : "已关闭开机自启。");
         }
         catch (Exception ex)
         {
-            SettingsHint.Text = ex.Message;
+            Say(ex.Message);
             AutostartSwitch.IsOn = !on;
         }
         finally
@@ -196,11 +208,11 @@ public sealed partial class MainWindow : Window
     {
         if (double.IsNaN(PortBox.Value) || PortBox.Value % 1 != 0 || PortBox.Value is < 1 or > 65535)
         {
-            SettingsHint.Text = "端口必须是 1 到 65535 之间的整数。";
+            Say("端口必须是 1 到 65535 之间的整数。");
             return;
         }
         _background.Change(Settings.WithPort((int)PortBox.Value));
-        SettingsHint.Text = $"已保存端口 {Settings.Port}，重启 Mouse SAR 后生效。";
+        Say($"已保存端口 {Settings.Port}，重启 Mouse SAR 后生效。");
     }
 
     /// <summary>Shows the current PIN and a QR code holding this 电脑端's addresses, fingerprint and pairing token.</summary>
@@ -301,7 +313,7 @@ public sealed partial class MainWindow : Window
         if (_pendingHotkey is not { } hotkey) return;
         if (!_background.Hotkey.Register(hotkey))
         {
-            SettingsHint.Text = $"{hotkey} 被其他程序占用，请换一个。";
+            Say($"{hotkey} 被其他程序占用，请换一个。");
             _background.Hotkey.Register(Settings.DisconnectHotkey());
             HotkeyBox.Text = Settings.DisconnectHotkey().ToString();
             return;
@@ -309,7 +321,7 @@ public sealed partial class MainWindow : Window
         _background.Change(Settings with { DisconnectAllHotkey = hotkey.ToString() });
         _background.SettleNotice();
         _pendingHotkey = null;
-        SettingsHint.Text = $"已保存：按 {hotkey} 断开所有手机端。";
+        Say($"已保存：按 {hotkey} 断开所有手机端。");
     }
 
     private static IEnumerable<string> LocalIPv4Addresses() =>

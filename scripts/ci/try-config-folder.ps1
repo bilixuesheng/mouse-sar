@@ -1,4 +1,5 @@
-# Tries 配置目录, 接收文件夹 and "启动时只待在托盘" in the finished 电脑端 the way a user does, through its buttons, and leaves screenshots.
+# Goes through the pages of the finished 电脑端, and tries 配置目录, 接收文件夹 and "启动时只待在托盘" the way a user does, through its
+# buttons. Leaves screenshots.
 # For CI: it takes this computer's own Mouse SAR configuration apart.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Shots)
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,7 @@ function Wait-Until([string]$what, [scriptblock]$done) {
         if ($script:app.HasExited) { throw "MouseSar.exe ended ($($script:app.ExitCode)) before: $what" }
         Start-Sleep -Milliseconds 200
     }
-    Save-Shot 'failed'
+    Save-Shot 'page-failed'
     throw "Never happened: $what"
 }
 
@@ -44,6 +45,11 @@ function Press([string]$id) {
     (Find $id).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+# Chooses a page in the bar at the side, by the name that its item has in the code.
+function Open-Page([string]$item) {
+    (Find $item).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
 # Presses the button, and in the dialog that it opens picks a folder; $done tells when that has been taken.
 function Pick-Folder([string]$button, [string]$folder, [string]$shot, [scriptblock]$done) {
     Wait-Until "$button has the focus" { (Find $button).SetFocus(); (Find $button).Current.HasKeyboardFocus } | Out-Null
@@ -61,10 +67,12 @@ function Pick-Folder([string]$button, [string]$folder, [string]$shot, [scriptblo
     Wait-Until "$folder is taken" $done | Out-Null
 }
 
-# Scrolls the window so far that the buttons for the 配置目录 and what is said below them can be seen.
+# Shows the 设置 page, scrolled so far that the buttons for the 配置目录 can be seen.
 function Show-Config {
-    $scroller = (Get-Window).FindFirst('Descendants', (Is $automation::IsScrollPatternAvailableProperty $true)).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-    for ($percent = 0; $percent -le 100; $percent += 5) {
+    Open-Page 'SettingsItem'
+    Find 'ConfigUsualButton' | Out-Null
+    $scroller = (Find 'Scroller').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    for ($percent = 0; $percent -le 100 -and $scroller.Current.VerticallyScrollable; $percent += 5) {
         $scroller.SetScrollPercent(-1, $percent)
         Start-Sleep -Milliseconds 150
         $button = (Find 'ConfigUsualButton').Current.BoundingRectangle
@@ -77,7 +85,7 @@ function Save-Shot([string]$name) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $shot = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
     [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-    $shot.Save((Join-Path (Resolve-Path $Shots).Path "config-$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $shot.Save((Join-Path (Resolve-Path $Shots).Path "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 }
 
 function Start-App { $script:app = Start-Process $Exe -PassThru }
@@ -87,16 +95,32 @@ function Get-Identity([string]$folder) {
     if (Test-Path $file) { (Get-FileHash $file).Hash }
 }
 function Assert([bool]$ok, [string]$what) {
-    if (-not $ok) { Save-Shot 'failed'; throw "WRONG: $what" }
+    if (-not $ok) { Save-Shot 'page-failed'; throw "WRONG: $what" }
     Write-Host "ok   $what"
 }
 
+# Every page, light and dark; as large as it opens on the display of a real computer, where the runner lets us have that.
+function Save-Pages([string]$look) {
+    foreach ($page in 'Home', 'Transfer', 'Control', 'Update', 'Settings') {
+        Open-Page "${page}Item"
+        Wait-Until "$page is chosen" { (Find "${page}Item").GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } | Out-Null
+        Start-Sleep -Milliseconds 800
+        Save-Shot "page-$look-$($page.ToLower())"
+    }
+}
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "The display stays as it is: $_" }
+$looks = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+Set-ItemProperty $looks AppsUseLightTheme 0
 Start-App
-Find 'ConfigBesideButton' | Out-Null
+Save-Pages 'dark'
+Stop-App
+Set-ItemProperty $looks AppsUseLightTheme 1
+Start-App
+Save-Pages 'light'
 $mine = Get-Identity $usual
 Assert ($null -ne $mine) 'the identity is in the usual folder at first'
 Show-Config
-Save-Shot 'usual'
+Save-Shot 'config-usual'
 
 Press 'ConfigBesideButton'
 Wait-Until 'the configuration is beside the program' { (Get-Identity $beside) -eq $mine -and -not (Get-Identity $usual) } | Out-Null
@@ -110,6 +134,7 @@ function Get-ReceiveFolder {
     try { (Get-Content (Join-Path $beside 'settings.json') -Raw | ConvertFrom-Json).ReceiveFolder }
     catch { 'being written' }
 }
+Open-Page 'TransferItem'
 Assert ((Find 'ReceivePathText').Current.Name -like '*\Mouse SAR') 'received files go to the usual folder at first'
 New-Item -ItemType Directory -Force $received | Out-Null
 Pick-Folder 'ReceivePickButton' $received $null { (Get-ReceiveFolder) -eq $received }
@@ -117,10 +142,11 @@ Assert ((Find 'ReceivePathText').Current.Name -eq $received -and -not (Get-Child
 Pick-Folder 'ReceivePickButton' $program $null { (Find 'SettingsHint').Current.Name -like '*Mouse SAR 自己的文件*' }
 Assert ((Get-ReceiveFolder) -eq $received) 'but not among those of the program'
 
+Open-Page 'SettingsItem'
 (Find 'StartInTraySwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 Wait-Until 'the settings are saved beside the program' { (Get-Content (Join-Path $beside 'settings.json') -Raw -ErrorAction SilentlyContinue) -match '"StartInTray": true' } | Out-Null
 Show-Config
-Save-Shot 'beside'
+Save-Shot 'config-beside'
 
 Stop-App
 Start-App
@@ -130,12 +156,14 @@ Assert ($null -eq (Get-Window)) 'started only in the tray'
 Assert ((Get-Identity $beside) -eq $mine -and -not (Get-Identity $usual)) 'with the identity beside the program'
 Start-Process $Exe
 Wait-Until 'the window comes when it is started once more' { Get-Window } | Out-Null
+Open-Page 'TransferItem'
 Assert ((Find 'ReceivePathText').Current.Name -eq $received) 'the folder for received files is remembered'
 Press 'ReceiveUsualButton'
 Wait-Until 'the usual folder for received files is back' { (Find 'ReceivePathText').Current.Name -like '*\Mouse SAR' -and -not (Get-ReceiveFolder) } | Out-Null
 
 New-Item -ItemType Directory -Force $place | Out-Null
-Pick-Folder 'ConfigPickButton' $place 'pick' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) }
+Open-Page 'SettingsItem'
+Pick-Folder 'ConfigPickButton' $place 'config-pick' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) }
 Assert ((Get-Content $note -Raw) -eq $picked) 'it moved to the folder that was picked'
 
 # As after the drive with the program was put back: the place is forgotten, and there is a new identity.
@@ -144,7 +172,7 @@ Remove-Item $note
 Start-App
 Start-Sleep -Seconds 3
 Start-Process $Exe
-Find 'ConfigBesideButton' | Out-Null
+Open-Page 'SettingsItem'
 $new = Get-Identity $usual
 Assert ($new -and $new -ne $mine) 'without the note it starts anew'
 New-Item -ItemType Directory -Force $beside | Out-Null
@@ -153,7 +181,7 @@ Show-Config
 Press 'ConfigBesideButton'
 Find 'PrimaryButton' | Out-Null
 Start-Sleep -Seconds 1
-Save-Shot 'conflict'
+Save-Shot 'config-conflict'
 Press 'PrimaryButton'
 Wait-Until 'it takes the configuration that is there' { Test-Path $note } | Out-Null
 Assert ((Get-Identity $beside) -eq $mine) 'the configuration that was there already is kept'
@@ -161,7 +189,7 @@ Stop-App
 Start-App
 Start-Sleep -Seconds 3
 Start-Process $Exe
-Find 'ConfigUsualButton' | Out-Null
+Open-Page 'SettingsItem'
 
 # Over the one that is there.
 Press 'ConfigUsualButton'

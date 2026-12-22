@@ -45,6 +45,7 @@ public sealed partial class MainWindow
         try
         {
             _availableUpdate = await NewUpdater().CheckForUpdateAsync(CurrentVersion);
+            UpdateDot.Visibility = _availableUpdate is null ? Visibility.Collapsed : Visibility.Visible;
             if (_availableUpdate is not null)
             {
                 UpdateText.Text = $"发现新版本 {_availableUpdate}（当前 {CurrentVersion}）。";
