@@ -43,6 +43,18 @@ function Press([string]$id) {
     (Find $id).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+# Scrolls the window so far that the buttons for the 配置目录 and what is said below them can be seen.
+function Show-Config {
+    $scroller = (Get-Window).FindFirst('Descendants', (Is $automation::IsScrollPatternAvailableProperty $true)).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    for ($percent = 0; $percent -le 100; $percent += 5) {
+        $scroller.SetScrollPercent(-1, $percent)
+        Start-Sleep -Milliseconds 150
+        $button = (Find 'ConfigUsualButton').Current.BoundingRectangle
+        if (-not $button.IsEmpty -and $button.Bottom -lt (Get-Window).Current.BoundingRectangle.Bottom - 110) { break }
+    }
+    Start-Sleep -Milliseconds 500
+}
+
 function Save-Shot([string]$name) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $shot = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
@@ -65,8 +77,7 @@ Start-App
 Find 'ConfigBesideButton' | Out-Null
 $mine = Get-Identity $usual
 Assert ($null -ne $mine) 'the identity is in the usual folder at first'
-(Find 'ConfigPickButton').SetFocus() # scrolls there
-Start-Sleep -Seconds 1
+Show-Config
 Save-Shot 'usual'
 
 Press 'ConfigBesideButton'
@@ -78,8 +89,7 @@ Assert (-not ($access.Access.IdentityReference.Value -match 'Users|Everyone')) '
 
 (Find 'StartInTraySwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 Wait-Until 'the settings are saved beside the program' { (Get-Content (Join-Path $beside 'settings.json') -Raw -ErrorAction SilentlyContinue) -match '"StartInTray": true' } | Out-Null
-(Find 'ConfigPickButton').SetFocus()
-Start-Sleep -Seconds 1
+Show-Config
 Save-Shot 'beside'
 
 Stop-App
@@ -94,13 +104,14 @@ Wait-Until 'the window comes when it is started once more' { Get-Window } | Out-
 New-Item -ItemType Directory -Force $place | Out-Null
 Wait-Until 'the button for another folder has the focus' { (Find 'ConfigPickButton').SetFocus(); (Find 'ConfigPickButton').Current.HasKeyboardFocus } | Out-Null
 [System.Windows.Forms.SendKeys]::SendWait(' ') # not Invoke: that only returns once the dialog is closed
-$dialog = Wait-Until 'the dialog for a folder opens' {
+Wait-Until 'the dialog for a folder opens' {
     $desktop.FindFirst('Descendants', (Both (Is $automation::ProcessIdProperty $script:app.Id) (Is $automation::ClassNameProperty '#32770')))
-}
+} | Out-Null
 Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait($place) # it starts out in the box for the folder's name
+Start-Sleep -Milliseconds 500
 Save-Shot 'pick'
-$dialog.FindFirst('Descendants', (Is $automation::AutomationIdProperty '1152')).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($place)
-$dialog.FindFirst('Descendants', (Both (Is $automation::AutomationIdProperty '1') (Is $automation::ControlTypeProperty ([System.Windows.Automation.ControlType]::Button)))).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 Wait-Until 'the configuration is in the folder that was picked' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) } | Out-Null
 Assert ((Get-Content $note -Raw) -eq $picked) 'it moved to the folder that was picked'
 
@@ -115,6 +126,7 @@ $new = Get-Identity $usual
 Assert ($new -and $new -ne $mine) 'without the note it starts anew'
 New-Item -ItemType Directory -Force $beside | Out-Null
 Copy-Item "$picked\*" $beside
+Show-Config
 Press 'ConfigBesideButton'
 Find 'PrimaryButton' | Out-Null
 Start-Sleep -Seconds 1
