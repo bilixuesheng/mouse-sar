@@ -74,6 +74,7 @@ internal sealed class Background : IDisposable
         // Phones that follow their cursor in the 投屏 picture smooth the way between these.
         _cursorReports = new System.Threading.Timer(_ => Session.ReportCursors());
         Session.ConnectionsChanged += KeepUp;
+        KeepUp();
         Session.ControlledWindowsChanged += ShowPreviews;
         _previews.StopRequested += Session.StopControllingWindow;
         _previews.FrontRequested += _windows.BringToFront;
