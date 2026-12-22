@@ -136,6 +136,7 @@ void Try(string name, uint window)
 
 void TryFormsOnly(uint window)
 {
+    Click(window, "forms", "textBox");
     foreach (var key in new[] { 0x78 /* F9 */, 0x11, 'A' }) port.PressKey(window, key);
     foreach (var key in new[] { 'A', 0x11 }) port.ReleaseKey(window, key);
     port.TypeText(window, "z");
