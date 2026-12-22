@@ -353,9 +353,10 @@ static (int X, int Y) At(string name, string control)
 
 static bool Is(string name, string key, string value) => Until(() => Fixtures.State(name)[key] == value);
 
+// Up to 10 s: on CI a browser has been seen to stop for four.
 static bool Until(Func<bool> done)
 {
-    for (var i = 0; i < 40; i++)
+    for (var i = 0; i < 133; i++)
     {
         if (done()) return true;
         Thread.Sleep(75);
@@ -382,7 +383,7 @@ void Check(string what, bool good, string? detail = null)
 WindowInfo WaitFor(string title)
 {
     WindowInfo? found = null;
-    for (var i = 0; i < 150 && found is null; i++)
+    for (var i = 0; i < 300 && found is null; i++)
     {
         found = port.GetWindows().FirstOrDefault(w => w.Title.StartsWith(title, StringComparison.OrdinalIgnoreCase));
         if (found is null) Thread.Sleep(200);

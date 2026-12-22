@@ -393,19 +393,22 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
 
     /// <summary>
     /// Gives the program the time to work through what was posted to it. A posted message cannot say when it has been
-    /// dealt with, but a thread only goes to wait for the next one when there is none left. A browser that is drawing has
-    /// many of its own in front, so that can take a while; one that never waits is given up on. It has to be found waiting
-    /// a few times on end: in the middle of its work it may wait for a moment too, for its drawing or another process.
+    /// dealt with, but a program that answers comes to its messages, and a thread only goes to wait for the next one when
+    /// there is none left. A browser that is drawing has many of its own in front, so that can take a while; one that
+    /// answers but never waits is given up on. It has to be found waiting a few times on end: in the middle of its work it
+    /// may wait for a moment too, for its drawing or another process. Browsers also stop now and then for a second or
+    /// more: until they answer, what was posted still lies there. One that Windows calls hung is not waited for.
     /// </summary>
     private static void Settle(nint hwnd)
     {
-        var until = Environment.TickCount64 + 600;
-        var waits = 0;
-        for (var i = 0; i < 5 || waits < 3 && Environment.TickCount64 < until; i++)
+        var giveUp = Environment.TickCount64 + 5000;
+        var (answers, waits, until) = (0, 0, long.MaxValue);
+        while ((answers < 5 || waits < 3 && Environment.TickCount64 < until) && Environment.TickCount64 < giveUp && IsWindow(hwnd) && !IsHungAppWindow(hwnd))
         {
-            SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _);
+            var answered = SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _) != 0;
             Thread.Sleep(10);
-            waits = WaitsForMessages(hwnd) ? waits + 1 : 0;
+            if (answered && answers++ == 0) until = Environment.TickCount64 + 600;
+            waits = answered && WaitsForMessages(hwnd) ? waits + 1 : 0;
         }
     }
 
