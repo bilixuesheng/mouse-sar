@@ -53,7 +53,7 @@ fun PairPage(target: PairTarget, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
 
-    SubPageFrame(target.name?.let { "与“$it”配对" } ?: "输入地址配对", onBack, Modifier.sharedContainer(target.key)) {
+    SubPageFrame(target.name?.let { "与“$it”配对" } ?: "输入地址配对", onBack, Modifier.sharedContainer(target.key, page = true)) {
         SectionCard {
             Hint("在电脑上打开 Mouse SAR，把主窗口上显示的内容填到这里。")
             if (target.name == null) {

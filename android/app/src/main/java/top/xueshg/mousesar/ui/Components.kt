@@ -210,8 +210,8 @@ fun ListRow(
 
 /** A [ListRow] that leads to another page. */
 @Composable
-fun PageRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) =
-    ListRow(title, subtitle, icon, onClick) { Icon(MouseSarIcons.Forward, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+fun PageRow(title: String, subtitle: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    ListRow(title, subtitle, icon, onClick, modifier = modifier) { Icon(MouseSarIcons.Forward, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 
 /** A [ListRow] with a switch; tapping anywhere on it switches. */
 @Composable

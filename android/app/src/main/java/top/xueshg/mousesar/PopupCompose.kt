@@ -53,7 +53,7 @@ fun PopupComposePage(onSend: (PopupMessage) -> Unit, onBack: () -> Unit) {
     val autoCloseSeconds = autoCloseText.toIntOrNull()?.takeIf { it in 1..MAX_AUTO_CLOSE_SECONDS }
     val canSend = content.isNotBlank() && (!autoClose || autoCloseSeconds != null)
 
-    SubPageFrame("弹窗消息", onBack, Modifier.sharedContainer(POPUP_CONTAINER)) {
+    SubPageFrame("弹窗消息", onBack, Modifier.sharedContainer(POPUP_CONTAINER, page = true)) {
         SectionCard {
             OutlinedTextField(
                 value = title,
