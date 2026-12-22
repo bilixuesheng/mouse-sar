@@ -48,8 +48,8 @@ internal static class CursorArt
                 path.AddPath(RoundedPolygon(FourTimes(Pts(-Stem, -0.56, Stem, -0.56, Stem, -Stem)), [.. Repeated(4, 0.09f, 0.09f, 0.04f)]), false);
                 break;
             case CursorStyle.UpArrow:
-                path.AddPath(RoundedPolygon(Pts(0, -0.03, 0.33, 0.34, Stem, 0.34, Stem, 1.02, -Stem, 1.02, -Stem, 0.34, -0.33, 0.34),
-                    [0.08f, 0.08f, 0.03f, 0.09f, 0.09f, 0.03f, 0.08f]), false);
+                path.AddPath(RoundedPolygon(Pts(0, -0.05, 0.4, 0.36, Stem, 0.36, Stem, 1.02, -Stem, 1.02, -Stem, 0.36, -0.4, 0.36),
+                    [0.05f, 0.055f, 0.03f, 0.09f, 0.09f, 0.03f, 0.055f]), false);
                 break;
             case CursorStyle.SizeNS:
                 path.AddPath(DoubleArrow(90), false);
@@ -65,8 +65,8 @@ internal static class CursorArt
                 break;
             case CursorStyle.SizeAll:
                 path.AddPath(RoundedPolygon(
-                    FourTimes(Pts(-Stem, -0.43, -0.26, -0.43, 0, -0.7, 0.26, -0.43, Stem, -0.43, Stem, -Stem)),
-                    [.. Repeated(4, 0.03f, 0.06f, 0.07f, 0.06f, 0.03f, 0.05f)]), false);
+                    FourTimes(Pts(-Stem, -0.46, -0.31, -0.46, 0, -0.78, 0.31, -0.46, Stem, -0.46, Stem, -Stem)),
+                    [.. Repeated(4, 0.03f, 0.05f, 0.05f, 0.05f, 0.03f, 0.05f)]), false);
                 break;
             case CursorStyle.No:
                 // A disc with two half discs cut out, which leaves the ring and its bar.
@@ -221,9 +221,9 @@ internal static class CursorArt
 
     private static GraphicsPath DoubleArrow(double degrees)
     {
-        PointF[] arrow = Pts(-0.62, 0, -0.33, -0.3, -0.33, -Stem, 0.33, -Stem, 0.33, -0.3, 0.62, 0, 0.33, 0.3, 0.33, Stem,
-            -0.33, Stem, -0.33, 0.3);
-        return RoundedPolygon([.. arrow.Select(p => Turned(p, degrees))], [.. Repeated(2, 0.07f, 0.07f, 0.03f, 0.03f, 0.07f)]);
+        PointF[] arrow = Pts(-0.68, 0, -0.33, -0.37, -0.33, -Stem, 0.33, -Stem, 0.33, -0.37, 0.68, 0, 0.33, 0.37, 0.33, Stem,
+            -0.33, Stem, -0.33, 0.37);
+        return RoundedPolygon([.. arrow.Select(p => Turned(p, degrees))], [.. Repeated(2, 0.05f, 0.055f, 0.03f, 0.03f, 0.055f)]);
     }
 
     /// <summary>One arm of a cross, and the same turned to the other three sides.</summary>

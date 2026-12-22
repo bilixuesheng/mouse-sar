@@ -94,7 +94,7 @@ private fun TargetRow(title: String, subtitle: String, chosen: Boolean, onClick:
 fun WindowBar(title: String, condition: WindowCondition, inFront: Boolean, onFront: (Boolean) -> Unit, onRestore: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val trouble = condition != WindowCondition.Normal
-    Surface(modifier.fillMaxWidth(), RoundedCornerShape(18.dp), if (trouble) colors.tertiaryContainer else colors.surfaceContainerHigh) {
+    Surface(modifier.fillMaxWidth(), RoundedCornerShape(18.dp), colors.surfaceContainerHigh) {
         Row(Modifier.heightIn(min = 48.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -105,7 +105,8 @@ fun WindowBar(title: String, condition: WindowCondition, inFront: Boolean, onFro
                         inFront -> "在最前面，用的是真鼠标和键盘"
                         else -> "后台操作，不动电脑上的鼠标"
                     },
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, color = if (trouble) colors.error else colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             when {

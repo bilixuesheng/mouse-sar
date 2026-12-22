@@ -21,11 +21,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -155,29 +157,32 @@ fun FloatingWindow(
             // The drag handle lies under the title bar's buttons, not around them: a handle that wraps the buttons
             // takes over every touch at the first finger-down, and the buttons never see their tap finish.
             BoxWithConstraints(Modifier.fillMaxWidth().height(TitleBarHeight)) {
-                val narrow = maxWidth < 175.dp + 120.dp * density.fontScale
+                val narrow = maxWidth < 185.dp + 120.dp * density.fontScale
                 Box(
                     Modifier
                         .matchParentSize()
                         .windowDrag(onDrag = { dx, dy -> onRect(geometry.move(rect(), dx, dy)) }, onEnd = { saveExpanded(rect()) }),
                 )
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Tab("触控板", MouseSarIcons.Touchpad.takeIf { narrow }, selected = !keyboard) { settings.floatingKeyboard = false }
-                    Tab("键盘", MouseSarIcons.Keyboard.takeIf { narrow }, selected = keyboard) { settings.floatingKeyboard = true }
-                    Box(Modifier.weight(1f))
-                    TitleButton(MouseSarIcons.Expand, "回到 Mouse SAR 并关闭悬浮窗", onBackToApp)
-                    TitleButton(MouseSarIcons.Opacity, "透明度") { showAlpha = !showAlpha }
-                    TitleButton(MouseSarIcons.Minimize, "收起") {
-                        val r = rect()
-                        val (x, y) = geometry.parkBall(r.x + r.width / 2, r.y + r.height / 2, ballPx)
-                        settings.floatingBallX = x; settings.floatingBallY = y
-                        settings.floatingCollapsed = true
+                // Each button would claim 48 dp otherwise, and the last ones drop off a narrow window.
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides if (narrow) 36.dp else 40.dp) {
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Tab("触控板", MouseSarIcons.Touchpad.takeIf { narrow }, selected = !keyboard) { settings.floatingKeyboard = false }
+                        Tab("键盘", MouseSarIcons.Keyboard.takeIf { narrow }, selected = keyboard) { settings.floatingKeyboard = true }
+                        Box(Modifier.weight(1f))
+                        TitleButton(MouseSarIcons.Expand, "回到 Mouse SAR 并关闭悬浮窗", onBackToApp)
+                        TitleButton(MouseSarIcons.Opacity, "透明度") { showAlpha = !showAlpha }
+                        TitleButton(MouseSarIcons.Minimize, "收起") {
+                            val r = rect()
+                            val (x, y) = geometry.parkBall(r.x + r.width / 2, r.y + r.height / 2, ballPx)
+                            settings.floatingBallX = x; settings.floatingBallY = y
+                            settings.floatingCollapsed = true
+                        }
+                        TitleButton(MouseSarIcons.Close, "关闭", onClose)
                     }
-                    TitleButton(MouseSarIcons.Close, "关闭", onClose)
                 }
             }
             if (showAlpha) {
