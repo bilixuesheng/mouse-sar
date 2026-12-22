@@ -452,7 +452,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (_modifiers.Count == 0 && !_dragging) Detach();
     }
 
-    private static readonly bool Traces = Environment.GetEnvironmentVariable("MOUSESAR_TRACE") is not null;
+    private static bool Traces => Environment.GetEnvironmentVariable("MOUSESAR_TRACE") is not null;
 
     private static void Trace(string what)
     {
