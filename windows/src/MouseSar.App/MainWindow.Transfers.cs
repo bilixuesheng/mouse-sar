@@ -109,6 +109,7 @@ public sealed partial class MainWindow
     {
         TransferList.Children.Clear();
         foreach (var file in _background.Transfers.Transfers.Take(ShownTransfers)) TransferList.Children.Add(TransferRow(file));
+        TransferList.Visibility = TransferList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private UIElement TransferRow(Transfer file)

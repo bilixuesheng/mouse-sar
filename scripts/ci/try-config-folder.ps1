@@ -125,6 +125,8 @@ Save-Shot 'config-usual'
 Press 'ConfigBesideButton'
 Wait-Until 'the configuration is beside the program' { (Get-Identity $beside) -eq $mine -and -not (Get-Identity $usual) } | Out-Null
 Assert ((Get-Content $note -Raw) -eq 'MouseSarData') 'it moved beside the program'
+Wait-Until 'it says so' { (Find 'SettingsHint').Current.Name -like '配置已搬到*' } | Out-Null
+Save-Shot 'config-moved'
 $access = Get-Acl (Join-Path $beside 'identity.pfx')
 $access.Access | ForEach-Object { Write-Host "       $($_.IdentityReference) $($_.FileSystemRights)" }
 Assert (-not ($access.Access.IdentityReference.Value -match 'Users|Everyone')) 'nobody else may read the identity there'
