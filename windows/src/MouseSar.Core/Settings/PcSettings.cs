@@ -11,6 +11,9 @@ public sealed record PcSettings
     /// <summary>接收弹窗消息; when off, 手机端 are told the popup was rejected.</summary>
     public bool ReceivePopups { get; init; } = true;
 
+    /// <summary>单独控制预览: show a small live picture of a window while a 手机端 controls it alone.</summary>
+    public bool WindowPreview { get; init; } = true;
+
     /// <summary>一键断开 hotkey, as text like "Ctrl+Alt+Shift+D"; <see cref="DisconnectHotkey"/> parses it.</summary>
     public string DisconnectAllHotkey { get; init; } = Hotkey.DisconnectAllDefault.ToString();
 

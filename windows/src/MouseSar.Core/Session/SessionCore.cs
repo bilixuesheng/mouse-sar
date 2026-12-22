@@ -32,6 +32,9 @@ public sealed class SessionOptions
     /// <summary>投屏; null when this 电脑端 cannot cast.</summary>
     public IScreenCastPort? ScreenCast { get; init; }
 
+    /// <summary>单独控制窗口; null when this 电脑端 cannot do it.</summary>
+    public IWindowPort? Windows { get; init; }
+
     /// <summary>剪贴板互传 and 文件互传; null when this 电脑端 offers neither.</summary>
     public ITransferPort? Transfers { get; init; }
 }
@@ -52,7 +55,7 @@ public sealed record ConnectedDevice(int Id, string Name, string Fingerprint);
 /// once (scanning the code on this screen is the confirmation); a correct PIN asks the user to allow it.
 /// Input from a 手机端 that is not paired drops the connection.
 /// </remarks>
-public sealed class SessionCore
+public sealed partial class SessionCore
 {
     /// <summary>Wrong codes allowed before the PIN and token are replaced, so they cannot be guessed.</summary>
     public const int MaxWrongCodes = 5;
@@ -81,6 +84,7 @@ public sealed class SessionCore
         _code = NewCode();
         if (_options.ScreenCast is { } cast) cast.CastFailed += OnCastFailed;
         if (_options.Transfers is { } transfers) transfers.Outgoing += SendTo;
+        if (_options.Windows is { } windows) windows.InputIgnored += OnInputIgnored;
     }
 
     /// <summary>Raised (on the calling thread) whenever <see cref="ConnectedDeviceCount"/> changes.</summary>
@@ -177,8 +181,11 @@ public sealed class SessionCore
         Message? reply = null;
         string? askToPair = null;
         ConnectedDevice? transferFrom = null;
+        // Looking at every window takes a while: not under the lock.
+        var windows = message is RequestWindows && device.State == DeviceState.Ready ? _options.Windows?.GetWindows() ?? [] : null;
         lock (_lock)
         {
+            KeepInFront(device, message);
             switch (message)
             {
                 case Handshake h when device.State == DeviceState.New:
@@ -215,11 +222,11 @@ public sealed class SessionCore
                 case ClipboardText or RequestClipboard or SetClipboardSync:
                     transferFrom = Shown(device);
                     break;
-                case SetCursorMode { Mode: CursorMode.Independent }:
-                    _cursors.Add(device.Id, device.Name, device.Appearance);
-                    break;
-                case SetCursorMode:
-                    _cursors.Remove(device.Id);
+                case SetCursorMode m:
+                    device.OwnCursor = m.Mode == CursorMode.Independent;
+                    if (device.Window is not null) break; // on a controlled window it always has its own
+                    if (device.OwnCursor) _cursors.Add(device.Id, device.Name, device.Appearance);
+                    else _cursors.Remove(device.Id);
                     break;
                 case SetDeviceName n:
                     Rename(device, CleanName(n.Name), ref events);
@@ -227,6 +234,17 @@ public sealed class SessionCore
                 case CursorAppearance a:
                     device.Appearance = a;
                     _cursors.SetAppearance(device.Id, a);
+                    break;
+                case RequestWindows:
+                    reply = new WindowList(windows ?? []);
+                    break;
+                case StartWindowCast c:
+                    reply = StartWindow(device, c, ref events);
+                    break;
+                case SetWindowInFront f:
+                    PutInFront(device, f.On);
+                    break;
+                case not null when device.Window is { InFront: false } w && InBackground(device, w, message):
                     break;
                 case RelativeMove m when _cursors.Has(device.Id):
                     _cursors.MoveBy(device.Id, m.Dx, m.Dy);
@@ -278,6 +296,7 @@ public sealed class SessionCore
                     Touch(device, t);
                     break;
                 case StartCast c:
+                    LeaveWindow(device, ref events);
                     reply = StartCast(device, c);
                     break;
                 case FollowCursor f:
@@ -287,6 +306,7 @@ public sealed class SessionCore
                 case StopCast:
                     if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
                     device.Casting = false;
+                    LeaveWindow(device, ref events);
                     break;
                 case Scroll sc:
                     _desktop.ScrollWheel(sc.Dx, sc.Dy);
@@ -319,9 +339,9 @@ public sealed class SessionCore
         var found = cast.GetDisplays().FirstOrDefault(d => d.Info.Id == request.DisplayId);
         if (found?.Info is not { } display) return new CastStopped("找不到这块显示器，可能已经拔掉了");
         if (request.Fps is < 1 or > 120) throw new ProtocolException($"Bad frame rate {request.Fps}");
-        cast.StartCast(device.Id, display, request);
+        cast.StartCast(device.Id, new DisplayTarget(display), new CastSettings(request.MaxHeight, request.BitrateKbps, request.Fps));
         device.Casting = true;
-        device.CastDisplay = found;
+        device.CastArea = AreaOf(found);
         device.LastPosition = null;
         return new CastStarted(display.Id, display.Width, display.Height);
     }
@@ -329,24 +349,31 @@ public sealed class SessionCore
     /// <summary>A cast broke down on this side: the 手机端 shows the reason instead of a black picture.</summary>
     private void OnCastFailed(int deviceId, string reason)
     {
+        var events = new Events();
         DeviceConnection? device;
         lock (_lock)
         {
             device = _ready.Find(d => d.Id == deviceId);
             if (device is null) return;
             device.Casting = false;
+            LeaveWindow(device, ref events);
         }
         device.Send(new CastStopped(reason));
+        events.Raise(this);
     }
 
+    private static WindowPlace AreaOf(CastDisplay display) =>
+        new(display.Left, display.Top, display.Info.Width, display.Info.Height, Minimized: false);
+
     /// <summary>
-    /// 触屏输入: maps the 手机端's contacts onto the display and injects one frame holding every contact touching
+    /// 触屏输入: maps the 手机端's contacts onto the display (or the controlled window, in front) and injects one frame holding every contact touching
     /// now, this device's and other devices'. Each finger gets a pointer id no other finger is using.
     /// </summary>
     private void Touch(DeviceConnection device, TouchFrame frame)
     {
-        var display = _options.ScreenCast?.GetDisplays().FirstOrDefault(d => d.Info.Id == frame.DisplayId);
-        if (display is null) return;
+        var area = device.Window?.Place
+            ?? (_options.ScreenCast?.GetDisplays().FirstOrDefault(d => d.Info.Id == frame.DisplayId) is { } display ? AreaOf(display) : null);
+        if (area is null) return;
         var points = new List<TouchPoint>();
         foreach (var contact in frame.Contacts)
         {
@@ -359,8 +386,8 @@ public sealed class SessionCore
                 if (free.Count == 0) continue;
                 touch = new TouchPoint(free[0], TouchPhase.Down, 0, 0);
             }
-            var x = display.Left + (int)Math.Round(contact.X / 65535.0 * (display.Info.Width - 1));
-            var y = display.Top + (int)Math.Round(contact.Y / 65535.0 * (display.Info.Height - 1));
+            var x = area.Left + (int)Math.Round(contact.X / 65535.0 * (area.Width - 1));
+            var y = area.Top + (int)Math.Round(contact.Y / 65535.0 * (area.Height - 1));
             var phase = known && contact.Phase == TouchPhase.Down ? TouchPhase.Move : contact.Phase;
             var point = new TouchPoint(touch!.PointerId, phase, x, y);
             points.Add(point);
@@ -405,14 +432,15 @@ public sealed class SessionCore
     /// </summary>
     public void ReportCursors()
     {
+        WatchWindows();
         List<(DeviceConnection Device, Message News)>? news = null;
         lock (_lock)
         {
             foreach (var device in _ready)
             {
-                if (!device.FollowsCursor || !device.Casting || device.CastDisplay is not { } display) continue;
+                if (!device.FollowsCursor || !device.Casting || device.CastArea is not { } area) continue;
                 var (x, y) = _cursors.Position(device.Id) ?? _desktop.GetCursorPosition();
-                var position = new CursorPosition(Fraction(x - display.Left, display.Info.Width), Fraction(y - display.Top, display.Info.Height));
+                var position = new CursorPosition(Fraction(x - area.Left, area.Width), Fraction(y - area.Top, area.Height));
                 if (position == device.LastPosition) continue;
                 device.LastPosition = position;
                 (news ??= []).Add((device, position));
@@ -430,11 +458,12 @@ public sealed class SessionCore
     /// </summary>
     public void InferCursorStyles()
     {
-        IReadOnlyList<(int DeviceId, double X, double Y)> todo;
+        IReadOnlyList<(int DeviceId, uint Window, double X, double Y)> todo;
         lock (_lock) todo = _cursors.StylesToInfer();
-        foreach (var (deviceId, x, y) in todo)
+        foreach (var (deviceId, window, x, y) in todo)
         {
-            var style = _desktop.InferCursorStyle((int)Math.Round(x), (int)Math.Round(y));
+            var (atX, atY) = ((int)Math.Round(x), (int)Math.Round(y));
+            var style = window != 0 && _options.Windows is { } windows ? windows.InferCursorStyle(window, atX, atY) : _desktop.InferCursorStyle(atX, atY);
             lock (_lock) _cursors.ApplyInferredStyle(deviceId, x, y, style);
         }
     }
@@ -560,6 +589,7 @@ public sealed class SessionCore
 
     internal void Close(DeviceConnection device)
     {
+        var events = new Events { Connections = true };
         lock (_lock)
         {
             _all.Remove(device);
@@ -570,6 +600,7 @@ public sealed class SessionCore
             if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
             device.Casting = false;
             LiftTouches(device);
+            LeaveWindow(device, ref events);
             _cursors.Remove(device.Id);
             // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
@@ -578,7 +609,7 @@ public sealed class SessionCore
             device.HeldButtons.Clear();
         }
         _options.Transfers?.Gone(device.Id);
-        ConnectionsChanged?.Invoke();
+        events.Raise(this);
     }
 
     /// <summary>Which change events to raise once the lock is released.</summary>
@@ -587,12 +618,14 @@ public sealed class SessionCore
         public bool Connections;
         public bool PairingCode;
         public bool PairedDevices;
+        public bool Windows;
 
         public readonly void Raise(SessionCore session)
         {
             if (PairedDevices) session.PairedDevicesChanged?.Invoke();
             if (PairingCode) session.PairingCodeChanged?.Invoke();
             if (Connections) session.ConnectionsChanged?.Invoke();
+            if (Windows) session.ControlledWindowsChanged?.Invoke();
         }
     }
 }
@@ -652,8 +685,14 @@ public sealed class DeviceConnection
     /// <summary>Whether this device has a 投屏 going.</summary>
     internal bool Casting { get; set; }
 
-    /// <summary>The display it watches, or last watched.</summary>
-    internal Cast.CastDisplay? CastDisplay { get; set; }
+    /// <summary>Where on the virtual desktop what it watches (or last watched) is.</summary>
+    internal WindowPlace? CastArea { get; set; }
+
+    /// <summary>光标模式: whether it wants an 独立光标 of its own when it controls the whole desktop.</summary>
+    internal bool OwnCursor { get; set; }
+
+    /// <summary>The window it controls alone, if any.</summary>
+    internal ControlledWindow? Window { get; set; }
 
     /// <summary>Whether it wants to know where its cursor is during 投屏, and what it was told last.</summary>
     internal bool FollowsCursor { get; set; }

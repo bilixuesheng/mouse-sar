@@ -1,10 +1,8 @@
-using MouseSar.Core.Protocol;
-
 namespace MouseSar.Core.Cast;
 
 /// <summary>
 /// The real 投屏 port: remembers what each 手机端 asked to watch, and once its video connection arrives
-/// (<see cref="ServeVideo"/>), streams that display to it.
+/// (<see cref="ServeVideo"/>), streams it.
 /// </summary>
 public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposable
 {
@@ -12,7 +10,7 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
     public const byte WantKeyframe = 1, WantCompatible = 2;
 
     private readonly Lock _lock = new();
-    private readonly Dictionary<int, (CastDisplay Display, StartCast Request)> _requests = [];
+    private readonly Dictionary<int, (CastTarget Target, CastSettings Settings)> _requests = [];
     private readonly Dictionary<int, VideoSender> _senders = [];
 
     /// <summary>Once a graphics driver let a cast down here, later casts do not try it again (until the app restarts).</summary>
@@ -25,17 +23,16 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
 
     public IReadOnlyList<CastDisplay> GetDisplays() => source.GetDisplays();
 
-    public void StartCast(int deviceId, DisplayInfo display, StartCast request)
+    public void StartCast(int deviceId, CastTarget target, CastSettings settings)
     {
-        if (source.GetDisplays().FirstOrDefault(d => d.Info.Id == display.Id) is not { } found) return;
         VideoSender? sender;
         lock (_lock)
         {
-            _requests[deviceId] = (found, request);
+            _requests[deviceId] = (target, settings);
             _senders.TryGetValue(deviceId, out sender);
         }
         // Restarting waits for the old caster to finish: not on the caller's thread, which holds the 会话核心's lock.
-        if (sender is not null) ThreadPool.QueueUserWorkItem(_ => sender.Retarget(found.Info, request));
+        if (sender is not null) ThreadPool.QueueUserWorkItem(_ => sender.Retarget(target, settings));
     }
 
     public void StopCast(int deviceId)
@@ -57,7 +54,7 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
         {
             if (!_requests.TryGetValue(deviceId, out var request)) return;
             _senders.Remove(deviceId, out old);
-            sender = new VideoSender(stream, source, request.Display.Info, request.Request, _compatible);
+            sender = new VideoSender(stream, source, request.Target, request.Settings, _compatible);
             _senders[deviceId] = sender;
         }
         old?.Dispose();

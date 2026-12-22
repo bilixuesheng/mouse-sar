@@ -7,7 +7,7 @@ namespace MouseSar.Core.Tests;
 /// <summary>投屏 over a real (in-memory) connection, with casters that behave like the graphics drivers out there.</summary>
 public sealed class VideoSenderTests : IDisposable
 {
-    private static readonly DisplayInfo Screen = new(0, "显示器 1", 2560, 1440, true);
+    private static readonly CastTarget Screen = new DisplayTarget(new DisplayInfo(0, "显示器 1", 2560, 1440, true));
     private static readonly byte[] Keyframe = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 3];
     private static readonly byte[] BareKeyframe = [0, 0, 0, 1, 0x65, 3];
     private static readonly byte[] Delta = [0, 0, 0, 1, 0x41, 4];
@@ -27,7 +27,7 @@ public sealed class VideoSenderTests : IDisposable
 
     private VideoSender Start(int maxHeight = 0, int patienceMs = 10_000)
     {
-        _sender = new VideoSender(_pc, _source, Screen, new StartCast(0, maxHeight, 0, 60), patience: TimeSpan.FromMilliseconds(patienceMs));
+        _sender = new VideoSender(_pc, _source, Screen, new CastSettings(maxHeight, 0, 60), patience: TimeSpan.FromMilliseconds(patienceMs));
         _sender.Start();
         return _sender;
     }
@@ -53,7 +53,7 @@ public sealed class VideoSenderTests : IDisposable
         _source.OnCreate = spec => { if (!spec.Compatible) throw new InvalidOperationException("no encoder"); };
         _source.OnStart = caster => caster.Output(Keyframe, false, 0);
         var fellBack = 0;
-        _sender = new VideoSender(_pc, _source, Screen, new StartCast(0, 0, 0, 60));
+        _sender = new VideoSender(_pc, _source, Screen, new CastSettings(0, 0, 60));
         _sender.FellBack += () => fellBack++;
 
         _sender.Start();
@@ -99,7 +99,7 @@ public sealed class VideoSenderTests : IDisposable
     {
         _source.OnCreate = _ => throw new InvalidOperationException("什么都不行");
         var reasons = new List<string>();
-        _sender = new VideoSender(_pc, _source, Screen, new StartCast(0, 0, 0, 60));
+        _sender = new VideoSender(_pc, _source, Screen, new CastSettings(0, 0, 60));
         _sender.Failed += reasons.Add;
 
         _sender.Start();
@@ -130,6 +130,22 @@ public sealed class VideoSenderTests : IDisposable
     }
 
     [Fact]
+    public void A_window_that_changes_size_gets_a_picture_of_its_new_shape()
+    {
+        _source.OnStart = caster => caster.Output(Keyframe, false, 0);
+        Start(maxHeight: 720);
+        Next();
+        Next();
+
+        _source.Casters[0].Resize(800, 600);
+
+        Assert.Equal(new VideoFormat(800, 600), Next());
+        Assert.Equal(new VideoFrame(true, 0, Keyframe), Next());
+        Assert.True(_source.Casters[0].Disposed);
+        Assert.False(_source.Specs[^1].Compatible);
+    }
+
+    [Fact]
     public void The_phone_can_ask_for_the_compatible_way_once()
     {
         _source.OnStart = caster => caster.Output(Keyframe, false, 0);
@@ -148,7 +164,7 @@ public sealed class VideoSenderTests : IDisposable
         public List<CastSpec> Specs { get; } = [];
         public List<FakeCaster> Casters { get; } = [];
 
-        public IReadOnlyList<CastDisplay> GetDisplays() => [new CastDisplay(Screen, 0, 0)];
+        public IReadOnlyList<CastDisplay> GetDisplays() => [];
 
         public ICaster Create(CastSpec spec)
         {
@@ -169,8 +185,10 @@ public sealed class VideoSenderTests : IDisposable
         public string Description => "假的";
         public byte[]? SequenceHeader => Header;
         public event Action<Exception>? Failed;
+        public event Action<int, int>? Resized;
 
         public void Break(Exception e) => Failed?.Invoke(e);
+        public void Resize(int width, int height) => Resized?.Invoke(width, height);
         public void Start(Action<byte[], bool, long> output) { Output = output; onStart(this); }
         public void SetBitrate(int kbps) { }
         public void RequestKeyframe() => KeyframesRequested++;

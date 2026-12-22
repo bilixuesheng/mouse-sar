@@ -17,6 +17,7 @@ using MouseSar.Core.Transfer;
 using MouseSar.Platform.Cast;
 using MouseSar.Platform.Cursors;
 using MouseSar.Platform.Transfer;
+using MouseSar.Platform.Windowing;
 using QRCoder;
 using Windows.System;
 using Windows.UI.Core;
@@ -33,7 +34,9 @@ public sealed partial class MainWindow : Window
     private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Path.Combine(DataDir, "identity.pfx"));
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
-    private readonly CastManager _cast = new(new ScreenCastSource());
+    private readonly CastManager _cast;
+    private readonly WindowPort _windows = new();
+    private readonly WindowPreviews _previews = new();
     private readonly WindowsClipboard _clipboard = new();
     private readonly TransferCenter _transfers;
     private readonly CursorOverlay _cursorOverlay;
@@ -56,6 +59,7 @@ public sealed partial class MainWindow : Window
         SizeWindow(1040, 760);
         Root.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         AppIcon.Apply(AppWindow);
+        _cast = new CastManager(new ScreenCastSource(() => _session!.CursorFrame()));
         _transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"));
         _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
         {
@@ -63,10 +67,14 @@ public sealed partial class MainWindow : Window
             ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
             PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
             ScreenCast = _cast,
+            Windows = _windows,
             Transfers = _transfers,
         }) { PopupsEnabled = _settings.ReceivePopups };
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
-        _cursorOverlay = new CursorOverlay(_session.CursorFrame);
+        _cursorOverlay = new CursorOverlay(() => _previews.WithCursors(_session.CursorFrame()));
+        _session.ControlledWindowsChanged += ShowPreviews;
+        _previews.StopRequested += _session.StopControllingWindow;
+        _previews.FrontRequested += _windows.BringToFront;
         _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
         // Phones that follow their cursor in the 投屏 picture smooth the way between these.
         _cursorReports = new System.Threading.Timer(_ => _session.ReportCursors(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(33));
@@ -75,6 +83,7 @@ public sealed partial class MainWindow : Window
         _cast.Report += CastLog.Write;
         _cast.CastFailed += (_, reason) => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{reason}（详情见 {CastLog.Path}）");
         PopupsSwitch.IsOn = _settings.ReceivePopups;
+        PreviewSwitch.IsOn = _settings.WindowPreview;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
         PortBox.Value = _settings.Port;
@@ -118,6 +127,8 @@ public sealed partial class MainWindow : Window
             _cursorReports.Dispose();
             _clipboard.Dispose();
             _cursorOverlay.Dispose();
+            _previews.Dispose();
+            _windows.Dispose();
         };
 
         _ = LoadAutostartAsync();
@@ -207,6 +218,17 @@ public sealed partial class MainWindow : Window
         _settings = _settings with { ReceivePopups = PopupsSwitch.IsOn };
         _settings.Save(SettingsPath);
     }
+
+    private void OnPreviewToggled(object sender, RoutedEventArgs e)
+    {
+        if (PreviewSwitch.IsOn == _settings.WindowPreview) return; // initial load, not a user change
+        _settings = _settings with { WindowPreview = PreviewSwitch.IsOn };
+        _settings.Save(SettingsPath);
+        ShowPreviews();
+    }
+
+    /// <summary>单独控制预览: with the switch off, only the 独立光标 on the window shows that someone controls it.</summary>
+    private void ShowPreviews() => _previews.Show(_settings.WindowPreview ? _session.ControlledWindows : []);
 
     private void OnSavePortClicked(object sender, RoutedEventArgs e)
     {

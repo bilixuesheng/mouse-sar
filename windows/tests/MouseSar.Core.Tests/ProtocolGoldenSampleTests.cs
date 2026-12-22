@@ -116,6 +116,18 @@ public class ProtocolGoldenSampleTests
             "FileAccepted" => new FileAccepted(),
             "FileRefused" => new FileRefused(fields["reason"]),
             "FileDone" => new FileDone(),
+            "RequestWindows" => new RequestWindows(),
+            "WindowList" => new WindowList(fields["windows"].Length == 0 ? [] : fields["windows"].Split(';').Select(w =>
+            {
+                var p = w.Split(':');
+                var size = p[1].Split('x');
+                return new WindowInfo(uint.Parse(p[0]), p[3], p[4], int.Parse(size[0]), int.Parse(size[1]), p[2] == "minimized");
+            }).ToList()),
+            "StartWindowCast" => new StartWindowCast(uint.Parse(fields["windowId"]), int.Parse(fields["maxHeight"]),
+                int.Parse(fields["bitrateKbps"]), int.Parse(fields["fps"])),
+            "WindowCastStarted" => new WindowCastStarted(uint.Parse(fields["windowId"]), int.Parse(fields["width"]), int.Parse(fields["height"]), fields["title"]),
+            "WindowState" => new WindowState(Enum.Parse<WindowCondition>(fields["state"])),
+            "SetWindowInFront" => new SetWindowInFront(bool.Parse(fields["on"])),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

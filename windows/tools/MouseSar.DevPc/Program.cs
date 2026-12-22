@@ -27,6 +27,7 @@ var session = new SessionCore(new PrintingDesktop(), new SessionOptions
     ServerFingerprint = PairingCrypto.Fingerprint(identity.RawData),
     PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(folder, "paired-devices.json")),
     ScreenCast = cast,
+    Windows = new PrintingWindows(size),
     Transfers = transfers,
 });
 cast.Report += (message, e) => Print($"投屏：{message}{(e is null ? "" : $"\n{e}")}");
@@ -103,6 +104,50 @@ internal sealed class PrintingDesktop : IDesktopPort
     public CursorStyle InferCursorStyle(int x, int y) => CursorStyle.Arrow;
 }
 
+/// <summary>
+/// Pretend windows to control on their own: one that takes everything, one that is minimized, and one that ignores
+/// input in the background.
+/// </summary>
+internal sealed class PrintingWindows((int Width, int Height) size) : IWindowPort
+{
+    private bool _minimized = true;
+
+    private static void Print(uint window, string text) => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} 窗口 {window}：{text}");
+
+    public IReadOnlyList<WindowInfo> GetWindows() =>
+    [
+        new WindowInfo(11, "预算 2027.xlsx - Excel", "Microsoft Excel", size.Width, size.Height, false),
+        new WindowInfo(12, "随便写写.txt - 记事本", "记事本", size.Width, size.Height, _minimized),
+        new WindowInfo(13, "某个游戏", "Game.exe", size.Width, size.Height, false),
+    ];
+
+    public WindowPlace? Locate(uint window) => new((int)window * 20, 40, size.Width, size.Height, window == 12 && _minimized);
+
+    public void Restore(uint window)
+    {
+        _minimized = false;
+        Print(window, "还原");
+    }
+
+    public void BringToFront(uint window) => Print(window, "放到前台");
+    public void MoveTo(uint window, int x, int y) => Print(window, $"光标到 {x},{y}");
+
+    public void Press(uint window, MouseButton button, int x, int y)
+    {
+        Print(window, $"按下 {button} 在 {x},{y}");
+        if (window == 13) InputIgnored?.Invoke(window);
+    }
+
+    public void Release(uint window, MouseButton button, int x, int y) => Print(window, $"松开 {button} 在 {x},{y}");
+    public void ScrollWheel(uint window, int dx, int dy, int x, int y) => Print(window, $"滚动 {dx},{dy} 在 {x},{y}");
+    public void CtrlScrollWheel(uint window, int delta, int x, int y) => Print(window, $"缩放 {delta} 在 {x},{y}");
+    public void TypeText(uint window, string text) => Print(window, $"输入 {text}");
+    public void PressKey(uint window, int key) => Print(window, $"按键 {key:X2}");
+    public void ReleaseKey(uint window, int key) => Print(window, $"松键 {key:X2}");
+    public CursorStyle InferCursorStyle(uint window, int x, int y) => CursorStyle.Arrow;
+    public event Action<uint>? InputIgnored;
+}
+
 /// <summary>Plays an H.264 file in place of the screen.</summary>
 internal sealed class FileCastSource(string? path, (int Width, int Height) size) : ICastSource
 {
@@ -118,6 +163,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
         public string Description => $"文件 {path}{(spec.Compatible ? "（兼容方式）" : "")}";
         public byte[]? SequenceHeader => null;
         public event Action<Exception>? Failed { add { } remove { } }
+        public event Action<int, int>? Resized { add { } remove { } }
 
         public void Start(Action<byte[], bool, long> output)
         {

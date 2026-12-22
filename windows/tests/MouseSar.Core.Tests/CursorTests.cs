@@ -525,7 +525,7 @@ public class CursorTests
     private sealed class RecordingCast : Cast.IScreenCastPort
     {
         public IReadOnlyList<Cast.CastDisplay> GetDisplays() => [new(new DisplayInfo(0, "显示器", 1920, 1080, true), 0, 0)];
-        public void StartCast(int deviceId, DisplayInfo display, StartCast request) { }
+        public void StartCast(int deviceId, Cast.CastTarget target, Cast.CastSettings settings) { }
         public void StopCast(int deviceId) { }
         public void ServeVideo(int deviceId, Stream stream) { }
         public event Action<int, string>? CastFailed { add { } remove { } }

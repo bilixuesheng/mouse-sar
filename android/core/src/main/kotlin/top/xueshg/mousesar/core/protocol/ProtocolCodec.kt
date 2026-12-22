@@ -61,6 +61,12 @@ object ProtocolCodec {
     private const val TYPE_FILE_ACCEPTED: Byte = 0x86.toByte()
     private const val TYPE_FILE_REFUSED: Byte = 0x87.toByte()
     private const val TYPE_FILE_DONE: Byte = 0x88.toByte()
+    private const val TYPE_REQUEST_WINDOWS: Byte = 0x90.toByte()
+    private const val TYPE_WINDOW_LIST: Byte = 0x91.toByte()
+    private const val TYPE_START_WINDOW_CAST: Byte = 0x92.toByte()
+    private const val TYPE_WINDOW_CAST_STARTED: Byte = 0x93.toByte()
+    private const val TYPE_WINDOW_STATE: Byte = 0x94.toByte()
+    private const val TYPE_SET_WINDOW_IN_FRONT: Byte = 0x95.toByte()
     private const val MAX_TOUCH_CONTACTS = 10
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
@@ -68,6 +74,7 @@ object ProtocolCodec {
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
         0x24, 0x30, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x60, 0x70, 0x71,
         0x72, 0x73, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+        0x90, 0x91, 0x92, 0x93, 0x94, 0x95,
     )
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
@@ -126,6 +133,19 @@ object ProtocolCodec {
             FileAccepted -> byteArrayOf(TYPE_FILE_ACCEPTED)
             is FileRefused -> byteArrayOf(TYPE_FILE_REFUSED) + message.reason.toByteArray(Charsets.UTF_8)
             FileDone -> byteArrayOf(TYPE_FILE_DONE)
+            RequestWindows -> byteArrayOf(TYPE_REQUEST_WINDOWS)
+            is WindowList -> byteArrayOf(TYPE_WINDOW_LIST, message.windows.size.toUByteChecked()) +
+                message.windows.fold(ByteArray(0)) { acc, w ->
+                    acc + ByteBuffer.allocate(9).putInt(w.id.toInt()).putShort(w.width.toU16Checked()).putShort(w.height.toU16Checked())
+                        .put(if (w.minimized) 1 else 0).array() + utf8WithLength(w.title) + utf8WithLength(w.program)
+                }
+            is StartWindowCast -> ByteBuffer.allocate(10).put(TYPE_START_WINDOW_CAST).putInt(message.windowId.toInt())
+                .putShort(message.maxHeight.toU16Checked()).putShort(message.bitrateKbps.toU16Checked())
+                .put(message.fps.toUByteChecked()).array()
+            is WindowCastStarted -> ByteBuffer.allocate(9).put(TYPE_WINDOW_CAST_STARTED).putInt(message.windowId.toInt())
+                .putShort(message.width.toU16Checked()).putShort(message.height.toU16Checked()).array() + utf8WithLength(message.title)
+            is WindowState -> byteArrayOf(TYPE_WINDOW_STATE, message.state.code.toByte())
+            is SetWindowInFront -> byteArrayOf(TYPE_SET_WINDOW_IN_FRONT, if (message.on) 1 else 0)
             is UnknownMessage -> throw IllegalArgumentException("An unknown message cannot be sent")
             is TouchFrame -> {
                 require(message.contacts.size <= MAX_TOUCH_CONTACTS) { "Too many touch contacts" }
@@ -230,6 +250,17 @@ object ProtocolCodec {
             body[0] == TYPE_FILE_ACCEPTED && size == 0 -> FileAccepted
             body[0] == TYPE_FILE_REFUSED -> FileRefused(utf8(payload))
             body[0] == TYPE_FILE_DONE && size == 0 -> FileDone
+            body[0] == TYPE_REQUEST_WINDOWS && size == 0 -> RequestWindows
+            body[0] == TYPE_WINDOW_LIST -> decodeWindowList(payload)
+            body[0] == TYPE_START_WINDOW_CAST && size == 9 -> StartWindowCast(
+                payload.readU32(), payload.readU16(), payload.readU16(), payload.get().toInt() and 0xFF,
+            )
+            body[0] == TYPE_WINDOW_CAST_STARTED -> malformedOnUnderflow("window cast") {
+                WindowCastStarted(payload.readU32(), payload.readU16(), payload.readU16(), payload.readUtf8WithLength()).also { payload.requireEnd() }
+            }
+            body[0] == TYPE_WINDOW_STATE && size == 1 && WindowCondition.entries.any { it.code == body[1].toInt() } ->
+                WindowState(WindowCondition.entries.first { it.code == body[1].toInt() })
+            body[0] == TYPE_SET_WINDOW_IN_FRONT && size == 1 && body[1] in 0..1 -> SetWindowInFront(body[1].toInt() == 1)
             body[0].toInt() and 0xFF !in KNOWN_TYPES -> UnknownMessage(body[0].toInt() and 0xFF)
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
@@ -315,6 +346,19 @@ object ProtocolCodec {
         DisplayList(displays)
     }
 
+    private fun decodeWindowList(payload: ByteBuffer): WindowList = malformedOnUnderflow("window list") {
+        val windows = List(payload.get().toInt() and 0xFF) {
+            val id = payload.readU32()
+            val width = payload.readU16()
+            val height = payload.readU16()
+            val flags = payload.get().toInt() and 0xFF
+            if (flags and 1.inv() != 0) throw ProtocolException("Malformed window list")
+            WindowInfo(id, payload.readUtf8WithLength(), payload.readUtf8WithLength(), width, height, flags == 1)
+        }
+        payload.requireEnd()
+        WindowList(windows)
+    }
+
     private fun decodeAnnounce(payload: ByteBuffer): Announce = malformedOnUnderflow("announce") {
         val port = payload.getShort().toInt() and 0xFFFF
         val fingerprint = payload.readHash()
@@ -351,6 +395,10 @@ object ProtocolCodec {
         get(bytes)
         return utf8(ByteBuffer.wrap(bytes))
     }
+
+    private fun ByteBuffer.readU16(): Int = getShort().toInt() and 0xFFFF
+
+    private fun ByteBuffer.readU32(): Long = getInt().toLong() and 0xFFFFFFFFL
 
     private fun ByteBuffer.requireEnd() {
         if (hasRemaining()) throw ProtocolException("Malformed message: ${remaining()} bytes too many")

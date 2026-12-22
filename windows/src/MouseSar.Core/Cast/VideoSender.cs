@@ -28,8 +28,8 @@ public sealed class VideoSender : IDisposable
     private readonly Lock _lock = new();
     private ICaster? _caster;
     private CastRateController _rate = null!;
-    private DisplayInfo _display;
-    private StartCast _request;
+    private CastTarget _target;
+    private CastSettings _settings;
     private bool _compatible;
     private volatile int _generation;
     private volatile bool _pictureCame;
@@ -38,12 +38,12 @@ public sealed class VideoSender : IDisposable
 
     /// <param name="compatible">Start in the compatible way right away.</param>
     /// <param name="patience">How long a caster may take to produce its first picture (default 3 s).</param>
-    public VideoSender(Stream stream, ICastSource source, DisplayInfo display, StartCast request, bool compatible = false, TimeSpan? patience = null)
+    public VideoSender(Stream stream, ICastSource source, CastTarget target, CastSettings settings, bool compatible = false, TimeSpan? patience = null)
     {
         _stream = stream;
         _source = source;
-        _display = display;
-        _request = request;
+        _target = target;
+        _settings = settings;
         _compatible = compatible;
         _patience = patience ?? TimeSpan.FromSeconds(3);
         _writer = new Thread(WriteLoop) { IsBackground = true, Name = "Mouse SAR video writer" };
@@ -70,13 +70,13 @@ public sealed class VideoSender : IDisposable
         catch (ObjectDisposedException) { /* it is over already */ }
     }
 
-    /// <summary>Another display or other settings: restart the picture on the same connection.</summary>
-    public void Retarget(DisplayInfo display, StartCast request)
+    /// <summary>Something else to show, or other settings: restart the picture on the same connection.</summary>
+    public void Retarget(CastTarget target, CastSettings settings)
     {
         lock (_lock)
         {
-            _display = display;
-            _request = request;
+            _target = target;
+            _settings = settings;
         }
         Restart(resetRate: true);
     }
@@ -108,22 +108,23 @@ public sealed class VideoSender : IDisposable
             var generation = ++_generation;
             _caster?.Dispose();
             _caster = null;
-            var fps = _compatible ? Math.Min(_request.Fps, CompatibleMaxFps) : _request.Fps;
-            var limit = _compatible && (_request.MaxHeight == 0 || _request.MaxHeight > CompatibleMaxHeight) ? CompatibleMaxHeight : _request.MaxHeight;
-            if (resetRate) _rate = new CastRateController(_request.BitrateKbps, limit, _display.Height, fps, _clock.Elapsed);
-            var (width, height) = CastSizing.OutputSize(_display.Width, _display.Height, maxHeight ?? _rate.MaxHeight);
+            var fps = _compatible ? Math.Min(_settings.Fps, CompatibleMaxFps) : _settings.Fps;
+            var limit = _compatible && (_settings.MaxHeight == 0 || _settings.MaxHeight > CompatibleMaxHeight) ? CompatibleMaxHeight : _settings.MaxHeight;
+            if (resetRate) _rate = new CastRateController(_settings.BitrateKbps, limit, _target.Height, fps, _clock.Elapsed);
+            var (width, height) = CastSizing.OutputSize(_target.Width, _target.Height, maxHeight ?? _rate.MaxHeight);
             _pictureCame = false;
             _startedAt = _clock.Elapsed;
             Enqueue(new VideoFormat(width, height));
             ICaster? caster = null;
             try
             {
-                caster = _source.Create(new CastSpec(_display, width, height, fps, _rate.BitrateKbps, _compatible));
+                caster = _source.Create(new CastSpec(_target, width, height, fps, _rate.BitrateKbps, _compatible));
                 caster.Failed += e => ThreadPool.QueueUserWorkItem(_ => OnCasterFailed(generation, e));
+                caster.Resized += (w, h) => ThreadPool.QueueUserWorkItem(_ => OnResized(generation, w, h));
                 _caster = caster;
                 var parameterSets = new H264ParameterSets();
                 caster.Start((data, keyframe, pts) => OnEncoded(generation, caster, parameterSets, data, keyframe, pts));
-                Report?.Invoke($"投屏开始：{_display.Name} {_display.Width}×{_display.Height} → {width}×{height}，{fps} fps，{_rate.BitrateKbps} kbps，{caster.Description}", null);
+                Report?.Invoke($"投屏开始：{_target.Name} {_target.Width}×{_target.Height} → {width}×{height}，{fps} fps，{_rate.BitrateKbps} kbps，{caster.Description}", null);
             }
             catch (Exception e) // whatever the graphics stack throws; there is another way to try
             {
@@ -138,6 +139,17 @@ public sealed class VideoSender : IDisposable
             }
         }
         if (problem is not null) UseCompatible($"启动失败，{problem.Message}", problem);
+    }
+
+    /// <summary>The window (or the display's resolution) has another size now: a new picture of that shape.</summary>
+    private void OnResized(int generation, int width, int height)
+    {
+        lock (_lock)
+        {
+            if (generation != _generation || _ended) return;
+            _target = _target with { Width = width, Height = height };
+        }
+        Restart(resetRate: true);
     }
 
     private void OnCasterFailed(int generation, Exception e)

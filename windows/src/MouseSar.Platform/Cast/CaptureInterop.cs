@@ -11,12 +11,15 @@ internal static class CaptureInterop
     private static readonly Guid GraphicsCaptureItemIid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     private static readonly Guid Texture2DIid = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
 
-    public static GraphicsCaptureItem ItemForMonitor(nint monitor)
+    public static GraphicsCaptureItem ItemForMonitor(nint monitor) => Item((interop, iid) => interop.CreateForMonitor(monitor, ref iid));
+
+    public static GraphicsCaptureItem ItemForWindow(nint window) => Item((interop, iid) => interop.CreateForWindow(window, ref iid));
+
+    private static GraphicsCaptureItem Item(Func<IGraphicsCaptureItemInterop, Guid, nint> create)
     {
         var factory = ActivationFactory.Get("Windows.Graphics.Capture.GraphicsCaptureItem");
         var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factory.ThisPtr);
-        var iid = GraphicsCaptureItemIid;
-        var pointer = interop.CreateForMonitor(monitor, ref iid);
+        var pointer = create(interop, GraphicsCaptureItemIid);
         try { return GraphicsCaptureItem.FromAbi(pointer); }
         finally { Marshal.Release(pointer); }
     }
@@ -34,6 +37,16 @@ internal static class CaptureInterop
     {
         using var dxgi = device.QueryInterface<Vortice.DXGI.IDXGIDevice>();
         return WinRtDevice(dxgi.NativePointer);
+    }
+
+    /// <summary>Windows 11 can leave out the yellow frame it draws around what is captured; Windows 10 cannot.</summary>
+    public static void HideBorder(GraphicsCaptureSession session)
+    {
+        try
+        {
+            if (Marshal.GetObjectForIUnknown(((IWinRTObject)session).NativeObject.ThisPtr) is IGraphicsCaptureSession3 newer) newer.SetIsBorderRequired(0);
+        }
+        catch (Exception e) when (e is COMException or InvalidCastException or UnauthorizedAccessException) { /* then the frame stays */ }
     }
 
     /// <summary>The ID3D11Texture2D behind a captured frame's surface (an AddRef'd pointer).</summary>
@@ -59,6 +72,19 @@ internal static class CaptureInterop
     {
         nint CreateForWindow(nint window, ref Guid iid);
         nint CreateForMonitor(nint monitor, ref Guid iid);
+    }
+
+    /// <summary>Windows.Graphics.Capture.IGraphicsCaptureSession3 (Windows 11), after the three methods every WinRT object has.</summary>
+    [ComImport]
+    [Guid("F2CDD966-22AE-5EA1-9596-3A289344C3BE")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IGraphicsCaptureSession3
+    {
+        void GetIids(out uint count, out nint iids);
+        void GetRuntimeClassName(out nint name);
+        void GetTrustLevel(out int level);
+        void GetIsBorderRequired(out byte value);
+        void SetIsBorderRequired(byte value);
     }
 
     [ComImport]

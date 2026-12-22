@@ -1,19 +1,26 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using MouseSar.Core.Cast;
+using MouseSar.Core.Session;
+using MouseSar.Platform.Cursors;
+using MouseSar.Platform.Windowing;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Vortice.Mathematics;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 
 namespace MouseSar.Platform.Cast;
 
 /// <summary>
-/// 屏幕采集与编码 for one 投屏: captures a display with Windows.Graphics.Capture (cursor included), scales and converts
+/// 屏幕采集与编码 for one 投屏: captures a display or a single window with Windows.Graphics.Capture (cursor included), scales and converts
 /// each frame to NV12 on the GPU with the D3D11 video processor, and encodes it to H.264. The compatible way does the
 /// conversion on the CPU and encodes with Microsoft's software encoder instead. The screen only yields a frame when it
 /// changes; while it does not, the last one is sent again now and then, or it would wait inside encoders and decoders
 /// that release a frame only when another follows. When the encoder falls behind, it gets the newest frame.
+///
+/// A window is captured whatever covers it, but by itself: <see cref="WindowExtras"/> draws its menus and the 独立光标 on.
 /// </summary>
 public sealed class ScreenCaster : ICaster
 {
@@ -21,6 +28,9 @@ public sealed class ScreenCaster : ICaster
     private const int RingSize = 6;
 
     private static readonly TimeSpan RepeatAfter = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>How long a window must keep a new size before the picture follows: it changes all the time while being resized.</summary>
+    private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(300);
 
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
@@ -56,10 +66,30 @@ public sealed class ScreenCaster : ICaster
     private TimeSpan _lastSentAt;
     private bool _conversionChecked;
 
-    /// <param name="monitor">HMONITOR of the display to capture.</param>
+    // Only for a window: what goes on top of it, the picture without that, and since when it has had another size.
+    private readonly nint _window;
+    private readonly WindowExtras? _extras;
+    private Thread? _extrasThread;
+    private ID3D11Texture2D? _clean;
+    private (int Width, int Height) _contentOfClean;
+    private ID3D11Texture2D? _patch;
+    private (int Width, int Height) _expectedSize;
+    private (int Width, int Height, TimeSpan Since)? _otherSize;
+
+    /// <summary>Captures a display.</summary>
+    /// <param name="monitor">HMONITOR of the display.</param>
     /// <param name="spec">Encoded size (even), rate, and whether to stay clear of the graphics driver.</param>
-    public ScreenCaster(nint monitor, CastSpec spec)
+    public ScreenCaster(nint monitor, CastSpec spec) : this(monitor, 0, null, spec) { }
+
+    /// <summary>Captures a window, with the cursors that are on it.</summary>
+    public ScreenCaster(nint window, Func<IReadOnlyList<CursorVisual>> cursors, CastSpec spec)
+        : this(MonitorFromWindow(window, 2 /* MONITOR_DEFAULTTONEAREST */), window, new WindowExtras(window, cursors), spec) { }
+
+    private ScreenCaster(nint monitor, nint window, WindowExtras? extras, CastSpec spec)
     {
+        _window = window;
+        _extras = extras;
+        _expectedSize = (spec.Target.Width, spec.Target.Height);
         _width = spec.Width;
         _height = spec.Height;
         // A display faster than this must not eat the bitrate; some slack, so one at exactly this rate loses nothing.
@@ -101,14 +131,15 @@ public sealed class ScreenCaster : ICaster
         using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
         {
             var winRtDevice = CaptureInterop.WinRtDevice(dxgiDevice.NativePointer);
-            _item = CaptureInterop.ItemForMonitor(monitor);
+            _item = window != 0 ? CaptureInterop.ItemForWindow(window) : CaptureInterop.ItemForMonitor(monitor);
             _poolSize = (_item.Size.Width, _item.Size.Height);
             _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
                 winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
         }
         _framePool.FrameArrived += (pool, _) => OnFrameArrived(pool);
         _session = _framePool.CreateCaptureSession(_item);
-        _session.IsCursorCaptureEnabled = true;
+        _session.IsCursorCaptureEnabled = window == 0; // a controlled window has a cursor of its own
+        CaptureInterop.HideBorder(_session);
     }
 
     public string Description { get; }
@@ -128,12 +159,17 @@ public sealed class ScreenCaster : ICaster
         };
         _encoderThread.Start();
         _session.StartCapture();
+        if (_extras is null) return;
+        _extrasThread = new Thread(WatchExtras) { IsBackground = true, Name = "Mouse SAR window extras" };
+        _extrasThread.Start();
     }
 
     /// <summary>SPS/PPS the encoder reported in its media type, if any (some only send them there).</summary>
     public byte[]? SequenceHeader => _encoder.SequenceHeader();
 
     public event Action<Exception>? Failed;
+
+    public event Action<int, int>? Resized;
 
     public void SetBitrate(int kbps) => _encoder.SetBitrate(kbps);
 
@@ -173,26 +209,147 @@ public sealed class ScreenCaster : ICaster
         lock (_frameLock)
         {
             if (_stop.IsCancellationRequested) return;
-            var description = texture.Description;
-            if (_videoDevice is null)
+            if (_extras is null)
             {
-                ConvertOnCpu(texture, description, size);
+                Convert(texture, size);
                 return;
             }
-            EnsureProcessor(((int)description.Width, (int)description.Height), size);
-            // Work on our own copy: the capture pool's textures are not meant to be bound to the video processor,
-            // and go back to the pool as soon as this frame is disposed.
-            _context.CopyResource(_copy!, texture);
-            var slot = FreeSlot();
-            var input = _copyView!;
-            var output = _ringViews[slot] ??= _videoDevice!.CreateVideoProcessorOutputView(
-                _ring[slot], _processorEnumerator!,
-                new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
-            _videoContext!.VideoProcessorBlt(_processor!, output, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = input }]);
-            if (!_conversionChecked) CheckConversion(slot);
-            _pending = slot;
-            System.Threading.Monitor.PulseAll(_frameLock);
+            KeepClean(texture);
+            _contentOfClean = size;
+            Convert(_clean!, size);
+            NoticeSize(size);
         }
+    }
+
+    /// <summary>Queues a frame for the encoder. Call with <see cref="_frameLock"/> held.</summary>
+    private void Convert(ID3D11Texture2D texture, (int Width, int Height) size)
+    {
+        var description = texture.Description;
+        if (_videoDevice is null)
+        {
+            ConvertOnCpu(texture, description, size);
+            return;
+        }
+        EnsureProcessor(((int)description.Width, (int)description.Height), size);
+        // Work on our own copy: the capture pool's textures are not meant to be bound to the video processor,
+        // and go back to the pool as soon as this frame is disposed.
+        _context.CopyResource(_copy!, texture);
+        foreach (var picture in _extras?.Pictures ?? []) Draw(picture, _copy!, size);
+        var slot = FreeSlot();
+        var input = _copyView!;
+        var output = _ringViews[slot] ??= _videoDevice!.CreateVideoProcessorOutputView(
+            _ring[slot], _processorEnumerator!,
+            new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
+        _videoContext!.VideoProcessorBlt(_processor!, output, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = input }]);
+        if (!_conversionChecked) CheckConversion(slot);
+        _pending = slot;
+        System.Threading.Monitor.PulseAll(_frameLock);
+    }
+
+    private void KeepClean(ID3D11Texture2D texture)
+    {
+        var description = texture.Description;
+        if (_clean is null || (_clean.Description.Width, _clean.Description.Height) != (description.Width, description.Height))
+        {
+            _clean?.Dispose();
+            _clean = _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = description.Width,
+                Height = description.Height,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource,
+            });
+        }
+        _context.CopyResource(_clean, texture);
+    }
+
+    /// <summary>The cursor and menus move while the window itself does not change, and then no frame comes: makes one.</summary>
+    private void WatchExtras()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                var changed = _extras!.Update(_clock.Elapsed);
+                (int Width, int Height)? resized = null;
+                lock (_frameLock)
+                {
+                    if (_stop.IsCancellationRequested) return;
+                    if (changed && _clean is not null) Convert(_clean, _contentOfClean);
+                    if (_otherSize is { } other && _clock.Elapsed - other.Since > SettleTime && !WindowNative.IsIconic(_window))
+                    {
+                        resized = (other.Width, other.Height);
+                        (_expectedSize, _otherSize) = (resized.Value, null);
+                    }
+                }
+                if (resized is { } size) Resized?.Invoke(size.Width, size.Height);
+            }
+            catch (Exception e) when (!_stop.IsCancellationRequested)
+            {
+                _stop.Cancel();
+                Failed?.Invoke(e);
+            }
+            catch (Exception) { /* stopping */ }
+            _stop.Token.WaitHandle.WaitOne(_minGap);
+        }
+    }
+
+    /// <summary>Until the picture is made anew for a window of another size, it is shown whole, with bars at the sides.</summary>
+    private void NoticeSize((int Width, int Height) size)
+    {
+        if (Math.Abs(size.Width - _expectedSize.Width) <= 2 && Math.Abs(size.Height - _expectedSize.Height) <= 2) _otherSize = null;
+        else if (_otherSize is not { } other || (other.Width, other.Height) != size) _otherSize = (size.Width, size.Height, _clock.Elapsed);
+    }
+
+    /// <summary>Puts a picture on a texture, cut off at the edges of the window.</summary>
+    private unsafe void Draw(WindowExtras.Picture picture, ID3D11Texture2D onto, (int Width, int Height) content)
+    {
+        var (left, top) = (Math.Max(0, picture.Left), Math.Max(0, picture.Top));
+        var right = Math.Min(Math.Min(content.Width, (int)onto.Description.Width), picture.Left + picture.Width);
+        var bottom = Math.Min(Math.Min(content.Height, (int)onto.Description.Height), picture.Top + picture.Height);
+        var (width, height) = (right - left, bottom - top);
+        if (width <= 0 || height <= 0) return;
+        var box = new Box(left, top, 0, right, bottom, 1);
+        if (picture.Opaque)
+        {
+            var from = (top - picture.Top) * picture.Width + left - picture.Left;
+            _context.UpdateSubresource(picture.Pixels.AsSpan(from), onto, 0, (uint)picture.Width * 4, 0, box);
+            return;
+        }
+        // Blending a small spot on the CPU spares a whole drawing pipeline on the GPU.
+        if (_patch is null || _patch.Description.Width < width || _patch.Description.Height < height)
+        {
+            _patch?.Dispose();
+            _patch = _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)Math.Max(width, 256),
+                Height = (uint)Math.Max(height, 256),
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Staging,
+                CPUAccessFlags = CpuAccessFlags.Read,
+            });
+        }
+        _context.CopySubresourceRegion(_patch, 0, 0, 0, 0, onto, 0, box);
+        var spot = new uint[width * height];
+        var mapped = _context.Map(_patch, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            for (var y = 0; y < height; y++)
+                new ReadOnlySpan<uint>((byte*)mapped.DataPointer + y * mapped.RowPitch, width).CopyTo(spot.AsSpan(y * width));
+        }
+        finally
+        {
+            _context.Unmap(_patch, 0);
+        }
+        CursorCompositor.Blend(spot, width, height, picture.Pixels, picture.Width, picture.Left - left, picture.Top - top);
+        _context.UpdateSubresource(spot.AsSpan(), onto, 0, (uint)width * 4, 0, box);
     }
 
     /// <summary>
@@ -389,14 +546,20 @@ public sealed class ScreenCaster : ICaster
                 Format = Format.B8G8R8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Staging,
-                CPUAccessFlags = CpuAccessFlags.Read,
+                CPUAccessFlags = CpuAccessFlags.Read | CpuAccessFlags.Write,
             });
         }
         _context.CopyResource(_staging, texture);
-        var mapped = _context.Map(_staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        var mapped = _context.Map(_staging, 0, MapMode.ReadWrite, Vortice.Direct3D11.MapFlags.None);
         var slot = FreeSlot();
         try
         {
+            foreach (var picture in _extras?.Pictures ?? [])
+            {
+                // Rows may be longer than the picture is wide.
+                var canvas = new Span<uint>((void*)mapped.DataPointer, (int)(mapped.RowPitch / 4 * description.Height));
+                CursorCompositor.Blend(canvas, (int)(mapped.RowPitch / 4), (int)description.Height, picture.Pixels, picture.Width, picture.Left, picture.Top);
+            }
             Nv12Converter.Convert((byte*)mapped.DataPointer, (int)mapped.RowPitch,
                 Math.Min(content.Width, (int)description.Width), Math.Min(content.Height, (int)description.Height),
                 _cpuRing[slot], _width, _height);
@@ -443,6 +606,7 @@ public sealed class ScreenCaster : ICaster
         _session.Dispose();
         _framePool.Dispose();
         _encoderThread?.Join(TimeSpan.FromSeconds(2));
+        if (_extrasThread != Thread.CurrentThread) _extrasThread?.Join(TimeSpan.FromSeconds(2));
         _encoder.Dispose();
         lock (_frameLock)
         {
@@ -451,7 +615,10 @@ public sealed class ScreenCaster : ICaster
             foreach (var view in _ringViews) view?.Dispose();
             _processor?.Dispose();
             _processorEnumerator?.Dispose();
+            _clean?.Dispose();
+            _patch?.Dispose();
         }
+        _extras?.Dispose();
         foreach (var texture in _ring) texture?.Dispose();
         _staging?.Dispose();
         _videoContext?.Dispose();
@@ -459,4 +626,6 @@ public sealed class ScreenCaster : ICaster
         _context.Dispose();
         _device.Dispose();
     }
+
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
 }

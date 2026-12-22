@@ -11,7 +11,7 @@ var output = Path.GetFullPath(args.Length > 0 ? args[0] : "probe.h264");
 var seconds = args.Length > 1 ? int.Parse(args[1]) : 4;
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 
-var source = new ScreenCastSource();
+var source = new ScreenCastSource(() => []);
 var display = source.GetDisplays().First(d => d.Info.Primary).Info;
 Console.WriteLine($"Display {display.Name} {display.Width}x{display.Height}");
 var ok = Probe(compatible: false, output)
@@ -38,7 +38,7 @@ bool Probe(bool compatible, string path)
     Console.WriteLine($"--- {(compatible ? "Compatible" : "Default")}");
     var connection = new MemoryStream();
     string? failure = null;
-    using (var sender = new VideoSender(connection, source, display, new StartCast(display.Id, 720, 2000, 30), compatible))
+    using (var sender = new VideoSender(connection, source, new DisplayTarget(display), new CastSettings(720, 2000, 30), compatible))
     {
         sender.Report += (message, e) => Console.WriteLine(e is null ? message : $"{message}: {e}");
         sender.Failed += reason => failure = reason;

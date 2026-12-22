@@ -131,3 +131,15 @@ FetchFile id=7 | 00 05 85 00 00 00 07
 FileAccepted | 00 01 86
 FileRefused reason=空间不够 | 00 0D 87 E7 A9 BA E9 97 B4 E4 B8 8D E5 A4 9F
 FileDone | 00 01 88
+# 单独控制一个窗口：手机端要窗口列表，选一个投屏；之后鼠标、键盘和触屏输入都只给这个窗口。
+# WindowList：每个窗口是 u32 编号、u16 宽、u16 高、u8 标志（1 = 最小化了）、标题、程序名。WindowState：Normal/Minimized/IgnoresInput。
+RequestWindows | 00 01 90
+WindowList windows=66306:1280x720::记事本:notepad;4294967295:800x600:minimized:a:b | 00 2E 91 02 00 01 03 02 05 00 02 D0 00 00 09 E8 AE B0 E4 BA 8B E6 9C AC 00 07 6E 6F 74 65 70 61 64 FF FF FF FF 03 20 02 58 01 00 01 61 00 01 62
+WindowList windows= | 00 02 91 00
+StartWindowCast windowId=66306 maxHeight=1080 bitrateKbps=0 fps=60 | 00 0A 92 00 01 03 02 04 38 00 00 3C
+WindowCastStarted windowId=66306 width=1280 height=720 title=记事本 | 00 14 93 00 01 03 02 05 00 02 D0 00 09 E8 AE B0 E4 BA 8B E6 9C AC
+WindowState state=Normal | 00 02 94 00
+WindowState state=Minimized | 00 02 94 01
+WindowState state=IgnoresInput | 00 02 94 02
+SetWindowInFront on=true | 00 02 95 01
+SetWindowInFront on=false | 00 02 95 00
