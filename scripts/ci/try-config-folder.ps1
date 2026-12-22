@@ -111,7 +111,9 @@ Start-Sleep -Seconds 1
 [System.Windows.Forms.SendKeys]::SendWait($place) # it starts out in the box for the folder's name
 Start-Sleep -Milliseconds 500
 Save-Shot 'pick'
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}') # goes into it
+Start-Sleep -Seconds 2
+if (-not (Get-Identity $picked)) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } # and picks it
 Wait-Until 'the configuration is in the folder that was picked' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) } | Out-Null
 Assert ((Get-Content $note -Raw) -eq $picked) 'it moved to the folder that was picked'
 
