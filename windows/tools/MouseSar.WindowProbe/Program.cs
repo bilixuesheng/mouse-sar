@@ -350,10 +350,10 @@ WindowInfo WaitFor(string title)
     WindowInfo? found = null;
     for (var i = 0; i < 150 && found is null; i++)
     {
-        found = port.GetWindows().FirstOrDefault(w => w.Title.StartsWith(title));
+        found = port.GetWindows().FirstOrDefault(w => w.Title.StartsWith(title, StringComparison.OrdinalIgnoreCase));
         if (found is null) Thread.Sleep(200);
     }
-    return found ?? throw new InvalidOperationException($"No window \"{title}\"");
+    return found ?? throw new InvalidOperationException($"No window \"{title}\": {string.Join(" | ", port.GetWindows().Select(w => $"{w.Title} [{w.Program}]"))}");
 }
 
 string Title(uint window)
