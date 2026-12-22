@@ -1,7 +1,6 @@
 package top.xueshg.mousesar
 
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -48,7 +47,9 @@ import top.xueshg.mousesar.core.protocol.ButtonUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.ui.Buzz
 import top.xueshg.mousesar.ui.buzz
+import top.xueshg.mousesar.ui.shrinkWhile
 
 /**
  * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it ([compact] makes them smaller,
@@ -60,7 +61,7 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     val currentOnMessages by rememberUpdatedState(onMessages)
     val press: (List<Message>) -> Unit = remember(view) {
         { messages ->
-            if (messages.any { it is ButtonDown }) view.buzz(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (messages.any { it is ButtonDown }) view.buzz(Buzz.Key)
             currentOnMessages(messages)
         }
     }
@@ -144,7 +145,7 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
             sensitivity = sensitivity,
             naturalScroll = settings.naturalScroll,
             acceleration = if (independent) 0.8f else 0f,
-            onFeel = { view.buzz(HapticFeedbackConstants.VIRTUAL_KEY) },
+            onFeel = { view.buzz(Buzz.Key) },
         )
     }
     Box(
@@ -202,8 +203,6 @@ private fun MouseKey(
     Box(
         modifier
             .fillMaxHeight()
-            .clip(shape)
-            .background(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest)
             .pointerInput(button) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
@@ -219,7 +218,10 @@ private fun MouseKey(
                         onMessages(listOf(ButtonUp(button)))
                     }
                 }
-            },
+            }
+            .shrinkWhile(pressed)
+            .clip(shape)
+            .background(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = if (pressed) colors.onPrimaryContainer else colors.onSurfaceVariant)

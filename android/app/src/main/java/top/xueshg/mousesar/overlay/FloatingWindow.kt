@@ -1,6 +1,5 @@
 package top.xueshg.mousesar.overlay
 
-import android.content.Intent
 import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -52,7 +52,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import top.xueshg.mousesar.MainActivity
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.keyboard.KeyboardScreen
@@ -65,13 +64,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val TitleBarHeight = 40.dp
-private val MinWidth = 220.dp
+/** Room for the title bar's buttons. */
+private val MinWidth = 240.dp
 private val MinHeight = 200.dp
 private val EdgeGrip = 14.dp
 private val CornerGrip = 28.dp
 
 /**
- * 悬浮窗 content. Expanded: a title bar (drag to move; 触控板 / 键盘 tabs; 透明度, 收起, 关闭), the mode screen,
+ * 悬浮窗 content. Expanded: a title bar (drag to move; 触控板 / 键盘 tabs; 回到 App, 透明度, 收起, 关闭), the mode screen,
  * and grips on the left, right and bottom edges and corners to resize. Collapsed: a ball parked at a screen edge;
  * tap to expand, drag to move. Position, size, mode, opacity and collapsed state are remembered in [AppSettings].
  *
@@ -85,6 +85,7 @@ fun FloatingWindow(
     onFocusable: (Boolean) -> Unit,
     onAlpha: (Float) -> Unit,
     onClose: () -> Unit,
+    onBackToApp: () -> Unit,
 ) {
     val settings = AppSettings.get(LocalContext.current)
     val density = LocalDensity.current
@@ -153,7 +154,8 @@ fun FloatingWindow(
         ) {
             // The drag handle lies under the title bar's buttons, not around them: a handle that wraps the buttons
             // takes over every touch at the first finger-down, and the buttons never see their tap finish.
-            Box(Modifier.fillMaxWidth().height(TitleBarHeight)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(TitleBarHeight)) {
+                val narrow = maxWidth < 175.dp + 120.dp * density.fontScale
                 Box(
                     Modifier
                         .matchParentSize()
@@ -164,9 +166,10 @@ fun FloatingWindow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Tab("触控板", selected = !keyboard) { settings.floatingKeyboard = false }
-                    Tab("键盘", selected = keyboard) { settings.floatingKeyboard = true }
+                    Tab("触控板", MouseSarIcons.Touchpad.takeIf { narrow }, selected = !keyboard) { settings.floatingKeyboard = false }
+                    Tab("键盘", MouseSarIcons.Keyboard.takeIf { narrow }, selected = keyboard) { settings.floatingKeyboard = true }
                     Box(Modifier.weight(1f))
+                    TitleButton(MouseSarIcons.Expand, "回到 Mouse SAR 并关闭悬浮窗", onBackToApp)
                     TitleButton(MouseSarIcons.Opacity, "透明度") { showAlpha = !showAlpha }
                     TitleButton(MouseSarIcons.Minimize, "收起") {
                         val r = rect()
@@ -195,7 +198,7 @@ fun FloatingWindow(
                     } else {
                         TouchpadScreen(onMessages = ConnectionManager::send, modifier = Modifier.fillMaxSize(), compact = true)
                     }
-                    ConnectionCover()
+                    ConnectionCover(onBackToApp)
                 }
                 if (resizing) ResizePlaceholder(rect())
             }
@@ -241,10 +244,9 @@ private fun ResizePlaceholder(rect: WindowRect) {
 
 /** Covers the controls when there is no connection, with a way back into the app. */
 @Composable
-private fun BoxScope.ConnectionCover() {
+private fun BoxScope.ConnectionCover(onBackToApp: () -> Unit) {
     val state by ConnectionManager.state.collectAsState()
     if (state is ConnectionManager.State.Connected) return
-    val context = LocalContext.current
     Surface(Modifier.matchParentSize(), color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)) {
         Column(
             Modifier.fillMaxSize().padding(12.dp),
@@ -258,16 +260,14 @@ private fun BoxScope.ConnectionCover() {
             }
             Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             if (state == ConnectionManager.State.Idle) {
-                Button(onClick = {
-                    context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }) { Text("打开 Mouse SAR") }
+                Button(onBackToApp) { Text("打开 Mouse SAR") }
             }
         }
     }
 }
 
 @Composable
-private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun Tab(label: String, icon: ImageVector?, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
@@ -275,7 +275,11 @@ private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
         color = if (selected) colors.secondaryContainer else colors.surfaceContainer,
         contentColor = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
     ) {
-        Text(label, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+        if (icon != null) {
+            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(20.dp)) }
+        } else {
+            Text(label, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 

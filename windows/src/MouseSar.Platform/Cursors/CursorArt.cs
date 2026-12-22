@@ -12,9 +12,10 @@ internal static class CursorArt
 {
     /// <summary>
     /// Half the thickness of thin parts (the text cursor's bar, the arrows' shafts). The edge takes half its width from
-    /// each side, so anything thinner than twice this would have no black left inside.
+    /// each side, so anything thinner than twice this would have no black left inside. Like the arrow, all of these
+    /// shapes have round corners.
     /// </summary>
-    private const double Stem = 0.085;
+    private const double Stem = 0.095;
 
     /// <summary>One drawing unit; the arrow is 1 unit tall. Callers scale it to the display's DPI.</summary>
     public const float Unit = 22f;
@@ -29,39 +30,43 @@ internal static class CursorArt
         switch (style)
         {
             case CursorStyle.IBeam:
-                path.AddPolygon(Pts(-0.25, -0.58, 0.25, -0.58, 0.25, -0.41, Stem, -0.41, Stem, 0.41, 0.25, 0.41, 0.25, 0.58,
-                    -0.25, 0.58, -0.25, 0.41, -Stem, 0.41, -Stem, -0.41, -0.25, -0.41));
+                path.AddPath(RoundedPolygon(
+                    Pts(-0.26, -0.62, 0.26, -0.62, 0.26, -0.45, Stem, -0.45, Stem, 0.45, 0.26, 0.45, 0.26, 0.62,
+                        -0.26, 0.62, -0.26, 0.45, -Stem, 0.45, -Stem, -0.45, -0.26, -0.45),
+                    [0.075f, 0.075f, 0.075f, 0.06f, 0.06f, 0.075f, 0.075f, 0.075f, 0.075f, 0.06f, 0.06f, 0.075f]), false);
                 break;
             case CursorStyle.Hand:
-                // A hand with its index finger up and its thumb out; hotspot at the fingertip.
-                path.AddPath(RoundedPolygon(Hand, HandRadii), false);
+                // The index finger up, the knuckles of the others stepping down beside it, the thumb out; hotspot at the
+                // fingertip. Leaning a little to the left, as the arrow does.
+                path.AddPath(RoundedPolygon([.. Hand.Select(p => Turned(p, HandLean))], HandRadii), false);
                 break;
             case CursorStyle.Wait:
                 path.AddEllipse(Disc(0, 0, 0.42));
                 path.AddEllipse(Disc(0, 0, 0.17));
                 break;
             case CursorStyle.Cross:
-                path.AddPolygon(Pts(-Stem, -0.5, Stem, -0.5, Stem, -Stem, 0.5, -Stem, 0.5, Stem, Stem, Stem, Stem, 0.5,
-                    -Stem, 0.5, -Stem, Stem, -0.5, Stem, -0.5, -Stem, -Stem, -Stem));
+                path.AddPath(RoundedPolygon(FourTimes(Pts(-Stem, -0.56, Stem, -0.56, Stem, -Stem)), [.. Repeated(4, 0.09f, 0.09f, 0.04f)]), false);
                 break;
             case CursorStyle.UpArrow:
-                path.AddPolygon(Pts(0, 0, 0.3, 0.34, Stem, 0.34, Stem, 0.95, -Stem, 0.95, -Stem, 0.34, -0.3, 0.34));
+                path.AddPath(RoundedPolygon(Pts(0, -0.03, 0.33, 0.34, Stem, 0.34, Stem, 1.02, -Stem, 1.02, -Stem, 0.34, -0.33, 0.34),
+                    [0.08f, 0.08f, 0.03f, 0.09f, 0.09f, 0.03f, 0.08f]), false);
                 break;
             case CursorStyle.SizeNS:
-                path.AddPolygon(DoubleArrow(90));
+                path.AddPath(DoubleArrow(90), false);
                 break;
             case CursorStyle.SizeWE:
-                path.AddPolygon(DoubleArrow(0));
+                path.AddPath(DoubleArrow(0), false);
                 break;
             case CursorStyle.SizeNWSE:
-                path.AddPolygon(DoubleArrow(45));
+                path.AddPath(DoubleArrow(45), false);
                 break;
             case CursorStyle.SizeNESW:
-                path.AddPolygon(DoubleArrow(135));
+                path.AddPath(DoubleArrow(135), false);
                 break;
             case CursorStyle.SizeAll:
-                PointF[] arm = Pts(0, -0.62, 0.25, -0.36, Stem, -0.36, Stem, -Stem, 0.36, -Stem, 0.36, -0.25);
-                path.AddPolygon([.. Enumerable.Range(0, 4).SelectMany(quarter => arm.Select(p => Turned(p, quarter * 90)))]);
+                path.AddPath(RoundedPolygon(
+                    FourTimes(Pts(-Stem, -0.43, -0.26, -0.43, 0, -0.7, 0.26, -0.43, Stem, -0.43, Stem, -Stem)),
+                    [.. Repeated(4, 0.03f, 0.06f, 0.07f, 0.06f, 0.03f, 0.05f)]), false);
                 break;
             case CursorStyle.No:
                 // A disc with two half discs cut out, which leaves the ring and its bar.
@@ -91,8 +96,9 @@ internal static class CursorArt
         switch (style)
         {
             case CursorStyle.Hand:
-                Line(g, edge, 0.05, Pts(0.17, 0.6, 0.17, 0.74));
-                Line(g, edge, 0.05, Pts(0.37, 0.62, 0.37, 0.76));
+                // Between the fingers.
+                foreach (var gap in new[] { Pts(0.145, 0.48, 0.145, 0.72), Pts(0.35, 0.53, 0.35, 0.74), Pts(0.555, 0.6, 0.555, 0.76) })
+                    Line(g, edge, 0.055, [.. gap.Select(p => Turned(p, HandLean))]);
                 break;
             case CursorStyle.Wait:
                 Arc(g, glow, 0.09, Disc(0, 0, 0.295), seconds * 360 % 360, 100);
@@ -142,10 +148,14 @@ internal static class CursorArt
         g.DrawArc(pen, circle, (float)start, sweep);
     }
 
-    private static readonly PointF[] Hand = Pts(-0.115, -0.06, 0.115, -0.06, 0.115, 0.36, 0.36, 0.4, 0.6, 0.47, 0.66, 0.62, 0.6, 0.98,
-        0.5, 1.16, -0.1, 1.16, -0.22, 0.98, -0.5, 0.66, -0.36, 0.52, -0.115, 0.7);
+    private static readonly PointF[] Hand = Pts(-0.145, -0.065, 0.145, -0.065, 0.145, 0.46, 0.217, 0.388, 0.35, 0.41, 0.35, 0.51,
+        0.422, 0.438, 0.555, 0.46, 0.555, 0.58, 0.627, 0.508, 0.76, 0.53, 0.76, 0.95, 0.63, 1.36, 0.07, 1.36, -0.12, 1.05,
+        -0.47, 0.69, -0.31, 0.48, -0.145, 0.66);
 
-    private static readonly float[] HandRadii = [0.112f, 0.112f, 0.03f, 0.05f, 0.12f, 0.09f, 0.12f, 0.09f, 0.09f, 0.14f, 0.1f, 0.09f, 0.03f];
+    private static readonly float[] HandRadii =
+        [0.141f, 0.141f, 0.015f, 0.12f, 0.1f, 0.015f, 0.12f, 0.1f, 0.015f, 0.12f, 0.1f, 0.4f, 0.19f, 0.19f, 0.3f, 0.118f, 0.118f, 0.05f];
+
+    private const double HandLean = -10;
 
     /// <summary>
     /// The 独立光标 arrow: the shape the user picked (black fill, thick white edge, a soft concave notch), turned to
@@ -209,12 +219,17 @@ internal static class CursorArt
         return (dx / length, dy / length);
     }
 
-    private static PointF[] DoubleArrow(double degrees)
+    private static GraphicsPath DoubleArrow(double degrees)
     {
-        PointF[] arrow = Pts(-0.56, 0, -0.26, -0.27, -0.26, -Stem, 0.26, -Stem, 0.26, -0.27, 0.56, 0, 0.26, 0.27, 0.26, Stem,
-            -0.26, Stem, -0.26, 0.27);
-        return [.. arrow.Select(p => Turned(p, degrees))];
+        PointF[] arrow = Pts(-0.62, 0, -0.33, -0.3, -0.33, -Stem, 0.33, -Stem, 0.33, -0.3, 0.62, 0, 0.33, 0.3, 0.33, Stem,
+            -0.33, Stem, -0.33, 0.3);
+        return RoundedPolygon([.. arrow.Select(p => Turned(p, degrees))], [.. Repeated(2, 0.07f, 0.07f, 0.03f, 0.03f, 0.07f)]);
     }
+
+    /// <summary>One arm of a cross, and the same turned to the other three sides.</summary>
+    private static PointF[] FourTimes(PointF[] arm) => [.. Enumerable.Range(0, 4).SelectMany(quarter => arm.Select(p => Turned(p, quarter * 90)))];
+
+    private static IEnumerable<float> Repeated(int times, params float[] radii) => Enumerable.Repeat(radii, times).SelectMany(r => r);
 
     private static PointF Turned(PointF p, double degrees)
     {

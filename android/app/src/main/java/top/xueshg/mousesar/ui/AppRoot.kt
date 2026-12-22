@@ -88,11 +88,17 @@ private val BarMargin = 10.dp
  * The app frame: the current tab's page fills the window and the liquid glass tab bar floats over its bottom, or with
  * the phone sideways over its left side. Connected, the bar offers 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置.
  * Connecting jumps to the tab chosen in 连接与后台, disconnecting back to 主页. A [SubPage] covers all of it, bar included.
- * [openSend] asks for 互传 to show, for something another app shared.
+ * [openTab] asks for one of the pages (the 悬浮窗 handing over), [openSend] for 互传, for something another app shared.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun AppRoot(openFloating: () -> Unit, openSend: Boolean = false, onSendOpened: () -> Unit = {}) {
+fun AppRoot(
+    openFloating: () -> Unit,
+    openTab: AppTab? = null,
+    onTabOpened: () -> Unit = {},
+    openSend: Boolean = false,
+    onSendOpened: () -> Unit = {},
+) {
     val settings = AppSettings.get(LocalContext.current)
     val state by ConnectionManager.state.collectAsState()
     val connected = state is ConnectionManager.State.Connected || state is ConnectionManager.State.Reconnecting
@@ -116,6 +122,16 @@ fun AppRoot(openFloating: () -> Unit, openSend: Boolean = false, onSendOpened: (
             under = null
             full = false
             wasConnected = connected
+        }
+    }
+    LaunchedEffect(openTab) {
+        if (openTab != null) {
+            if (openTab in tabs) {
+                chosen = openTab
+                subPage = null
+                under = null
+            }
+            onTabOpened()
         }
     }
     LaunchedEffect(openSend) {

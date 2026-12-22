@@ -1,6 +1,5 @@
 package top.xueshg.mousesar.keyboard
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -35,7 +34,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,8 +51,16 @@ import top.xueshg.mousesar.core.keyboard.KeyboardTranslator
 import top.xueshg.mousesar.core.keyboard.ModifierState
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.TextInput
+import top.xueshg.mousesar.ui.Buzz
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.buzz
+import top.xueshg.mousesar.ui.shrinkWhile
+
+/**
+ * What is in the text box and not sent yet. Lives as long as the app and not with a page, so going to another page and
+ * back never loses it; the 键盘 page, the panel in 投屏 and the 悬浮窗 show the same text. Only in memory: it may be a password.
+ */
+private val unsent = mutableStateOf("")
 
 /**
  * 键盘模式: text typed with the phone's input method is sent as Unicode text; key buttons send Windows virtual keys.
@@ -77,8 +83,7 @@ fun KeyboardScreen(
     val send by rememberUpdatedState(onMessages)
     val translator = remember { KeyboardTranslator() }
     var modifierStates by remember { mutableStateOf(KeyboardTranslator.MODIFIERS.associateWith { ModifierState.Off }) }
-    // Survives rotation and the portrait/landscape layout switch: unsent text is never lost.
-    var draft by rememberSaveable { mutableStateOf("") }
+    var draft by unsent
 
     fun emit(messages: List<Message>) {
         if (messages.isNotEmpty()) send(messages)
@@ -196,7 +201,7 @@ private fun RowScope.KeyButton(cap: KeyCap, keys: KeyActions) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
                     pressed = true
-                    view.buzz(HapticFeedbackConstants.KEYBOARD_TAP)
+                    view.buzz(Buzz.Key)
                     keys.press(cap.key)
                     try {
                         waitForUpOrCancellation()?.consume()
@@ -205,7 +210,8 @@ private fun RowScope.KeyButton(cap: KeyCap, keys: KeyActions) {
                         keys.release(cap.key)
                     }
                 }
-            },
+            }
+            .shrinkWhile(pressed),
     ) {
         Text(
             cap.label,

@@ -42,6 +42,8 @@ object MouseSarIcons {
     /** 透明度: a drop of water, half full. */
     val Opacity = icon { moveTo(12f, 3.5f); quadTo(5.5f, 10.5f, 5.5f, 14f); quadTo(5.5f, 20.5f, 12f, 20.5f); quadTo(18.5f, 20.5f, 18.5f, 14f); quadTo(18.5f, 10.5f, 12f, 3.5f); close(); moveTo(6.5f, 14f); lineTo(17.5f, 14f) }
     val Minimize = icon { moveTo(6f, 12f); lineTo(18f, 12f) }
+    /** 悬浮窗 → the whole app. */
+    val Expand = icon { moveTo(13.5f, 10.5f); lineTo(19.5f, 4.5f); moveTo(14f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 10f); moveTo(10.5f, 13.5f); lineTo(4.5f, 19.5f); moveTo(4.5f, 14f); lineTo(4.5f, 19.5f); lineTo(10f, 19.5f) }
     val Close = icon { moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f) }
     val Back = icon { moveTo(19f, 12f); lineTo(5f, 12f); moveTo(11.5f, 5.5f); lineTo(5f, 12f); lineTo(11.5f, 18.5f) }
     val Forward = icon { moveTo(9f, 5.5f); lineTo(15.5f, 12f); lineTo(9f, 18.5f) }
