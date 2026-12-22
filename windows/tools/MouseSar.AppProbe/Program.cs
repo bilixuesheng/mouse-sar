@@ -58,6 +58,12 @@ void Whole()
     using (var phone = new Phone(identity))
     {
         Measure(app, "phone connected");
+        for (var i = 0; i < 8; i++)
+        {
+            phone.Send(new PopupMessage("提醒", "开会了", 32, 1, FullScreen: i % 2 == 1));
+            Thread.Sleep(2000);
+        }
+        Measure(app, "8 弹窗消息 came and went");
         phone.Send(new SetCursorMode(CursorMode.Independent));
         phone.Send(new RelativeMove(1, 1));
         Measure(app, "独立光标, resting");

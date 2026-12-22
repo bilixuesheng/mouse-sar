@@ -158,7 +158,7 @@ public sealed class ScreenCaster : ICaster
             _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
                 _winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
         }
-        _framePool.FrameArrived += (pool, _) => OnFrameArrived(pool);
+        _framePool.FrameArrived += OnFrameArrived;
         _session = _framePool.CreateCaptureSession(_item);
         _session.IsCursorCaptureEnabled = window == 0; // a controlled window has a cursor of its own
         CaptureInterop.HideBorder(_session);
@@ -200,7 +200,7 @@ public sealed class ScreenCaster : ICaster
 
     public void RequestKeyframe() => _encoder.RequestKeyframe();
 
-    private void OnFrameArrived(Direct3D11CaptureFramePool pool)
+    private void OnFrameArrived(Direct3D11CaptureFramePool pool, object _)
     {
         try
         {
@@ -639,6 +639,8 @@ public sealed class ScreenCaster : ICaster
         _drawing?.Dispose();
         _timing?.Dispose();
         _session.Dispose();
+        // Windows' pool holds what it calls, which holds the pool: neither .NET nor Windows can see that nobody else does.
+        _framePool.FrameArrived -= OnFrameArrived;
         _framePool.Dispose();
         _encoderThread?.Join(TimeSpan.FromSeconds(2));
         if (_extrasThread != Thread.CurrentThread) _extrasThread?.Join(TimeSpan.FromSeconds(2));
