@@ -2,7 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace MouseSar.App;
 
-/// <summary>Gives memory back that was only needed for a while: a program that rests in the tray would keep it for good.</summary>
+/// <summary>
+/// Gives memory back that was only needed for a while. The screen's pictures, the graphics device and the window's controls
+/// belong to Windows and are only let go when .NET collects what stands for them here; but .NET collects when a program
+/// asks for more memory, and one that rests in the tray does not.
+/// </summary>
 internal static class Memory
 {
     private static int _soon;

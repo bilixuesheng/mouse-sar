@@ -12,6 +12,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
@@ -46,12 +49,39 @@ jobs:
           $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
+      # For now: the numbers of 0.7.0 on the same machine, to compare with.
+      - uses: actions/download-artifact@v5
+        with:
+          name: MouseSar-windows-portable
+          run-id: 51015481167
+          github-token: ${{ github.token }}
+          path: before
+      - name: Probe 0.7.0
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Expand-Archive (Get-Item before/*.zip, before/dist/*.zip -ErrorAction SilentlyContinue)[0].FullName -DestinationPath before/app
+          dotnet run --project windows/tools/MouseSar.AppProbe -c Release -- before/app/MouseSar/MouseSar.exe
       - name: Probe (what the portable app takes in the tray, with a phone and casting, and whether it gives that back)
         working-directory: windows
-        run: >
-          dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
-          DOTNET_gcConcurrent=0 DOTNET_GCgen0size=0x200000 DOTNET_GCConserveMemory=5 DOTNET_TieredPGO=0
-          DOTNET_TieredPGO=0,DOTNET_gcConcurrent=0,DOTNET_GCgen0size=0x200000,DOTNET_GCConserveMemory=5
+        run: dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: MouseSar-windows-portable
+          path: |
+            dist/*.zip
+            dist/screenshot.png
+          if-no-files-found: error
+
+  # Beside the build instead of after it: these take their time.
+  windows-probes:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
       - name: Cursor sheet (what the 独立光标 looks like)
         working-directory: windows
         run: dotnet run --project tools/MouseSar.CursorSheet -c Release -- ../dist/cursors.png 2
@@ -65,10 +95,8 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: MouseSar-windows-portable
+          name: MouseSar-windows-probes
           path: |
-            dist/*.zip
-            dist/screenshot.png
             dist/cast-probe*.h264
             dist/cursors.png
             dist/window-*

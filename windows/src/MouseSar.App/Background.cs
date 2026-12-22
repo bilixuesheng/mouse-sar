@@ -81,6 +81,7 @@ internal sealed class Background : IDisposable
         // Getting ready to hide the system cursor takes a moment the first time: not during the first click.
         ThreadPool.QueueUserWorkItem(_ => SystemCursor.Show(true));
         _cast.Report += CastLog.Write;
+        _cast.AllEnded += Memory.GiveBack;
         _cast.CastFailed += (_, reason) => Say($"{reason}（详情见 {CastLog.Path}）");
 
         _tray = new TrayIcon(_window.Handle, "Mouse SAR", () => _ui.TryEnqueue(() => open()), () => _ui.TryEnqueue(() => exit()));

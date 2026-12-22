@@ -66,7 +66,7 @@ void Whole()
         using (Moving(phone)) Measure(app, "casting, 独立光标 moving");
         if (phone.VideoBytes < 20_000) problems.Add($"only {phone.VideoBytes} bytes of video");
         phone.StopCast();
-        Measure(app, "cast ended");
+        var once = Measure(app, "cast ended");
         for (var i = 0; i < 8; i++)
         {
             phone.StartCast();
@@ -74,7 +74,9 @@ void Whole()
             phone.StopCast();
             Thread.Sleep(300);
         }
-        Measure(app, "cast 8 more times");
+        var often = Measure(app, "cast 8 more times");
+        Console.WriteLine($"  largest private allocations: {Usage.Largest(app.Process, 12)}");
+        if (often.Private - once.Private > 20) problems.Add($"8 casts left {often.Private - once.Private:0} MB and {often.Handles - once.Handles} handles behind");
     }
     var left = Measure(app, "phone gone");
     Console.WriteLine($"  after all that: {left.Private - tray.Private:+0;-0} MB private, {left.Handles - tray.Handles:+0;-0} handles, {left.Threads - tray.Threads:+0;-0} threads");
