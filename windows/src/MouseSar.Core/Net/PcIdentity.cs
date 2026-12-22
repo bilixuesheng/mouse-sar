@@ -1,13 +1,13 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace MouseSar.App;
+namespace MouseSar.Core.Net;
 
 /// <summary>
 /// The 电脑端's long-lived TLS identity: a self-signed ECDSA P-256 certificate. 手机端 remember its fingerprint
 /// when they pair, so it must survive restarts and updates.
 /// </summary>
-internal static class PcIdentity
+public static class PcIdentity
 {
     public static X509Certificate2 LoadOrCreate(string path)
     {

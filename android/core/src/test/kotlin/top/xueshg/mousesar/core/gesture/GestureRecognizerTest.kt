@@ -15,7 +15,13 @@ import top.xueshg.mousesar.core.protocol.Zoom
 class GestureRecognizerTest {
     private val recognizer = GestureRecognizer()
 
-    private fun feed(vararg events: TouchEvent): List<Message> = events.flatMap { recognizer.onTouch(it) }
+    /** Feeds the touches, then lets some time pass. */
+    private fun feed(vararg events: TouchEvent): List<Message> = recognizer.feed(*events)
+
+    private fun GestureRecognizer.feed(vararg events: TouchEvent): List<Message> =
+        events.flatMap { onTouch(it) } + onTime(events.last().timeMillis + 1000)
+
+    private val leftClick = listOf(ButtonDown(MouseButton.Left), ButtonUp(MouseButton.Left))
 
     /** Two fingers 100 px apart, both sliding by ([dx], [dy]) in [steps] equal steps, then lifting. */
     private fun twoFingerSlide(dx: Float, dy: Float, steps: Int = 5): List<TouchEvent> = buildList {
@@ -92,33 +98,97 @@ class GestureRecognizerTest {
     }
 
     @Test
-    fun `tap then touch again and slide drags with the left button held`() {
+    fun `tap then touch again and slide is one drag, not a double click`() {
         val messages = feed(
             down(0f, 0f, 0), up(0f, 0f, 50),
             down(0f, 0f, 150), move(40f, 0f, 200), move(80f, 0f, 250), up(80f, 0f, 300),
         )
 
         assertEquals(
-            listOf(
-                ButtonDown(MouseButton.Left), ButtonUp(MouseButton.Left),
-                ButtonDown(MouseButton.Left), RelativeMove(40, 0), RelativeMove(40, 0), ButtonUp(MouseButton.Left),
-            ),
+            listOf(ButtonDown(MouseButton.Left), RelativeMove(40, 0), RelativeMove(40, 0), ButtonUp(MouseButton.Left)),
             messages,
         )
+    }
+
+    @Test
+    fun `tap then touch again and keep still holds the button`() {
+        val touches = listOf(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 150))
+        val before = touches.flatMap(recognizer::onTouch)
+        val deadline = recognizer.deadline!!
+
+        assertEquals(emptyList<Message>(), before + recognizer.onTime(deadline - 1))
+        assertEquals(listOf(ButtonDown(MouseButton.Left)), recognizer.onTime(deadline))
+        assertEquals(listOf(RelativeMove(3, 0)), recognizer.onTouch(move(3f, 0f, 900)))
+        assertEquals(listOf(ButtonUp(MouseButton.Left)), recognizer.onTouch(up(3f, 0f, 950)))
+    }
+
+    @Test
+    fun `a click is sent as soon as no second touch can follow`() {
+        val atOnce = listOf(down(0f, 0f, 0), up(0f, 0f, 50)).flatMap(recognizer::onTouch)
+
+        assertEquals(emptyList<Message>(), atOnce)
+        assertEquals(leftClick, recognizer.onTime(recognizer.deadline!!))
+        assertEquals(null, recognizer.deadline)
+    }
+
+    @Test
+    fun `with tap dragging off a tap clicks at once and touching again only moves`() {
+        val plain = GestureRecognizer(tapDrag = false)
+        val atOnce = listOf(down(0f, 0f, 0), up(0f, 0f, 50)).flatMap(plain::onTouch)
+        val again = listOf(down(0f, 0f, 100), move(40f, 0f, 150), up(40f, 0f, 200)).flatMap(plain::onTouch)
+
+        assertEquals(leftClick, atOnce)
+        assertEquals(listOf(RelativeMove(40, 0)), again)
+    }
+
+    @Test
+    fun `a tap followed by two fingers is a click and then that gesture`() {
+        val messages = feed(
+            down(100f, 100f, 0), up(100f, 100f, 50),
+            down(100f, 100f, 150, id = 0), down(200f, 100f, 160, id = 1), up(100f, 100f, 220, id = 0), up(200f, 100f, 230, id = 1),
+        )
+
+        assertEquals(leftClick + ButtonDown(MouseButton.Right) + ButtonUp(MouseButton.Right), messages)
+    }
+
+    @Test
+    fun `leaving the page mid drag releases the button`() {
+        listOf(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 150), move(40f, 0f, 200)).flatMap(recognizer::onTouch)
+
+        assertEquals(listOf(ButtonUp(MouseButton.Left)), recognizer.cancel())
+        assertEquals(leftClick, feed(down(0f, 0f, 1000), up(0f, 0f, 1050)))
+    }
+
+    @Test
+    fun `the phone vibrates right at the tap although the click waits`() {
+        var felt = 0
+        val r = GestureRecognizer(onFeel = { felt++ })
+        listOf(down(0f, 0f, 0), up(0f, 0f, 50)).flatMap(r::onTouch)
+
+        assertEquals(1, felt)
+        r.onTime(1000)
+        assertEquals(1, felt)
     }
 
     @Test
     fun `two quick taps double click`() {
         val messages = feed(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 150), up(0f, 0f, 200))
 
-        assertEquals(List(2) { listOf(ButtonDown(MouseButton.Left), ButtonUp(MouseButton.Left)) }.flatten(), messages)
+        assertEquals(leftClick + leftClick, messages)
     }
 
     @Test
-    fun `touching again after the double tap timeout just moves the cursor`() {
+    fun `two slower taps still make two clicks`() {
+        val messages = feed(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 320), up(0f, 0f, 380))
+
+        assertEquals(leftClick + leftClick, messages)
+    }
+
+    @Test
+    fun `touching again after the click was sent just moves the cursor`() {
         val messages = feed(down(0f, 0f, 0), up(0f, 0f, 50), down(0f, 0f, 600), move(40f, 0f, 650), up(40f, 0f, 700))
 
-        assertEquals(listOf(ButtonDown(MouseButton.Left), ButtonUp(MouseButton.Left), RelativeMove(40, 0)), messages)
+        assertEquals(leftClick + RelativeMove(40, 0), messages)
     }
 
     @Test

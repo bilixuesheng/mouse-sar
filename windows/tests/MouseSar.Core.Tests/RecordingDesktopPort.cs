@@ -41,6 +41,17 @@ public sealed class RecordingDesktopPort : IDesktopPort
         Actions.Add(new CursorSetTo(x, y));
     }
 
+    /// <summary>Whether the system cursor is showing, and what its position was whenever that changed.</summary>
+    public bool SystemCursorVisible { get; private set; } = true;
+
+    public List<(bool Visible, int X, int Y)> CursorVisibility { get; } = [];
+
+    public void ShowSystemCursor(bool visible)
+    {
+        SystemCursorVisible = visible;
+        CursorVisibility.Add((visible, SystemCursor.X, SystemCursor.Y));
+    }
+
     public (int Left, int Top, int Width, int Height) VirtualScreen() => (0, 0, 1920, 1080);
 
     public CursorStyle GetSystemCursorStyle() => SystemCursorStyle;

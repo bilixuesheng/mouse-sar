@@ -1,17 +1,12 @@
 package top.xueshg.mousesar.cast
 
-import android.media.MediaCodec
-import android.media.MediaFormat
-import android.os.Build
-import android.os.Handler
-import android.os.HandlerThread
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.xueshg.mousesar.connection.PcConnection
-import top.xueshg.mousesar.core.cast.H264
 import top.xueshg.mousesar.core.cast.VideoFormat
 import top.xueshg.mousesar.core.cast.VideoFrame
 import top.xueshg.mousesar.core.cast.VideoPackets
@@ -19,31 +14,54 @@ import top.xueshg.mousesar.core.protocol.ProtocolCodec
 import top.xueshg.mousesar.core.protocol.VideoHello
 import java.io.BufferedInputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import javax.net.ssl.SSLSocket
+
+/** Where a [VideoStream] is on its way to a picture. */
+sealed interface VideoState {
+    data object Connecting : VideoState
+
+    /** Connected; [frames] pictures have arrived, but none is on screen yet. */
+    data class Waiting(val frames: Int) : VideoState
+
+    data object Playing : VideoState
+
+    /** It ended; [reason] is null when the 电脑端 simply closed it. */
+    data class Ended(val reason: String?) : VideoState
+}
 
 /**
  * The 投屏 video connection: a second TLS connection to the 电脑端, separate from the control one so video never
- * delays input. Decodes the H.264 stream with MediaCodec straight onto [surface].
+ * delays input. Decodes the H.264 stream straight onto a surface.
+ *
+ * Decoders and graphics drivers can swallow pictures without any error, so it watches whether one really reaches the
+ * screen ([onPictureShown]). If not, it switches to the phone's software decoder, then asks the 电脑端 for the
+ * compatible way (no graphics driver there), before giving up with a reason.
  */
 class VideoStream(
-    private val surface: Surface,
+    surface: Surface,
+    private val compatible: Boolean,
     private val onFormat: (width: Int, height: Int) -> Unit,
-    private val onEnded: (error: String?) -> Unit,
+    private val onState: (VideoState) -> Unit,
 ) {
-    @Volatile
-    private var socket: SSLSocket? = null
-    private var job: Job? = null
-    private val decoder = H264Decoder(surface)
+    @Volatile private var socket: SSLSocket? = null
+    @Volatile private var shown = false
+    @Volatile private var frames = 0
+    @Volatile private var closed = false
+    private val decoder = H264Decoder(surface, needKeyframe = { wish(WANT_KEYFRAME) })
 
     fun start(scope: CoroutineScope, host: String, port: Int, fingerprint: String) {
-        job = scope.launch(Dispatchers.IO) {
+        onState(VideoState.Connecting)
+        scope.launch(Dispatchers.IO) {
             var error: String? = null
+            val watchdog = launch { watch() }
             try {
                 val (tls, _) = PcConnection.openTls(host, port, fingerprint)
                 socket = tls
+                if (closed) return@launch
                 tls.soTimeout = 0
                 tls.outputStream.write(ProtocolCodec.encode(VideoHello))
+                if (compatible) wish(WANT_COMPATIBLE)
+                onState(VideoState.Waiting(0))
                 val input = BufferedInputStream(tls.inputStream, 256 * 1024)
                 while (true) {
                     when (val packet = VideoPackets.read(input) ?: break) {
@@ -51,132 +69,74 @@ class VideoStream(
                             decoder.reset(packet)
                             onFormat(packet.width, packet.height)
                         }
-                        is VideoFrame -> decoder.submit(packet)
+                        is VideoFrame -> {
+                            frames++
+                            decoder.submit(packet)
+                        }
                     }
                 }
             } catch (e: IOException) {
-                if (socket?.isClosed != true) error = "画面连接断开：${e.message ?: e.javaClass.simpleName}"
+                error = failure ?: "画面连接断开：${e.message ?: e.javaClass.simpleName}"
             } finally {
+                watchdog.cancel()
                 runCatching { socket?.close() }
                 decoder.release()
-                onEnded(error)
+                if (!closed) onState(VideoState.Ended(error))
             }
         }
+    }
+
+    /** The surface has a new picture on it. */
+    fun onPictureShown() {
+        if (shown) return
+        shown = true
+        onState(VideoState.Playing)
+    }
+
+    @Volatile private var failure: String? = null
+
+    private suspend fun CoroutineScope.watch() {
+        var waited = 0L
+        var framesWaited = 0L // since the first frame arrived
+        var step = 0
+        while (isActive && !shown) {
+            delay(TICK_MILLIS)
+            if (socket == null) continue // still connecting: that has its own timeout
+            waited += TICK_MILLIS
+            if (frames > 0) framesWaited += TICK_MILLIS
+            if (!shown) onState(VideoState.Waiting(frames))
+            when {
+                // Pictures come in but none comes out: this phone's decoder.
+                step == 0 && framesWaited >= 1_500 -> { step = 1; decoder.useSoftware() }
+                step <= 1 && framesWaited >= 4_000 -> { step = 2; wish(WANT_COMPATIBLE) }
+                framesWaited >= 12_000 -> return giveUp("手机收到了画面，但解码不出来${decoder.lastError?.let { "（$it）" } ?: ""}")
+                // The 电脑端 itself notices when its driver delivers nothing; this is for when it does not.
+                frames == 0 && waited >= 15_000 -> return giveUp("已经连上电脑，但一直没有收到画面")
+            }
+        }
+    }
+
+    private fun giveUp(reason: String) {
+        failure = reason
+        runCatching { socket?.close() }
+    }
+
+    /** Sends one of the wishes the 电脑端 understands on this connection (older ones ignore them). */
+    private fun wish(what: Int) {
+        val out = runCatching { socket?.outputStream }.getOrNull() ?: return
+        Thread { runCatching { out.write(byteArrayOf(what.toByte())) } }.start()
     }
 
     fun close() {
-        runCatching { socket?.close() }
-        job?.cancel()
-    }
-}
-
-/**
- * MediaCodec H.264 decoding in asynchronous mode on its own thread. Configured from the first keyframe after each
- * [reset] (its SPS and PPS); every decoded frame is shown at once, for the lowest latency.
- */
-private class H264Decoder(private val surface: Surface) {
-    private val thread = HandlerThread("Mouse SAR decoder").apply { start() }
-    private val handler = Handler(thread.looper)
-    private var codec: MediaCodec? = null
-    private var format: VideoFormat? = null
-    private val freeInputs = ArrayDeque<Int>()
-    private val pending = ArrayDeque<VideoFrame>()
-
-    fun reset(newFormat: VideoFormat) = handler.post {
-        stopCodec()
-        format = newFormat
-    }
-
-    fun submit(frame: VideoFrame) = handler.post {
-        if (codec == null && !configure(frame)) return@post
-        pending.addLast(frame)
-        // Far behind (the phone was busy): skip ahead to the newest keyframe rather than replay seconds of video.
-        if (pending.size > MAX_PENDING) {
-            val lastKey = pending.indexOfLast { it.keyframe }
-            if (lastKey > 0) repeat(lastKey) { pending.removeFirst() }
-        }
-        feed()
-    }
-
-    fun release() = handler.post {
-        stopCodec()
-        thread.quitSafely()
-    }
-
-    private fun configure(frame: VideoFrame): Boolean {
-        val size = format ?: return false
-        // Start from the first access unit that carries SPS and PPS (the 电脑端 puts them on every keyframe).
-        val (csd0, csd1) = H264.parameterSets(frame.data) ?: return false
-        val mediaFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height).apply {
-            setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
-            setByteBuffer("csd-1", ByteBuffer.wrap(csd1))
-            setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
-            if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, size.width * size.height)
-        }
-        return try {
-            codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                setCallback(callback, handler)
-                configure(mediaFormat, surface, null, 0)
-                start()
-            }
-            true
-        } catch (e: Exception) {
-            stopCodec()
-            false
-        }
-    }
-
-    private val callback = object : MediaCodec.Callback() {
-        override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
-            if (codec !== this@H264Decoder.codec) return
-            freeInputs.addLast(index)
-            feed()
-        }
-
-        override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-            if (codec !== this@H264Decoder.codec) return
-            runCatching { codec.releaseOutputBuffer(index, true) }
-        }
-
-        override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
-            if (codec !== this@H264Decoder.codec) return
-            // Start over from the next keyframe (the 电脑端 sends one every two seconds).
-            stopCodec()
-        }
-
-        override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit
-    }
-
-    private fun feed() {
-        val c = codec ?: return
-        while (freeInputs.isNotEmpty() && pending.isNotEmpty()) {
-            val index = freeInputs.removeFirst()
-            val frame = pending.removeFirst()
-            try {
-                val buffer = c.getInputBuffer(index) ?: continue
-                buffer.clear()
-                if (frame.data.size > buffer.capacity()) {
-                    c.queueInputBuffer(index, 0, 0, frame.ptsMicros, 0)
-                    continue
-                }
-                buffer.put(frame.data)
-                c.queueInputBuffer(index, 0, frame.data.size, frame.ptsMicros, if (frame.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-            } catch (e: IllegalStateException) {
-                stopCodec()
-                return
-            }
-        }
-    }
-
-    private fun stopCodec() {
-        codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
-        codec = null
-        freeInputs.clear()
-        pending.clear()
+        closed = true
+        val open = socket ?: return
+        // Closing TLS writes to the network, which Android forbids on the main thread.
+        Thread { runCatching { open.close() } }.start()
     }
 
     private companion object {
-        const val MAX_PENDING = 30
+        const val TICK_MILLIS = 250L
+        const val WANT_KEYFRAME = 1
+        const val WANT_COMPATIBLE = 2
     }
 }

@@ -21,17 +21,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import top.xueshg.mousesar.core.protocol.PopupMessage
+import top.xueshg.mousesar.settings.AppSettings
 import kotlin.math.roundToInt
 
 private const val MAX_TITLE_LENGTH = 50
@@ -54,15 +55,17 @@ fun PopupComposeDialog(onSend: (PopupMessage) -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** Writes one 弹窗消息: title, content, font size, optional auto-close seconds and full screen. */
+/** Writes one 弹窗消息: title, content, font size, optional auto-close seconds and full screen (all but the text remembered). */
 @Composable
 fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     var title by rememberSaveable { mutableStateOf("") }
     var content by rememberSaveable { mutableStateOf("") }
-    var fontSize by rememberSaveable { mutableFloatStateOf(32f) }
-    var autoClose by rememberSaveable { mutableStateOf(false) }
-    var autoCloseText by rememberSaveable { mutableStateOf("10") }
-    var fullScreen by rememberSaveable { mutableStateOf(false) }
+    val settings = AppSettings.get(LocalContext.current)
+    // Apart from the setting while typing, which may be no valid number yet.
+    var autoCloseText by rememberSaveable { mutableStateOf(settings.popupAutoCloseSeconds.toString()) }
+    val fontSize = settings.popupFontSize
+    val autoClose = settings.popupAutoClose
+    val fullScreen = settings.popupFullScreen
 
     val autoCloseSeconds = autoCloseText.toIntOrNull()?.takeIf { it in 1..MAX_AUTO_CLOSE_SECONDS }
     val canSend = content.isNotBlank() && (!autoClose || autoCloseSeconds != null)
@@ -88,18 +91,21 @@ fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, mod
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("字号：${fontSize.roundToInt()}", style = MaterialTheme.typography.titleSmall)
+            Text("字号：$fontSize", style = MaterialTheme.typography.titleSmall)
             Slider(
-                value = fontSize,
-                onValueChange = { fontSize = it },
+                value = fontSize.toFloat(),
+                onValueChange = { settings.popupFontSize = it.roundToInt() },
                 valueRange = MIN_FONT_SIZE..MAX_FONT_SIZE,
             )
 
-            SwitchRow("自动关闭", autoClose) { autoClose = it }
+            SwitchRow("自动关闭", autoClose) { settings.popupAutoClose = it }
             if (autoClose) {
                 OutlinedTextField(
                     value = autoCloseText,
-                    onValueChange = { autoCloseText = it.filter(Char::isDigit).take(4) },
+                    onValueChange = { typed ->
+                        autoCloseText = typed.filter(Char::isDigit).take(4)
+                        autoCloseText.toIntOrNull()?.takeIf { it in 1..MAX_AUTO_CLOSE_SECONDS }?.let { settings.popupAutoCloseSeconds = it }
+                    },
                     label = { Text("几秒后关闭") },
                     supportingText = { Text("1 到 $MAX_AUTO_CLOSE_SECONDS 秒") },
                     isError = autoCloseSeconds == null,
@@ -114,7 +120,7 @@ fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, mod
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            SwitchRow("全屏显示", fullScreen) { fullScreen = it }
+            SwitchRow("全屏显示", fullScreen) { settings.popupFullScreen = it }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 TextButton(onClick = onCancel) { Text("取消") }
@@ -125,7 +131,7 @@ fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, mod
                             PopupMessage(
                                 title = title.trim(),
                                 content = content,
-                                fontSize = fontSize.roundToInt(),
+                                fontSize = fontSize,
                                 autoCloseSeconds = if (autoClose) autoCloseSeconds else null,
                                 fullScreen = fullScreen,
                             ),

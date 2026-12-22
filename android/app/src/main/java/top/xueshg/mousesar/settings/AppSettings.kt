@@ -28,6 +28,9 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 自然滚动: the content follows the fingers. */
     var naturalScroll by prefs.boolean("natural_scroll", true)
 
+    /** 双击按住拖动: tap, touch again and slide drags. A single click then waits a moment for the second touch. */
+    var tapDrag by prefs.boolean("tap_drag", true)
+
     /** 光标模式: true for 独立光标, false for 接管光标. Each 手机端 chooses its own. */
     var independentCursor by prefs.boolean("independent_cursor", false)
 
@@ -64,6 +67,15 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var castDisplayId by prefs.int("cast_display", -1)
     var castMaxHeight by prefs.int("cast_max_height", 0)
     var castBitrateKbps by prefs.int("cast_bitrate", 0)
+
+    /** 兼容方式: the 电脑端 leaves its graphics driver out of it. */
+    var castCompatible by prefs.boolean("cast_compatible", false)
+
+    // 弹窗消息: how the last one was shown, for the next one to start from.
+    var popupFontSize by prefs.int("popup_font_size", 32)
+    var popupAutoClose by prefs.boolean("popup_auto_close", false)
+    var popupAutoCloseSeconds by prefs.int("popup_auto_close_seconds", 10)
+    var popupFullScreen by prefs.boolean("popup_full_screen", false)
 
     /** 悬浮窗 mode: true for 键盘模式, false for 触控板模式. */
     var floatingKeyboard by prefs.boolean("floating_keyboard", false)

@@ -31,6 +31,8 @@ import top.xueshg.mousesar.ui.CursorShape
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -78,6 +80,9 @@ fun CursorPreview(look: CursorAppearance, label: String?, modifier: Modifier = M
     }
 }
 
+/** The longest streak, in cursor sizes (CursorVisual.MaxBlurSizes on the PC). */
+private const val MAX_BLUR_SIZES = 1.8f
+
 private fun drawCursor(
     canvas: android.graphics.Canvas, sim: PreviewMotion, size: Float, dp: Float, look: CursorAppearance, label: String?,
 ) {
@@ -120,12 +125,12 @@ private fun drawCursor(
         canvas.restore()
     }
 
-    // Motion blur: fading copies along the last 14 ms of travel, then the cursor itself.
-    val (bx, by) = sim.blur()
+    // Motion blur: fading copies along the last 28 ms of travel, then the cursor itself.
+    val (bx, by) = sim.blur(MAX_BLUR_SIZES * size)
     val samples = if (abs(bx) + abs(by) > 2f) 9 else 0
     for (k in samples downTo 1) {
         val t = k / samples.toFloat()
-        drawAt(-bx * t, -by * t, 0.1f * (1 - t * 0.8f), full = false)
+        drawAt(-bx * t, -by * t, 0.16f * (1 - t * 0.7f), full = false)
     }
     drawAt(0f, 0f, 1f, full = true)
 
@@ -146,7 +151,8 @@ private fun drawCursor(
 
 /**
  * The preview cursor's motion: wanders on a figure-eight by itself, follows the finger while dragged. Tilt and blur
- * follow the same rules as on the PC: lean into horizontal speed on a damped spring, blur over a 14 ms exposure.
+ * look as on the PC: lean into horizontal speed on a damped spring, a streak as long relative to the cursor. This box
+ * is much smaller than a PC screen, so the same streak takes a longer exposure here.
  */
 private class PreviewMotion {
     var x = 0f; var y = 0f
@@ -205,8 +211,12 @@ private class PreviewMotion {
     fun release() { dragging = false; lastTouch = now }
     fun click(px: Float, py: Float) { lastTouch = now; jumpTo(px, py); clickAt = now }
 
-    /** Blur vector in pixels: speed (px/s) over a 14 ms exposure, at most 56 px. */
-    fun blur(): Pair<Float, Float> = (vx * 0.014f).coerceIn(-56f, 56f) to (vy * 0.014f).coerceIn(-56f, 56f)
+    /** Blur vector in pixels: speed (px/s) over a 28 ms exposure, at most [limit] long. */
+    fun blur(limit: Float): Pair<Float, Float> {
+        val length = hypot(vx, vy) * 0.028f
+        val k = 0.028f * min(1f, limit / max(length, 1e-3f))
+        return vx * k to vy * k
+    }
 
     private companion object {
         // Same as CursorField on the PC: degrees per px/ms, the limit, and the spring.

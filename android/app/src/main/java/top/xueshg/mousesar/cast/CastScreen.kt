@@ -16,12 +16,16 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,11 +44,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import top.xueshg.mousesar.TouchpadArea
 import top.xueshg.mousesar.connection.ConnectionManager
@@ -76,26 +82,23 @@ fun CastScreen(contentPadding: PaddingValues) {
     val connected = ConnectionManager.state.collectAsState().value as? ConnectionManager.State.Connected
     var displays by remember { mutableStateOf<List<DisplayInfo>>(emptyList()) }
     var started by remember { mutableStateOf<CastStarted?>(null) }
-    var videoSize by remember { mutableStateOf<IntSize?>(null) }
-    var status by remember { mutableStateOf<String?>("正在打开画面…") }
+    /** Why there is no cast, as the 电脑端 or this page sees it; the player's own state is separate. */
+    var refused by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf(CastInput.Touchpad) }
     var zoomMode by remember { mutableStateOf(false) }
     var transform by remember { mutableStateOf(PictureTransform()) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showSettings by remember { mutableStateOf(false) }
     val player = remember { CastPlayer(scope) }
+    val videoSize = player.videoSize
 
     fun startCast(list: List<DisplayInfo> = displays) {
         val display = list.firstOrNull { it.id == settings.castDisplayId } ?: list.firstOrNull { it.primary } ?: list.firstOrNull()
-        if (display == null) {
-            status = "电脑端没有可投屏的显示器"
-            return
-        }
+        refused = if (display == null) "电脑端没有可投屏的显示器" else null
+        if (display == null) return
+        player.compatible = settings.castCompatible
         ConnectionManager.send(listOf(StartCast(display.id, settings.castMaxHeight, settings.castBitrateKbps, CAST_FPS)))
     }
-
-    player.onFormat = { width, height -> videoSize = IntSize(width, height); status = null }
-    player.onEnded = { error -> if (error != null) status = error }
 
     // (Re)start whenever the control connection is (re)established.
     LaunchedEffect(connected?.connection) {
@@ -114,7 +117,7 @@ fun CastScreen(contentPadding: PaddingValues) {
                         started = message
                         player.want()
                     }
-                    is CastStopped -> status = message.reason
+                    is CastStopped -> refused = message.reason
                     else -> Unit
                 }
             }
@@ -151,8 +154,17 @@ fun CastScreen(contentPadding: PaddingValues) {
             else -> CastInputOverlay(input, transform, viewSize, video, started, contentPadding)
         }
 
-        status?.let {
-            Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp))
+        (refused ?: player.state.describe())?.let { text ->
+            val over = refused != null || player.state is VideoState.Ended
+            Column(
+                Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!over) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                Text(text, color = Color.White, textAlign = TextAlign.Center)
+                if (over) Button(onClick = { ConnectionManager.send(listOf(RequestDisplays)); player.stop(); started = null }) { Text("重试") }
+            }
         }
 
         val direction = LocalLayoutDirection.current
@@ -180,7 +192,8 @@ fun CastScreen(contentPadding: PaddingValues) {
     if (showSettings) {
         CastSettingsDialog(displays, settings, onDismiss = { showSettings = false }) {
             showSettings = false
-            status = "正在切换…"
+            // Another way of making the picture needs a new connection; anything else changes on this one.
+            if (player.compatible != settings.castCompatible) player.stop()
             startCast()
         }
     }
@@ -198,12 +211,15 @@ private fun pictureMatrix(transform: PictureTransform, view: IntSize, video: Int
 
 /**
  * Owns the video connection: starts it once there is both a surface to draw on and a confirmed cast, and stops it
- * when either goes away.
+ * when either goes away. All of it on the main thread; [state] says how far it is.
  */
 private class CastPlayer(private val scope: CoroutineScope) {
     var target: Triple<String, Int, String>? = null
-    var onFormat: (Int, Int) -> Unit = { _, _ -> }
-    var onEnded: (String?) -> Unit = {}
+    var compatible = false
+    var videoSize by mutableStateOf<IntSize?>(null)
+        private set
+    var state by mutableStateOf<VideoState>(VideoState.Connecting)
+        private set
     private var surface: Surface? = null
     private var stream: VideoStream? = null
     private var wanted = false
@@ -222,9 +238,13 @@ private class CastPlayer(private val scope: CoroutineScope) {
         }
 
         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+
+        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+            stream?.onPictureShown()
+        }
     }
 
+    /** The 电脑端 confirmed the cast: connect, unless a connection is already showing it. */
     fun want() {
         wanted = true
         update()
@@ -239,10 +259,26 @@ private class CastPlayer(private val scope: CoroutineScope) {
         val (host, port, fingerprint) = target ?: return
         val surface = surface ?: return
         if (!wanted || stream != null) return
-        stream = VideoStream(surface, { w, h -> onFormat(w, h) }) { error ->
-            stream = null
-            onEnded(error)
-        }.also { it.start(scope, host, port, fingerprint) }
+        lateinit var mine: VideoStream
+        mine = VideoStream(
+            surface,
+            compatible,
+            onFormat = { w, h -> onMain(mine) { videoSize = IntSize(w, h) } },
+            onState = { new ->
+                onMain(mine) {
+                    // A late "still waiting" must not cover up the picture.
+                    if (!(new is VideoState.Waiting && state == VideoState.Playing)) state = new
+                    if (new is VideoState.Ended) stream = null
+                }
+            },
+        )
+        stream = mine
+        mine.start(scope, host, port, fingerprint)
+    }
+
+    /** Runs [action] on the main thread, if [from] is still the current connection by then. */
+    private fun onMain(from: VideoStream, action: () -> Unit) {
+        scope.launch(Dispatchers.Main) { if (stream === from) action() }
     }
 
     private fun stopStream() {
@@ -251,11 +287,20 @@ private class CastPlayer(private val scope: CoroutineScope) {
     }
 }
 
+/** What to say while there is no picture; null once there is one. */
+private fun VideoState.describe(): String? = when (this) {
+    VideoState.Connecting -> "正在连接画面…"
+    is VideoState.Waiting -> if (frames == 0) "已连接，等待电脑端送来画面…" else "收到画面，正在解码…"
+    VideoState.Playing -> null
+    is VideoState.Ended -> reason ?: "电脑端关闭了画面连接"
+}
+
 @Composable
 private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSettings, onDismiss: () -> Unit, onApply: () -> Unit) {
     var display by remember { mutableStateOf(settings.castDisplayId) }
     var height by remember { mutableStateOf(settings.castMaxHeight) }
     var bitrate by remember { mutableStateOf(settings.castBitrateKbps) }
+    var compatible by remember { mutableStateOf(settings.castCompatible) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("画面设置") },
@@ -277,6 +322,13 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
                 Text("码率", style = MaterialTheme.typography.titleSmall)
                 Options(listOf(0 to "自动", 2000 to "2M", 5000 to "5M", 10_000 to "10M", 20_000 to "20M"), bitrate) { bitrate = it }
                 Text("自动：网络变差时降低码率和分辨率，画面不断流。", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("兼容方式", style = MaterialTheme.typography.titleSmall)
+                        Text("电脑端不用显卡编码，最高 1080p 30 帧。画面不正常时打开。", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(compatible, onCheckedChange = { compatible = it })
+                }
             }
         },
         confirmButton = {
@@ -284,6 +336,7 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
                 settings.castDisplayId = display
                 settings.castMaxHeight = height
                 settings.castBitrateKbps = bitrate
+                settings.castCompatible = compatible
                 onApply()
             }) { Text("应用") }
         },

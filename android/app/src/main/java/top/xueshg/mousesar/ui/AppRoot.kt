@@ -9,9 +9,8 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -29,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.xueshg.mousesar.TouchpadScreen
@@ -90,7 +90,8 @@ fun AppRoot(openFloating: () -> Unit) {
                     )
                     AppTab.Keyboard -> KeyboardScreen(
                         onMessages = ConnectionManager::send,
-                        modifier = Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp, vertical = 8.dp),
+                        fullKeyboard = sideways,
                     )
                     AppTab.Settings -> SettingsPage(padding, openFloating)
                     AppTab.Cast -> Unit
@@ -104,8 +105,8 @@ fun AppRoot(openFloating: () -> Unit) {
             selected = tab,
             onSelect = { chosen = it },
             vertical = sideways,
+            // Never the input method's space: it covers the bar at the bottom rather than pushing it up into the page.
             modifier = if (sideways) {
-                // Not the keyboard's space: the bar stays put beside it.
                 Modifier
                     .align(Alignment.CenterStart)
                     .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
@@ -113,7 +114,7 @@ fun AppRoot(openFloating: () -> Unit) {
             } else {
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                     .padding(horizontal = 16.dp)
                     .padding(bottom = BarMargin)
             },
@@ -121,16 +122,21 @@ fun AppRoot(openFloating: () -> Unit) {
     }
 }
 
-/** Safe-drawing insets plus room for the bar, at the bottom or [sideways] at the left: its size, its margin and a little air. */
+/**
+ * System bars and cutout plus room for the bar, at the bottom or [sideways] at the left: its size, its margin and a
+ * little air. An open input method covers the bar, so then the page ends right above it. Pages must not add the input
+ * method's space again.
+ */
 @Composable
 private fun pagePadding(sideways: Boolean): PaddingValues {
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val inputMethod = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val direction = LocalLayoutDirection.current
     val bar = liquidBarThickness(vertical = sideways) + BarMargin
     return PaddingValues(
         start = insets.calculateStartPadding(direction) + if (sideways) bar + 8.dp else 0.dp,
         top = insets.calculateTopPadding(),
         end = insets.calculateEndPadding(direction),
-        bottom = insets.calculateBottomPadding() + if (sideways) 0.dp else bar + 14.dp,
+        bottom = max(insets.calculateBottomPadding() + if (sideways) 0.dp else bar + 14.dp, inputMethod),
     )
 }

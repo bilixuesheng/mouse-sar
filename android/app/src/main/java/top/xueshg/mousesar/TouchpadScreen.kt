@@ -1,5 +1,6 @@
 package top.xueshg.mousesar
 
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -32,6 +34,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.connection.LowLatencyWifi
 import androidx.compose.ui.platform.LocalView
@@ -47,13 +51,13 @@ import top.xueshg.mousesar.settings.AppSettings
 
 /**
  * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it ([compact] makes them smaller,
- * for the 悬浮窗). Every outgoing message goes to [onMessages]; the phone vibrates on every click (any [ButtonDown]).
+ * for the 悬浮窗). Every outgoing message goes to [onMessages]; the phone vibrates on every click.
  */
 @Composable
 fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     val view = LocalView.current
     val currentOnMessages by rememberUpdatedState(onMessages)
-    val send: (List<Message>) -> Unit = remember(view) {
+    val press: (List<Message>) -> Unit = remember(view) {
         { messages ->
             if (messages.any { it is ButtonDown }) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             currentOnMessages(messages)
@@ -64,7 +68,7 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         val colors = MaterialTheme.colorScheme
         TouchpadArea(
-            send,
+            onMessages,
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -88,9 +92,9 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
             if (!compact) TouchpadHint()
         }
         Row(Modifier.fillMaxWidth().height(if (compact) 36.dp else 64.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            MouseKey("左键", MouseButton.Left, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, outer))
-            MouseKey("中键", MouseButton.Middle, send, Modifier.weight(0.6f), RoundedCornerShape(8.dp))
-            MouseKey("右键", MouseButton.Right, send, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, outer, 8.dp))
+            MouseKey("左键", MouseButton.Left, press, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, 8.dp, outer))
+            MouseKey("中键", MouseButton.Middle, press, Modifier.weight(0.6f), RoundedCornerShape(8.dp))
+            MouseKey("右键", MouseButton.Right, press, Modifier.weight(1f), RoundedCornerShape(8.dp, 8.dp, outer, 8.dp))
         }
     }
 }
@@ -108,16 +112,18 @@ private fun TouchpadHint() {
         }
         Text(title, style = MaterialTheme.typography.titleMedium, color = color.copy(alpha = 0.55f))
         Text(
-            (if (settings.independentCursor) "独立光标" else "接管光标") + " · 单指移动 · 轻点左键 · 双指滚动",
+            (if (settings.independentCursor) "独立光标" else "接管光标") + "\n" + if (settings.tapDrag) "轻点左键 · 点两下按住拖动 · 双指滚动" else "轻点左键 · 双指滚动",
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant.copy(alpha = 0.45f),
+            textAlign = TextAlign.Center,
         )
     }
 }
 
 /**
  * 触控区: feeds raw pointer events into the 手势识别器 (with the user's 灵敏度 and 自然滚动) and forwards the resulting
- * messages. Draws nothing itself: callers give it a background, or none to lay it over the 投屏 picture.
+ * messages; the phone vibrates when a tap or a drag is recognized. Draws nothing itself: callers give it a background,
+ * or none to lay it over the 投屏 picture.
  */
 @Composable
 fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, content: @Composable () -> Unit = {}) {
@@ -126,34 +132,59 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
     // Each 光标模式 has its own 灵敏度; 独立光标 also gets Mouse SAR's acceleration (Windows adds its own to 接管光标).
     val independent = settings.independentCursor
     val sensitivity = if (independent) settings.sensitivityIndependent else settings.sensitivityTakeover
-    val recognizer = remember(sensitivity, independent, settings.naturalScroll) {
-        GestureRecognizer(sensitivity = sensitivity, naturalScroll = settings.naturalScroll, acceleration = if (independent) 0.8f else 0f)
+    val density = LocalDensity.current.density
+    val view = LocalView.current
+    val send by rememberUpdatedState(onMessages)
+    val recognizer = remember(sensitivity, independent, settings.naturalScroll, settings.tapDrag, density, view) {
+        // Distances in dp, so gestures take the same finger travel on every phone.
+        GestureRecognizer(
+            tapSlop = 9 * density,
+            tapDrag = settings.tapDrag,
+            scrollUnitsPerPx = 4.2f / density,
+            zoomStepPx = 22 * density,
+            swipeStepPx = 28 * density,
+            sensitivity = sensitivity,
+            naturalScroll = settings.naturalScroll,
+            acceleration = if (independent) 0.8f else 0f,
+            onFeel = { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) },
+        )
     }
     Box(
         modifier
             .pointerInput(recognizer) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val messages = awaitPointerEvent().changes.flatMap { change ->
-                            val action = when {
-                                change.changedToDownIgnoreConsumed() -> TouchAction.Down
-                                change.changedToUpIgnoreConsumed() -> TouchAction.Up
-                                change.positionChanged() -> TouchAction.Move
-                                else -> return@flatMap emptyList()
+                try {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val deadline = recognizer.deadline
+                            val event = if (deadline == null) {
+                                awaitPointerEvent()
+                            } else {
+                                withTimeoutOrNull((deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)) { awaitPointerEvent() }
                             }
-                            change.consume()
-                            recognizer.onTouch(
-                                TouchEvent(change.id.value.toInt(), action, change.position.x, change.position.y, change.uptimeMillis),
-                            )
+                            val messages = event?.changes?.flatMap { recognizer.onChange(it) } ?: recognizer.onTime(SystemClock.uptimeMillis())
+                            if (messages.isNotEmpty()) send(messages)
                         }
-                        if (messages.isNotEmpty()) onMessages(messages)
                     }
+                } finally {
+                    // The page was left mid-drag: the button must not stay down on the 电脑端.
+                    recognizer.cancel().let { if (it.isNotEmpty()) send(it) }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
         content()
     }
+}
+
+private fun GestureRecognizer.onChange(change: PointerInputChange): List<Message> {
+    val action = when {
+        change.changedToDownIgnoreConsumed() -> TouchAction.Down
+        change.changedToUpIgnoreConsumed() -> TouchAction.Up
+        change.positionChanged() -> TouchAction.Move
+        else -> return emptyList()
+    }
+    change.consume()
+    return onTouch(TouchEvent(change.id.value.toInt(), action, change.position.x, change.position.y, change.uptimeMillis))
 }
 
 /**

@@ -183,7 +183,10 @@ public class CursorTests
     {
         var a = Connect(PhoneA);
         var steady = Sweep(a, dx: 32).Last(); // 2 px/ms
-        var fast = Sweep(a, dx: 96).Last(); // 6 px/ms
+        a.Receive(new RelativeMove(-5000, 0)); // back to the left edge, for room
+        Wait(1000);
+        Visual(a);
+        var fast = Sweep(a, dx: 192, frames: 9).Last(); // 12 px/ms
         Wait(150);
         Visual(a);
         Wait(16);
@@ -297,22 +300,99 @@ public class CursorTests
 
     private const double CursorTiltMax = 35;
 
-    [Fact]
-    public void A_touch_lands_at_once_while_the_cursor_flies_there_along_a_curve_then_clicks()
+    /// <summary>A session that can cast, with one phone in 独立光标 mode: touches need a display to land on.</summary>
+    private (SessionCore Session, DeviceConnection Device) ConnectForTouch()
     {
-        var a = Connect(PhoneA);
-        var cast = new RecordingCast();
-        // Touch needs a cast display; use a session with one.
         var session = new SessionCore(_desktop, new SessionOptions
         {
             PairedDeviceStore = new InMemoryPairedDeviceStore([new PairedDevice(PhoneA, "手机 A", DateTimeOffset.UnixEpoch)]),
             Clock = () => _now,
-            ScreenCast = cast,
+            ScreenCast = new RecordingCast(),
         });
         var device = session.Accept(PhoneA);
         device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
         device.Receive(new SetCursorMode(CursorMode.Independent));
         _desktop.Actions.Clear();
+        return (session, device);
+    }
+
+    [Fact]
+    public void Dragging_a_finger_takes_the_cursor_along()
+    {
+        var (session, device) = ConnectForTouch();
+        session.CursorFrame();
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 0, 0)]));
+        Wait(400);
+        session.CursorFrame();
+        Wait(10);
+        session.CursorFrame();
+
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Move, 65535, 65535)]));
+        for (var i = 0; i < 60; i++) { Wait(10); session.CursorFrame(); }
+
+        var v = session.CursorFrame().Single();
+        Assert.Equal((1919.0, 1079.0), (v.X, v.Y));
+    }
+
+    [Fact]
+    public void A_finger_that_moves_on_while_the_cursor_still_flies_is_met_where_it_is()
+    {
+        var (session, device) = ConnectForTouch();
+        session.CursorFrame();
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 0, 0)]));
+        Wait(100);
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Move, 65535, 0)]));
+        Wait(200);
+
+        var v = session.CursorFrame().Single();
+        Assert.Equal((1919.0, 0.0), (v.X, v.Y));
+    }
+
+    [Fact]
+    public void With_several_fingers_down_the_cursor_stays_with_the_one_that_landed_last()
+    {
+        var (session, device) = ConnectForTouch();
+        session.CursorFrame();
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 0, 0)]));
+        device.Receive(new TouchFrame(0, [new TouchContact(1, TouchPhase.Down, 65535, 65535)]));
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Move, 32768, 0), new TouchContact(1, TouchPhase.Move, 65535, 0)]));
+        Wait(300);
+
+        var v = session.CursorFrame().Single();
+        Assert.Equal((1919.0, 0.0), (v.X, v.Y));
+    }
+
+    [Fact]
+    public void The_system_cursor_is_hidden_while_it_is_away_for_a_click()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new RelativeMove(500, 300));
+        _desktop.CursorVisibility.Clear();
+
+        a.Receive(new ButtonDown(MouseButton.Left));
+        var whileDown = _desktop.SystemCursorVisible;
+        a.Receive(new ButtonUp(MouseButton.Left));
+
+        Assert.False(whileDown);
+        // Hidden before it leaves and shown only once it is back.
+        Assert.Equal([(false, 100, 100), (true, 100, 100)], _desktop.CursorVisibility);
+    }
+
+    [Fact]
+    public void A_phone_that_vanishes_mid_drag_gives_the_system_cursor_back()
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new ButtonDown(MouseButton.Left));
+
+        a.Close();
+
+        Assert.True(_desktop.SystemCursorVisible);
+    }
+
+    [Fact]
+    public void A_touch_lands_at_once_while_the_cursor_flies_there_along_a_curve_then_clicks()
+    {
+        var (session, device) = ConnectForTouch();
 
         device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 65535, 0)]));
         var touchedAt = _desktop.Actions.Single();
@@ -447,5 +527,7 @@ public class CursorTests
         public IReadOnlyList<Cast.CastDisplay> GetDisplays() => [new(new DisplayInfo(0, "显示器", 1920, 1080, true), 0, 0)];
         public void StartCast(int deviceId, DisplayInfo display, StartCast request) { }
         public void StopCast(int deviceId) { }
+        public void ServeVideo(int deviceId, Stream stream) { }
+        public event Action<int, string>? CastFailed { add { } remove { } }
     }
 }

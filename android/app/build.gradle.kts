@@ -13,9 +13,12 @@ android {
         applicationId = "top.xueshg.mousesar"
         minSdk = 28
         targetSdk = 36
-        // The release workflow passes these from the tag (scripts/release/release.py).
-        versionCode = (findProperty("mousesar.versionCode") as String?)?.toInt() ?: 1
-        versionName = findProperty("mousesar.versionName") as String? ?: "0.1.0"
+        // From the VERSION file at the root of the repository; the release workflow passes the tag's instead. The code
+        // is computed as in scripts/release/release.py.
+        val version = rootDir.resolve("../VERSION").readText().trim()
+        val (major, minor, patch) = version.split(".").map(String::toInt)
+        versionCode = (findProperty("mousesar.versionCode") as String?)?.toInt() ?: (major * 10000 + minor * 100 + patch)
+        versionName = findProperty("mousesar.versionName") as String? ?: version
     }
 
     // Release APKs are signed with one fixed key so updates install over older versions.

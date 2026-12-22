@@ -1,37 +1,55 @@
 using MouseSar.Core.Cast;
-using MouseSar.Platform;
+using MouseSar.Core.Protocol;
 using MouseSar.Platform.Cast;
+using MouseSar.Platform.Cursors;
 
-// Usage: MouseSar.CastProbe <out.h264> [seconds] [software]
-// Exit code 0 when frames came out and at least one keyframe carries SPS and PPS.
-var output = args.Length > 0 ? args[0] : "probe.h264";
+// Usage: MouseSar.CastProbe <out.h264> [seconds]
+// Casts the primary display the way the app does, first with the graphics driver and then the compatible way, and
+// writes what the phone would receive to <out.h264> and <out>-compatible.h264. Exit code 0 when both gave a picture.
+var output = Path.GetFullPath(args.Length > 0 ? args[0] : "probe.h264");
 var seconds = args.Length > 1 ? int.Parse(args[1]) : 4;
-Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-var monitor = Displays.Enumerate().First(m => m.Info.Primary);
-var (width, height) = CastSizing.OutputSize(monitor.Width, monitor.Height, 720);
-Console.WriteLine($"Display {monitor.Info.Name} {monitor.Width}x{monitor.Height} -> {width}x{height}");
+Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 
-var sets = new H264ParameterSets();
-var (frames, keyframes, bytes) = (0, 0, 0L);
-Exception? failure = null;
-using (var file = File.Create(output))
-using (var caster = new ScreenCaster(monitor.Handle, width, height, 30, 2000, (data, _, _) =>
+var source = new ScreenCastSource();
+var display = source.GetDisplays().First(d => d.Info.Primary).Info;
+Console.WriteLine($"Display {display.Name} {display.Width}x{display.Height}");
+var ok = Probe(compatible: false, output)
+    & Probe(compatible: true, Path.ChangeExtension(output, null) + "-compatible.h264");
+
+// 瞬移点击 hides the system cursor while it is away.
+Console.WriteLine($"Hiding the system cursor: {(SystemCursor.Show(false) ? "works" : "not possible here")}");
+SystemCursor.Show(true);
+return ok ? 0 : 1;
+
+bool Probe(bool compatible, string path)
 {
-    lock (sets)
+    Console.WriteLine($"--- {(compatible ? "Compatible" : "Default")}");
+    var connection = new MemoryStream();
+    string? failure = null;
+    using (var sender = new VideoSender(connection, source, display, new StartCast(display.Id, 720, 2000, 30), compatible))
     {
-        var (prepared, keyframe) = sets.Prepare(data);
-        file.Write(prepared);
-        frames++;
-        if (keyframe) keyframes++;
-        bytes += prepared.Length;
+        sender.Report += (message, e) => Console.WriteLine(e is null ? message : $"{message}: {e}");
+        sender.Failed += reason => failure = reason;
+        sender.Start();
+        for (var i = 0; i < seconds * 10 && failure is null; i++) Thread.Sleep(100);
     }
-}))
-{
-    caster.Failed += e => failure = e;
-    Console.WriteLine($"Encoder: {(caster.IsHardwareEncoding ? "hardware" : "software")}");
-    var until = DateTime.UtcNow.AddSeconds(seconds);
-    while (DateTime.UtcNow < until && failure is null) Thread.Sleep(100);
+    var received = new MemoryStream(connection.ToArray());
+    var (frames, keyframes) = (0, 0);
+    using var file = File.Create(path);
+    while (NextPacket(received) is { } packet)
+    {
+        if (packet is not VideoFrame frame) continue;
+        file.Write(frame.Data);
+        frames++;
+        if (frame.Keyframe) keyframes++;
+    }
+    Console.WriteLine($"Frames: {frames}, keyframes: {keyframes}{(failure is null ? "" : $", failed: {failure}")}");
+    return failure is null && frames >= seconds * 5 && keyframes > 0;
 }
-Console.WriteLine($"Frames: {frames}, keyframes: {keyframes}, bytes: {bytes}, SPS/PPS known: {sets.Known}");
-if (failure is not null) Console.WriteLine($"Failed: {failure}");
-return failure is null && frames > 0 && keyframes > 0 && sets.Known ? 0 : 1;
+
+// The last packet may be cut off, as when a real connection closes.
+static VideoPacket? NextPacket(Stream stream)
+{
+    try { return VideoPackets.Read(stream); }
+    catch (IOException) { return null; }
+}

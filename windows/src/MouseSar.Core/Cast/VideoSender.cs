@@ -1,0 +1,247 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using MouseSar.Core.Protocol;
+
+namespace MouseSar.Core.Cast;
+
+/// <summary>
+/// One video connection: runs an <see cref="ICaster"/>, queues its frames for a writer thread, and lets a
+/// <see cref="CastRateController"/> drop frames and steer bitrate and resolution as the network allows.
+/// <para>
+/// Graphics drivers fail in many ways: with an error, by never producing a picture, or with one the 手机端 cannot show.
+/// Whichever it is, the cast restarts once in the compatible way, which needs no driver; only when that fails too does
+/// it end, with a reason.
+/// </para>
+/// </summary>
+public sealed class VideoSender : IDisposable
+{
+    /// <summary>The compatible way does the work on the CPU: keep it within what any PC manages.</summary>
+    private const int CompatibleMaxHeight = 1080, CompatibleMaxFps = 30;
+
+    private readonly Stream _stream;
+    private readonly ICastSource _source;
+    private readonly TimeSpan _patience;
+    private readonly BlockingCollection<VideoPacket> _queue = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Thread _writer;
+    private readonly Timer _watchdog;
+    private readonly Lock _lock = new();
+    private ICaster? _caster;
+    private CastRateController _rate = null!;
+    private DisplayInfo _display;
+    private StartCast _request;
+    private bool _compatible;
+    private volatile int _generation;
+    private volatile bool _pictureCame;
+    private TimeSpan _startedAt;
+    private volatile bool _ended;
+
+    /// <param name="compatible">Start in the compatible way right away.</param>
+    /// <param name="patience">How long a caster may take to produce its first picture (default 3 s).</param>
+    public VideoSender(Stream stream, ICastSource source, DisplayInfo display, StartCast request, bool compatible = false, TimeSpan? patience = null)
+    {
+        _stream = stream;
+        _source = source;
+        _display = display;
+        _request = request;
+        _compatible = compatible;
+        _patience = patience ?? TimeSpan.FromSeconds(3);
+        _writer = new Thread(WriteLoop) { IsBackground = true, Name = "Mouse SAR video writer" };
+        _watchdog = new Timer(_ => CheckForPicture());
+    }
+
+    public bool Ended => _ended;
+
+    /// <summary>Progress and problems, for the log.</summary>
+    public event Action<string, Exception?>? Report;
+
+    /// <summary>The cast had to switch to the compatible way because this PC's graphics driver let it down.</summary>
+    public event Action? FellBack;
+
+    /// <summary>The cast is over because of a problem on this side, with a reason for the user.</summary>
+    public event Action<string>? Failed;
+
+    public void Start()
+    {
+        _writer.Start();
+        Restart(resetRate: true);
+        var interval = _patience / 4;
+        try { _watchdog.Change(interval, interval); }
+        catch (ObjectDisposedException) { /* it is over already */ }
+    }
+
+    /// <summary>Another display or other settings: restart the picture on the same connection.</summary>
+    public void Retarget(DisplayInfo display, StartCast request)
+    {
+        lock (_lock)
+        {
+            _display = display;
+            _request = request;
+        }
+        Restart(resetRate: true);
+    }
+
+    public void RequestKeyframe()
+    {
+        lock (_lock) _caster?.RequestKeyframe();
+    }
+
+    /// <summary>Restarts in the compatible way, unless it already runs that way.</summary>
+    public void UseCompatible(string why, Exception? exception)
+    {
+        lock (_lock)
+        {
+            if (_ended || _compatible) return;
+            _compatible = true;
+        }
+        Report?.Invoke($"投屏改用兼容方式：{why}", exception);
+        FellBack?.Invoke();
+        Restart(resetRate: true);
+    }
+
+    private void Restart(bool resetRate, int? maxHeight = null)
+    {
+        Exception? problem = null;
+        lock (_lock)
+        {
+            if (_ended) return;
+            var generation = ++_generation;
+            _caster?.Dispose();
+            _caster = null;
+            var fps = _compatible ? Math.Min(_request.Fps, CompatibleMaxFps) : _request.Fps;
+            var limit = _compatible && (_request.MaxHeight == 0 || _request.MaxHeight > CompatibleMaxHeight) ? CompatibleMaxHeight : _request.MaxHeight;
+            if (resetRate) _rate = new CastRateController(_request.BitrateKbps, limit, _display.Height, fps, _clock.Elapsed);
+            var (width, height) = CastSizing.OutputSize(_display.Width, _display.Height, maxHeight ?? _rate.MaxHeight);
+            _pictureCame = false;
+            _startedAt = _clock.Elapsed;
+            Enqueue(new VideoFormat(width, height));
+            ICaster? caster = null;
+            try
+            {
+                caster = _source.Create(new CastSpec(_display, width, height, fps, _rate.BitrateKbps, _compatible));
+                caster.Failed += e => ThreadPool.QueueUserWorkItem(_ => OnCasterFailed(generation, e));
+                _caster = caster;
+                var parameterSets = new H264ParameterSets();
+                caster.Start((data, keyframe, pts) => OnEncoded(generation, caster, parameterSets, data, keyframe, pts));
+                Report?.Invoke($"投屏开始：{_display.Name} {_display.Width}×{_display.Height} → {width}×{height}，{fps} fps，{_rate.BitrateKbps} kbps，{caster.Description}", null);
+            }
+            catch (Exception e) // whatever the graphics stack throws; there is another way to try
+            {
+                caster?.Dispose();
+                _caster = null;
+                problem = e;
+            }
+            if (problem is not null && _compatible)
+            {
+                End($"电脑端启动投屏失败：{problem.Message}", problem);
+                return;
+            }
+        }
+        if (problem is not null) UseCompatible($"启动失败，{problem.Message}", problem);
+    }
+
+    private void OnCasterFailed(int generation, Exception e)
+    {
+        bool compatible;
+        lock (_lock)
+        {
+            if (generation != _generation || _ended) return;
+            compatible = _compatible;
+        }
+        if (compatible) End($"电脑端投屏出错：{e.Message}", e);
+        else UseCompatible($"运行出错，{e.Message}", e);
+    }
+
+    /// <summary>Notices a caster that neither fails nor delivers.</summary>
+    private void CheckForPicture()
+    {
+        bool compatible;
+        lock (_lock)
+        {
+            if (_ended || _pictureCame || _caster is null || _clock.Elapsed - _startedAt < _patience) return;
+            compatible = _compatible;
+        }
+        if (compatible) End("电脑端没有抓到屏幕画面", null);
+        else UseCompatible($"{_patience.TotalSeconds:0.#} 秒内没有编码出画面", null);
+    }
+
+    private void OnEncoded(int generation, ICaster caster, H264ParameterSets parameterSets, byte[] encoded, bool flaggedKeyframe, long ptsMicros)
+    {
+        if (generation != _generation || _ended) return;
+        // Keyframes are told by their IDR slice (encoders flag them inconsistently) and always carry SPS/PPS, so the
+        // 手机端 can start decoding from any of them.
+        if (!parameterSets.Known && caster.SequenceHeader is { } header) parameterSets.Learn(header);
+        var (data, keyframe) = parameterSets.Prepare(encoded);
+        keyframe |= flaggedKeyframe && parameterSets.Known;
+        if (!_pictureCame)
+        {
+            // Nothing can be shown before a keyframe with its parameter sets.
+            if (!keyframe || !parameterSets.Known)
+            {
+                caster.RequestKeyframe();
+                return;
+            }
+            _pictureCame = true;
+        }
+        var decision = _rate.OnFrame(keyframe, _queue.Count, _clock.Elapsed);
+        if (decision.BitrateKbps is { } kbps) caster.SetBitrate(kbps);
+        if (decision.RequestKeyframe) caster.RequestKeyframe();
+        if (decision.Send) Enqueue(new VideoFrame(keyframe, ptsMicros, data));
+        if (decision.MaxHeight is { } height)
+        {
+            // Not on the encoder thread: restarting disposes the caster, which waits for this thread.
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                if (generation == _generation) Restart(resetRate: false, height);
+            });
+        }
+    }
+
+    private void Enqueue(VideoPacket packet)
+    {
+        try { _queue.Add(packet); }
+        catch (InvalidOperationException) { /* ended meanwhile */ }
+    }
+
+    private void WriteLoop()
+    {
+        try
+        {
+            foreach (var packet in _queue.GetConsumingEnumerable())
+            {
+                _stream.Write(VideoPackets.Encode(packet));
+                _stream.Flush();
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
+        Close();
+    }
+
+    private void End(string reason, Exception? exception)
+    {
+        if (_ended) return;
+        Close();
+        Report?.Invoke(reason, exception);
+        Failed?.Invoke(reason);
+    }
+
+    private void Close()
+    {
+        _ended = true;
+        _watchdog.Dispose();
+        _queue.CompleteAdding();
+        try { _stream.Dispose(); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        Close();
+        lock (_lock)
+        {
+            _generation++;
+            _caster?.Dispose();
+            _caster = null;
+        }
+    }
+}

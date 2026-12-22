@@ -24,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.home.HomePage
+import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.shell.visibleTabs
@@ -80,6 +81,17 @@ class ScreenshotsTest {
     fun touchpad() = paparazzi.snapshot {
         Frame(AppTab.Touchpad, visibleTabs(connected = true)) {
             TouchpadScreen({}, Modifier.fillMaxSize().padding(page).padding(horizontal = 14.dp, vertical = 8.dp))
+        }
+    }
+
+    /** With the input method open, everything has to fit into the upper half of the screen. */
+    @Test
+    fun keyboardWithInputMethodOpen() = paparazzi.snapshot {
+        Frame(AppTab.Keyboard, visibleTabs(connected = true)) {
+            KeyboardScreen(
+                {}, Modifier.fillMaxSize().padding(top = 32.dp, bottom = 380.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                fullKeyboard = false,
+            )
         }
     }
 }

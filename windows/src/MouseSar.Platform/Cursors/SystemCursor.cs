@@ -37,11 +37,22 @@ public static class SystemCursor
         GetSystemMetrics(SmXVirtualScreen), GetSystemMetrics(SmYVirtualScreen),
         GetSystemMetrics(SmCxVirtualScreen), GetSystemMetrics(SmCyVirtualScreen));
 
-    /// <summary>The shape on screen now: a standard one, <see cref="CursorStyle.Custom"/>, or Unknown when hidden.</summary>
+    private static readonly SystemCursorVisibility Visibility = new();
+    private static volatile bool _hidden;
+
+    /// <summary>Hides the system cursor everywhere or shows it again. Windows also shows it again when this process ends.</summary>
+    /// <returns>Whether Windows did it.</returns>
+    public static bool Show(bool visible)
+    {
+        _hidden = !visible;
+        return Visibility.Set(visible);
+    }
+
+    /// <summary>The shape on screen now: a standard one, <see cref="CursorStyle.Custom"/>, or Unknown when a program hid it.</summary>
     public static CursorStyle CurrentStyle()
     {
         var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
-        if (!GetCursorInfo(ref info) || (info.flags & CursorShowing) == 0) return CursorStyle.Unknown;
+        if (!GetCursorInfo(ref info) || ((info.flags & CursorShowing) == 0 && !_hidden)) return CursorStyle.Unknown;
         return Handles.Value.TryGetValue(info.hCursor, out var style) ? style : CursorStyle.Custom;
     }
 

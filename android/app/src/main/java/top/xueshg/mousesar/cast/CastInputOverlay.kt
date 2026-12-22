@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -121,7 +120,7 @@ private fun TouchscreenInput(displayId: Int, transform: PictureTransform, viewSi
 @Composable
 private fun KeyboardInput(contentPadding: PaddingValues) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    Box(Modifier.fillMaxSize().padding(contentPadding).imePadding(), contentAlignment = Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.BottomCenter) {
         KeyboardScreen(
             onMessages = ConnectionManager::send,
             fitHeight = true,

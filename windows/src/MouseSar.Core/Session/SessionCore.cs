@@ -75,6 +75,7 @@ public sealed class SessionCore
         _cursors = new CursorField(desktop, _options.Clock);
         _paired = [.. _options.PairedDeviceStore.Load()];
         _code = NewCode();
+        if (_options.ScreenCast is { } cast) cast.CastFailed += OnCastFailed;
     }
 
     /// <summary>Raised (on the calling thread) whenever <see cref="ConnectedDeviceCount"/> changes.</summary>
@@ -298,6 +299,19 @@ public sealed class SessionCore
         return new CastStarted(display.Id, display.Width, display.Height);
     }
 
+    /// <summary>A cast broke down on this side: the 手机端 shows the reason instead of a black picture.</summary>
+    private void OnCastFailed(int deviceId, string reason)
+    {
+        DeviceConnection? device;
+        lock (_lock)
+        {
+            device = _ready.Find(d => d.Id == deviceId);
+            if (device is null) return;
+            device.Casting = false;
+        }
+        device.Send(new CastStopped(reason));
+    }
+
     /// <summary>
     /// 触屏输入: maps the 手机端's contacts onto the display and injects one frame holding every contact touching
     /// now, this device's and other devices'. Each finger gets a pointer id no other finger is using.
@@ -323,12 +337,20 @@ public sealed class SessionCore
             var phase = known && contact.Phase == TouchPhase.Down ? TouchPhase.Move : contact.Phase;
             var point = new TouchPoint(touch!.PointerId, phase, x, y);
             points.Add(point);
+            // An 独立光标 flies to where a finger lands (the touch itself does not wait for it), then goes along with it.
+            if (phase == TouchPhase.Down)
+            {
+                device.CursorFinger = contact.Id;
+                _cursors.FlyTo(device.Id, x, y);
+            }
+            else if (contact.Id == device.CursorFinger)
+            {
+                _cursors.FollowTo(device.Id, x, y);
+            }
             if (phase == TouchPhase.Up) _touches.Remove(key);
             else _touches[key] = point with { Phase = TouchPhase.Move };
         }
         if (points.Count == 0) return;
-        // An 独立光标 flies to where the finger landed (the touch itself does not wait for it).
-        if (points.FirstOrDefault(p => p.Phase == TouchPhase.Down) is { } landed) _cursors.FlyTo(device.Id, landed.X, landed.Y);
         // Windows wants every contact in each frame: add the fingers that did not change.
         var changed = points.Select(p => p.PointerId).ToHashSet();
         points.AddRange(_touches.Values.Where(t => !changed.Contains(t.PointerId)));
@@ -566,6 +588,9 @@ public sealed class DeviceConnection
 
     /// <summary>Whether this device has a 投屏 going.</summary>
     internal bool Casting { get; set; }
+
+    /// <summary>触屏输入: the finger (contact id) the 独立光标 goes along with: the one that landed last.</summary>
+    internal int CursorFinger { get; set; }
 
     /// <summary>Mouse buttons this device pressed and has not released yet.</summary>
     internal List<MouseButton> HeldButtons { get; } = [];
