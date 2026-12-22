@@ -42,6 +42,29 @@ public static class ProtocolCodec
     private const byte TypeTouchFrame = 0x60;
     private const byte TypeSetCursorMode = 0x70;
     private const byte TypeCursorAppearance = 0x71;
+    private const byte TypeFollowCursor = 0x72;
+    private const byte TypeCursorPosition = 0x73;
+    private const byte TypeClipboardText = 0x80;
+    private const byte TypeRequestClipboard = 0x81;
+    private const byte TypeSetClipboardSync = 0x82;
+    private const byte TypeFileOffer = 0x83;
+    private const byte TypeSendFile = 0x84;
+    private const byte TypeFetchFile = 0x85;
+    private const byte TypeFileAccepted = 0x86;
+    private const byte TypeFileRefused = 0x87;
+    private const byte TypeFileDone = 0x88;
+
+    /// <summary>Every type above: one of these that does not decode is malformed, any other is from a newer version.</summary>
+    private static readonly HashSet<byte> KnownTypes =
+    [
+        TypeHandshake, TypeRelativeMove, TypeButtonDown, TypeButtonUp, TypeTextInput, TypeKeyDown, TypeKeyUp, TypePopupMessage,
+        TypePopupRejected, TypeScroll, TypeZoom, TypeHeartbeat, TypePairRequest, TypePairResult, TypeWelcome, TypeSetDeviceName,
+        TypeDisconnected, TypeAnnounce, TypeDisplayList, TypeRequestDisplays, TypeStartCast, TypeStopCast, TypeCastStarted,
+        TypeVideoHello, TypeCastStopped, TypeTouchFrame, TypeSetCursorMode, TypeCursorAppearance, TypeFollowCursor,
+        TypeCursorPosition, TypeClipboardText,
+        TypeRequestClipboard, TypeSetClipboardSync, TypeFileOffer, TypeSendFile, TypeFetchFile, TypeFileAccepted, TypeFileRefused,
+        TypeFileDone,
+    ];
     private const int MaxTouchContacts = 10;
     private const byte WelcomeFlagPaired = 0x01;
     private const int HashLength = 32;
@@ -87,6 +110,17 @@ public static class ProtocolCodec
                 .. a.SizePercent == 100 ? (byte[])[] : [(byte)Math.Clamp(a.SizePercent, CursorAppearance.MinSizePercent, CursorAppearance.MaxSizePercent)]],
             TouchFrame t => [TypeTouchFrame, checked((byte)t.DisplayId), checked((byte)t.Contacts.Count),
                 .. t.Contacts.SelectMany(c => (byte[])[checked((byte)c.Id), (byte)c.Phase, .. UInt16(c.X), .. UInt16(c.Y)])],
+            FollowCursor f => [TypeFollowCursor, f.On ? (byte)1 : (byte)0],
+            CursorPosition p => [TypeCursorPosition, .. UInt16(p.X), .. UInt16(p.Y)],
+            ClipboardText c => [TypeClipboardText, .. StrictUtf8.GetBytes(c.Text)],
+            RequestClipboard => [TypeRequestClipboard],
+            SetClipboardSync s => [TypeSetClipboardSync, s.On ? (byte)1 : (byte)0],
+            FileOffer f => [TypeFileOffer, .. Int32(f.Id), .. Int64(f.Size), .. Utf8WithLength(f.Name)],
+            SendFile f => [TypeSendFile, .. Int64(f.Size), .. Utf8WithLength(f.Name)],
+            FetchFile f => [TypeFetchFile, .. Int32(f.Id)],
+            FileAccepted => [TypeFileAccepted],
+            FileRefused f => [TypeFileRefused, .. StrictUtf8.GetBytes(f.Reason)],
+            FileDone => [TypeFileDone],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
@@ -160,7 +194,21 @@ public static class ProtocolCodec
                 && (payload.Length == 8 || payload[8] is >= CursorAppearance.MinSizePercent and <= CursorAppearance.MaxSizePercent) => new CursorAppearance(
                 payload[0] << 16 | payload[1] << 8 | payload[2], payload[3] << 16 | payload[4] << 8 | payload[5], payload[6], payload[7] == 1,
                 payload.Length == 9 ? payload[8] : 100),
-            _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
+            TypeFollowCursor when payload.Length == 1 && payload[0] <= 1 => new FollowCursor(payload[0] == 1),
+            TypeCursorPosition when payload.Length == 4 => new CursorPosition(
+                BinaryPrimitives.ReadUInt16BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[2..])),
+            TypeClipboardText => new ClipboardText(Utf8(payload)),
+            TypeRequestClipboard when payload.IsEmpty => new RequestClipboard(),
+            TypeSetClipboardSync when payload.Length == 1 && payload[0] <= 1 => new SetClipboardSync(payload[0] == 1),
+            TypeFileOffer when payload.Length >= 12 && BinaryPrimitives.ReadInt32BigEndian(payload) >= 0 => new FileOffer(
+                BinaryPrimitives.ReadInt32BigEndian(payload), FileSize(payload[4..]), OnlyText(payload[12..])),
+            TypeSendFile when payload.Length >= 8 => new SendFile(FileSize(payload), OnlyText(payload[8..])),
+            TypeFetchFile when payload.Length == 4 => new FetchFile(BinaryPrimitives.ReadInt32BigEndian(payload)),
+            TypeFileAccepted when payload.IsEmpty => new FileAccepted(),
+            TypeFileRefused => new FileRefused(Utf8(payload)),
+            TypeFileDone when payload.IsEmpty => new FileDone(),
+            _ when KnownTypes.Contains(body[0]) => throw new ProtocolException($"Malformed message of type 0x{body[0]:X2}"),
+            _ => new UnknownMessage(body[0]),
         };
     }
 
@@ -241,6 +289,16 @@ public static class ProtocolCodec
             BinaryPrimitives.ReadUInt16BigEndian(payload), Convert.ToHexStringLower(payload.Slice(2, HashLength)), name);
     }
 
+    private static long FileSize(ReadOnlySpan<byte> bytes) =>
+        BinaryPrimitives.ReadInt64BigEndian(bytes) is >= -1 and var size ? size : throw new ProtocolException("Bad file size");
+
+    /// <summary>A length-prefixed text that must be all there is.</summary>
+    private static string OnlyText(ReadOnlySpan<byte> bytes)
+    {
+        var text = ReadUtf8WithLength(ref bytes);
+        return bytes.IsEmpty ? text : throw new ProtocolException("Malformed text field");
+    }
+
     private static byte[] Rgb(int rgb) => [(byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb];
 
     private static byte[] Hash(string hex)
@@ -270,6 +328,20 @@ public static class ProtocolCodec
     {
         var bytes = new byte[2];
         BinaryPrimitives.WriteUInt16BigEndian(bytes, checked((ushort)value));
+        return bytes;
+    }
+
+    private static byte[] Int32(int value)
+    {
+        var bytes = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(bytes, value);
+        return bytes;
+    }
+
+    private static byte[] Int64(long value)
+    {
+        var bytes = new byte[8];
+        BinaryPrimitives.WriteInt64BigEndian(bytes, value);
         return bytes;
     }
 

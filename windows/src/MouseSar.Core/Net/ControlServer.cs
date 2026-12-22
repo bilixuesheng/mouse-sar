@@ -7,6 +7,7 @@ using MouseSar.Core.Cast;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
+using MouseSar.Core.Transfer;
 
 namespace MouseSar.Core.Net;
 
@@ -14,12 +15,16 @@ namespace MouseSar.Core.Net;
 /// TLS control connection listener. Both sides present self-signed certificates; the 会话核心 decides what a
 /// 手机端 may do from its certificate fingerprint. Each socket becomes one DeviceConnection.
 /// </summary>
-public sealed class ControlServer(SessionCore session, IScreenCastPort cast, X509Certificate2 certificate, int port) : IDisposable
+public sealed class ControlServer(
+    SessionCore session, IScreenCastPort cast, X509Certificate2 certificate, int port, ITransferPort? transfers = null) : IDisposable
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>The 手机端 sends a 心跳 every 5 s; this long without any data means the link is dead.</summary>
     private const int ReadTimeoutMillis = 15_000;
+
+    /// <summary>A file that does not move at all for this long has broken off.</summary>
+    private const int FileTimeoutMillis = 30_000;
     private readonly TcpListener _listener = new(IPAddress.Any, port);
     private readonly CancellationTokenSource _cts = new();
 
@@ -66,7 +71,7 @@ public sealed class ControlServer(SessionCore session, IScreenCastPort cast, X50
         var fingerprint = tls.RemoteCertificate is { } remote ? PairingCrypto.Fingerprint(remote.GetRawCertData()) : null;
         tls.ReadTimeout = ReadTimeoutMillis;
 
-        // A 投屏 video connection starts with a VideoHello instead of a handshake.
+        // A 投屏 video connection starts with a VideoHello instead of a handshake, a file connection with what it is about.
         Message? first;
         try { first = ProtocolCodec.ReadFrame(tls); }
         catch (Exception e) when (e is IOException or ProtocolException or ObjectDisposedException or EndOfStreamException) { return; }
@@ -77,8 +82,15 @@ public sealed class ControlServer(SessionCore session, IScreenCastPort cast, X50
             return;
         }
 
+        if (first is SendFile or FetchFile)
+        {
+            tls.ReadTimeout = tls.WriteTimeout = FileTimeoutMillis;
+            if (session.AuthorizeTransfer(fingerprint) is { } device) transfers?.Serve(device, first, tls, client.Dispose);
+            return;
+        }
+
         var writeLock = new Lock();
-        var device = session.Accept(
+        var connection = session.Accept(
             fingerprint,
             message =>
             {
@@ -92,9 +104,9 @@ public sealed class ControlServer(SessionCore session, IScreenCastPort cast, X50
             () => client.Dispose());
         try
         {
-            if (first is not null) device.Receive(first);
+            if (first is not null) connection.Receive(first);
             while (ProtocolCodec.ReadFrame(tls) is { } message)
-                device.Receive(message);
+                connection.Receive(message);
         }
         catch (Exception e) when (e is IOException or ProtocolException or ObjectDisposedException or EndOfStreamException)
         {
@@ -102,7 +114,7 @@ public sealed class ControlServer(SessionCore session, IScreenCastPort cast, X50
         }
         finally
         {
-            device.Close();
+            connection.Close();
         }
     }
 

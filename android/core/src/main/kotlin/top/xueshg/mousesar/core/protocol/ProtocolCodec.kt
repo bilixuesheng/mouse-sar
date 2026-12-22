@@ -50,9 +50,25 @@ object ProtocolCodec {
     private const val TYPE_TOUCH_FRAME: Byte = 0x60
     private const val TYPE_SET_CURSOR_MODE: Byte = 0x70
     private const val TYPE_CURSOR_APPEARANCE: Byte = 0x71
+    private const val TYPE_FOLLOW_CURSOR: Byte = 0x72
+    private const val TYPE_CURSOR_POSITION: Byte = 0x73
+    private const val TYPE_CLIPBOARD_TEXT: Byte = 0x80.toByte()
+    private const val TYPE_REQUEST_CLIPBOARD: Byte = 0x81.toByte()
+    private const val TYPE_SET_CLIPBOARD_SYNC: Byte = 0x82.toByte()
+    private const val TYPE_FILE_OFFER: Byte = 0x83.toByte()
+    private const val TYPE_SEND_FILE: Byte = 0x84.toByte()
+    private const val TYPE_FETCH_FILE: Byte = 0x85.toByte()
+    private const val TYPE_FILE_ACCEPTED: Byte = 0x86.toByte()
+    private const val TYPE_FILE_REFUSED: Byte = 0x87.toByte()
+    private const val TYPE_FILE_DONE: Byte = 0x88.toByte()
     private const val MAX_TOUCH_CONTACTS = 10
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
+    private val KNOWN_TYPES = setOf(
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
+        0x24, 0x30, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x60, 0x70, 0x71,
+        0x72, 0x73, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+    )
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
 
     fun encode(message: Message): ByteArray {
@@ -97,6 +113,20 @@ object ProtocolCodec {
                 byteArrayOf(message.glowStrength.coerceIn(0, 100).toByte(), if (message.showLabel) 1 else 0) +
                 if (message.sizePercent == 100) byteArrayOf()
                 else byteArrayOf(message.sizePercent.coerceIn(CursorAppearance.MIN_SIZE_PERCENT, CursorAppearance.MAX_SIZE_PERCENT).toByte())
+            is FollowCursor -> byteArrayOf(TYPE_FOLLOW_CURSOR, if (message.on) 1 else 0)
+            is CursorPosition -> ByteBuffer.allocate(5).put(TYPE_CURSOR_POSITION)
+                .putShort(message.x.toU16Checked()).putShort(message.y.toU16Checked()).array()
+            is ClipboardText -> byteArrayOf(TYPE_CLIPBOARD_TEXT) + message.text.toByteArray(Charsets.UTF_8)
+            RequestClipboard -> byteArrayOf(TYPE_REQUEST_CLIPBOARD)
+            is SetClipboardSync -> byteArrayOf(TYPE_SET_CLIPBOARD_SYNC, if (message.on) 1 else 0)
+            is FileOffer -> ByteBuffer.allocate(13).put(TYPE_FILE_OFFER).putInt(message.id).putLong(message.size).array() +
+                utf8WithLength(message.name)
+            is SendFile -> ByteBuffer.allocate(9).put(TYPE_SEND_FILE).putLong(message.size).array() + utf8WithLength(message.name)
+            is FetchFile -> ByteBuffer.allocate(5).put(TYPE_FETCH_FILE).putInt(message.id).array()
+            FileAccepted -> byteArrayOf(TYPE_FILE_ACCEPTED)
+            is FileRefused -> byteArrayOf(TYPE_FILE_REFUSED) + message.reason.toByteArray(Charsets.UTF_8)
+            FileDone -> byteArrayOf(TYPE_FILE_DONE)
+            is UnknownMessage -> throw IllegalArgumentException("An unknown message cannot be sent")
             is TouchFrame -> {
                 require(message.contacts.size <= MAX_TOUCH_CONTACTS) { "Too many touch contacts" }
                 val buffer = ByteBuffer.allocate(3 + message.contacts.size * 6).put(TYPE_TOUCH_FRAME)
@@ -184,6 +214,23 @@ object ProtocolCodec {
                     rgbAt(body, 1), rgbAt(body, 4), body[7].toInt(), body[8].toInt() == 1,
                     if (size == 9) body[9].toInt() and 0xFF else 100,
                 )
+            body[0] == TYPE_FOLLOW_CURSOR && size == 1 && body[1] in 0..1 -> FollowCursor(body[1].toInt() == 1)
+            body[0] == TYPE_CURSOR_POSITION && size == 4 ->
+                CursorPosition(payload.getShort().toInt() and 0xFFFF, payload.getShort().toInt() and 0xFFFF)
+            body[0] == TYPE_CLIPBOARD_TEXT -> ClipboardText(utf8(payload))
+            body[0] == TYPE_REQUEST_CLIPBOARD && size == 0 -> RequestClipboard
+            body[0] == TYPE_SET_CLIPBOARD_SYNC && size == 1 && body[1] in 0..1 -> SetClipboardSync(body[1].toInt() == 1)
+            body[0] == TYPE_FILE_OFFER -> malformedOnUnderflow("file offer") {
+                FileOffer(payload.getInt(), payload.getLong(), payload.readUtf8WithLength()).also { payload.requireEnd() }
+            }
+            body[0] == TYPE_SEND_FILE -> malformedOnUnderflow("file") {
+                SendFile(payload.getLong(), payload.readUtf8WithLength()).also { payload.requireEnd() }
+            }
+            body[0] == TYPE_FETCH_FILE && size == 4 -> FetchFile(payload.getInt())
+            body[0] == TYPE_FILE_ACCEPTED && size == 0 -> FileAccepted
+            body[0] == TYPE_FILE_REFUSED -> FileRefused(utf8(payload))
+            body[0] == TYPE_FILE_DONE && size == 0 -> FileDone
+            body[0].toInt() and 0xFF !in KNOWN_TYPES -> UnknownMessage(body[0].toInt() and 0xFF)
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }
@@ -303,6 +350,10 @@ object ProtocolCodec {
         val bytes = ByteArray(getShort().toInt() and 0xFFFF)
         get(bytes)
         return utf8(ByteBuffer.wrap(bytes))
+    }
+
+    private fun ByteBuffer.requireEnd() {
+        if (hasRemaining()) throw ProtocolException("Malformed message: ${remaining()} bytes too many")
     }
 
     private fun button(code: Byte) =

@@ -3,6 +3,7 @@ using MouseSar.Core.Net;
 using MouseSar.Core.Pairing;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
+using MouseSar.Core.Transfer;
 
 // Usage: MouseSar.DevPc <data folder> [port] [video.h264] [width] [height]
 // Prints the PIN and everything a phone does. PIN pairing is allowed without asking. With an H.264 file (Annex B, one
@@ -16,22 +17,61 @@ Directory.CreateDirectory(folder);
 
 var identity = PcIdentity.LoadOrCreate(Path.Combine(folder, "identity.pfx"));
 using var cast = new CastManager(new FileCastSource(video, size));
+var clipboard = new FileClipboard(Path.Combine(folder, "clipboard.txt"));
+var transfers = new TransferCenter(clipboard, Path.Combine(folder, "received"), Path.Combine(folder, "sent"));
+transfers.Received += t => Print($"收到文件：{t.Path}（{t.Size} 字节，来自 {t.DeviceName}）");
+transfers.TextReceived += (d, text) => Print($"{d.Name} 发来剪贴板：{text}");
 var session = new SessionCore(new PrintingDesktop(), new SessionOptions
 {
     PcName = "测试电脑",
     ServerFingerprint = PairingCrypto.Fingerprint(identity.RawData),
     PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(folder, "paired-devices.json")),
     ScreenCast = cast,
+    Transfers = transfers,
 });
 cast.Report += (message, e) => Print($"投屏：{message}{(e is null ? "" : $"\n{e}")}");
 session.ConnectionsChanged += () => Print($"已连接：{string.Join("、", session.ConnectedDevices.Select(d => d.Name))}");
 session.PairingCodeChanged += () => Print($"PIN {session.CurrentPairingCode.Pin}");
-using var server = new ControlServer(session, cast, identity, port);
+using var cursors = new Timer(_ => session.ReportCursors(), null, 0, 33);
+using var server = new ControlServer(session, cast, identity, port, transfers);
 server.Start();
 Print($"PIN {session.CurrentPairingCode.Pin} · 端口 {port}");
-Thread.Sleep(Timeout.Infinite);
+// A file put into <data folder>/outbox goes to every connected phone.
+var outbox = Directory.CreateDirectory(Path.Combine(folder, "outbox")).FullName;
+while (true)
+{
+    foreach (var file in Directory.GetFiles(outbox))
+    {
+        var moved = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "outbox-sent")).FullName, Path.GetFileName(file));
+        File.Move(file, moved, overwrite: true);
+        foreach (var device in session.ConnectedDevices) transfers.SendFile(device, moved);
+        Print($"发文件 {Path.GetFileName(file)}");
+    }
+    clipboard.Poll();
+    Thread.Sleep(500);
+}
 
 static void Print(string text) => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}");
+
+/// <summary>A text file in place of the clipboard: edit it to "copy" something.</summary>
+internal sealed class FileClipboard(string path) : IClipboardPort
+{
+    private string? _last;
+
+    public event Action? Changed;
+
+    public ClipboardContent Read() => new(File.Exists(path) ? File.ReadAllText(path) : null);
+
+    public void WriteText(string text) => File.WriteAllText(path, text);
+
+    public void Poll()
+    {
+        var text = Read().Text;
+        if (text == _last) return;
+        _last = text;
+        Changed?.Invoke();
+    }
+}
 
 internal sealed class PrintingDesktop : IDesktopPort
 {
@@ -39,7 +79,12 @@ internal sealed class PrintingDesktop : IDesktopPort
 
     private static void Print(string text) => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}");
 
-    public void MoveCursorBy(int dx, int dy) => Print($"移动 {dx},{dy}");
+    public void MoveCursorBy(int dx, int dy)
+    {
+        _cursor = (Math.Clamp(_cursor.X + dx, 0, 1919), Math.Clamp(_cursor.Y + dy, 0, 1079));
+        Print($"移动 {dx},{dy}");
+    }
+
     public void PressButton(MouseButton button) => Print($"按下 {button}");
     public void ReleaseButton(MouseButton button) => Print($"松开 {button}");
     public void TypeText(string text) => Print($"输入 {text}");

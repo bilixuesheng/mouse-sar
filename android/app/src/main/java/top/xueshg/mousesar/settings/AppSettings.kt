@@ -107,6 +107,9 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 兼容方式: the 电脑端 leaves its graphics driver out of it. */
     var castCompatible by prefs.boolean("cast_compatible", false)
 
+    /** 剪贴板自动同步 with the connected 电脑端. */
+    var clipboardSync by prefs.boolean("clipboard_sync", false)
+
     // 弹窗消息: how the last one was shown, for the next one to start from.
     var popupFontSize by prefs.int("popup_font_size", 32)
     var popupAutoClose by prefs.boolean("popup_auto_close", false)

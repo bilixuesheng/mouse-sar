@@ -44,7 +44,7 @@ fun SettingsPage(padding: PaddingValues, open: (SubPage) -> Unit, openFloating: 
     ) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             PageTitle("设置")
-            CurrentPcCard(onPopup = { open(SubPage.Popup) }, openFloating)
+            CurrentPcCard(onSend = { open(SubPage.Send) }, onPopup = { open(SubPage.Popup) }, openFloating)
             SettingGroup("控制电脑") {
                 PageRow("触控板与键盘", "灵敏度、滚动、双击拖动、振动", MouseSarIcons.Touchpad) { open(SubPage.Touchpad) }
                 PageRow("独立光标", "大小、颜色、发光、名字标签", MouseSarIcons.Cursor) { open(SubPage.Cursor) }

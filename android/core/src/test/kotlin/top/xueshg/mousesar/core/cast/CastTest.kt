@@ -3,13 +3,13 @@ package top.xueshg.mousesar.core.cast
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import top.xueshg.mousesar.core.pairing.hexToBytes
 import java.io.ByteArrayInputStream
 import java.io.File
-import kotlin.math.abs
 
 class CastTest {
     @TestFactory
@@ -95,6 +95,28 @@ class CastTest {
         val t = PictureTransform()
         assertEquals(1f, t.gesture(0f, 0f, 0.2f, 0f, 0f, 100f, 100f, 100f, 100f).scale)
         assertEquals(PictureTransform.MAX_SCALE, t.gesture(0f, 0f, 50f, 0f, 0f, 100f, 100f, 100f, 100f).scale)
-        assertEquals(0f, abs(t.gesture(0f, 0f, 1f, 30f, 30f, 100f, 100f, 100f, 100f).offsetX)) // unzoomed: nothing to pan
+        assertEquals(0.5f, t.gesture(0f, 0f, 1f, 30f, 30f, 100f, 100f, 100f, 100f).focusX) // unzoomed: nothing to pan
+    }
+
+    @Test
+    fun `the focus is in the middle of the view, whatever its size, except near the picture's edges`() {
+        for ((w, h) in listOf(1000f to 2000f, 1000f to 600f, 2000f to 300f)) {
+            val cover = PictureTransform.coverScale(w, h, picture.first, picture.second)
+            val rect = PictureTransform(cover * 1.5f, 0.45f, 0.55f).pictureRect(w, h, picture.first, picture.second)
+            assertEquals(w / 2, rect[0] + 0.45f * rect[2], 0.01f)
+            assertEquals(h / 2, rect[1] + 0.55f * rect[3], 0.01f)
+        }
+        val corner = PictureTransform(3f, 0f, 1f).pictureRect(view.first, view.second, picture.first, picture.second)
+        assertEquals(0f, corner[0], 0.01f)
+        assertEquals(view.second, corner[1] + corner[3], 0.01f)
+    }
+
+    @Test
+    fun `at the cover scale the picture leaves no gap`() {
+        for ((w, h) in listOf(1000f to 700f, 2000f to 300f, 500f to 2000f)) {
+            val rect = PictureTransform(PictureTransform.coverScale(w, h, picture.first, picture.second), 0.1f, 0.9f)
+                .pictureRect(w, h, picture.first, picture.second)
+            assertTrue(rect[0] <= 0.01f && rect[1] <= 0.01f && rect[0] + rect[2] >= w - 0.01f && rect[1] + rect[3] >= h - 0.01f)
+        }
     }
 }

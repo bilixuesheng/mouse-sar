@@ -21,14 +21,17 @@ import kotlinx.coroutines.launch
 import top.xueshg.mousesar.core.pairing.PairingCrypto
 import top.xueshg.mousesar.core.pairing.PairingInvite
 import top.xueshg.mousesar.core.pairing.hexToBytes
+import top.xueshg.mousesar.core.protocol.ClipboardText
 import top.xueshg.mousesar.core.protocol.DisconnectReason
 import top.xueshg.mousesar.core.protocol.Disconnected
+import top.xueshg.mousesar.core.protocol.FileOffer
 import top.xueshg.mousesar.core.protocol.Heartbeat
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.PairMethod
 import top.xueshg.mousesar.core.protocol.PairOutcome
 import top.xueshg.mousesar.core.protocol.SetDeviceName
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.transfer.Transfers
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
@@ -167,6 +170,7 @@ object ConnectionManager {
                 when (message) {
                     is Disconnected -> kicked.set(message.reason)
                     Heartbeat -> Unit
+                    is ClipboardText, is FileOffer -> Transfers.onMessage(context, pc, message)
                     else -> _incoming.tryEmit(message)
                 }
             },
@@ -190,6 +194,7 @@ object ConnectionManager {
         // The 电脑端 forgets a phone's 光标模式 and cursor look when it disconnects, and the name may have changed
         // since pairing: tell it again every time.
         connection.send(listOf(SetDeviceName(deviceName(context))) + AppSettings.get(context).cursorMessages())
+        Transfers.onConnected(context)
     }
 
     /** 自动重连: retries with growing pauses, using the 电脑端's current address when it is heard on the LAN. */
@@ -255,12 +260,9 @@ object ConnectionManager {
         _state.value = State.Connecting(label)
         return try {
             block().also { if (it != null) _state.value = State.Idle }
-        } catch (e: PcIdentityMismatchException) {
-            _state.value = State.Idle
-            "电脑端的身份和配对时不一样，可能有人冒充。如果电脑端重装过，请删除它后重新配对。"
         } catch (e: IOException) {
             _state.value = State.Idle
-            "连接失败：${e.message ?: e.javaClass.simpleName}"
+            problemOf(e)
         }
     }
 

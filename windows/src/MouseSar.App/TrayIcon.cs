@@ -4,13 +4,13 @@ namespace MouseSar.App;
 
 /// <summary>
 /// System tray icon (WinUI 3 has none built in). Hooks the main window's HWND for the icon's callback messages,
-/// so it keeps working while the window is hidden. Menu: 打开主窗口 / 退出.
+/// so it keeps working while the window is hidden. Menu: 打开主窗口 / 退出. <see cref="Notify"/> shows a notification.
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
     private const uint CallbackMessage = 0x8000 + 1; // WM_APP + 1
     private const uint WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205, WM_NULL = 0;
-    private const uint NIM_ADD = 0, NIM_DELETE = 2, NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
+    private const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIF_INFO = 0x10, NIIF_USER = 4, NIN_BALLOONUSERCLICK = 0x405, NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
     private const uint MF_STRING = 0, MF_SEPARATOR = 0x800, TPM_RETURNCMD = 0x100, TPM_RIGHTBUTTON = 2, MSGFLT_ALLOW = 1;
     private const nuint CmdOpen = 1, CmdExit = 2, SubclassId = 0x4D534152;
 
@@ -20,6 +20,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly SubclassProc _proc; // kept alive: native code holds a pointer to it
     private readonly uint _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
     private readonly string _tooltip;
+    private Action? _notificationClicked;
 
     /// <summary>Broadcast by a second launch of the app, asking the running instance to show its main window.</summary>
     private static readonly uint ShowRequest = RegisterWindowMessageW("MouseSar.ShowMainWindow");
@@ -51,6 +52,20 @@ internal sealed class TrayIcon : IDisposable
         Shell_NotifyIconW(NIM_ADD, ref data);
     }
 
+    /// <summary>Shows a Windows notification; <paramref name="clicked"/> runs when the user clicks on it. Call on the window's thread.</summary>
+    public void Notify(string title, string text, Action clicked)
+    {
+        _notificationClicked = clicked;
+        var data = Data();
+        data.uFlags = NIF_INFO;
+        data.szInfoTitle = Shorten(title, 63);
+        data.szInfo = Shorten(text, 255);
+        data.dwInfoFlags = NIIF_USER;
+        Shell_NotifyIconW(NIM_MODIFY, ref data);
+
+        static string Shorten(string s, int length) => s.Length <= length ? s : s[..(length - 1)] + "…";
+    }
+
     private NOTIFYICONDATAW Data() => new() { cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(), hWnd = _hwnd, uID = 1 };
 
     private nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam, nuint id, nuint refData)
@@ -61,6 +76,7 @@ internal sealed class TrayIcon : IDisposable
             {
                 case WM_LBUTTONUP: _open(); break;
                 case WM_RBUTTONUP: ShowMenu(); break;
+                case NIN_BALLOONUSERCLICK: _notificationClicked?.Invoke(); break;
             }
             return 0;
         }

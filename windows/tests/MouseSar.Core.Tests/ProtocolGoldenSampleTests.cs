@@ -43,6 +43,13 @@ public class ProtocolGoldenSampleTests
     }
 
     [Fact]
+    public void A_type_from_a_newer_version_is_told_apart_from_a_malformed_message()
+    {
+        Assert.Equal(new UnknownMessage(0xF0), ProtocolCodec.Decode([0x00, 0x03, 0xF0, 0x01, 0x02]));
+        Assert.Throws<ProtocolException>(() => ProtocolCodec.Decode([0x00, 0x02, 0x81, 0x00]));
+    }
+
+    [Fact]
     public void Rejects_text_that_is_not_valid_utf8()
     {
         Assert.Throws<ProtocolException>(() => ProtocolCodec.Decode([0x00, 0x02, 0x10, 0xFF]));
@@ -98,6 +105,17 @@ public class ProtocolGoldenSampleTests
             "Welcome" => new Welcome(bool.Parse(fields["paired"]), fields["pcName"]),
             "SetDeviceName" => new SetDeviceName(fields["name"]),
             "Announce" => new Announce(int.Parse(fields["port"]), fields["fingerprint"], fields["pcName"]),
+            "FollowCursor" => new FollowCursor(bool.Parse(fields["on"])),
+            "CursorPosition" => new CursorPosition(int.Parse(fields["x"]), int.Parse(fields["y"])),
+            "ClipboardText" => new ClipboardText(fields["text"]),
+            "RequestClipboard" => new RequestClipboard(),
+            "SetClipboardSync" => new SetClipboardSync(bool.Parse(fields["on"])),
+            "FileOffer" => new FileOffer(int.Parse(fields["id"]), long.Parse(fields["size"]), fields["name"]),
+            "SendFile" => new SendFile(long.Parse(fields["size"]), fields["name"]),
+            "FetchFile" => new FetchFile(int.Parse(fields["id"])),
+            "FileAccepted" => new FileAccepted(),
+            "FileRefused" => new FileRefused(fields["reason"]),
+            "FileDone" => new FileDone(),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

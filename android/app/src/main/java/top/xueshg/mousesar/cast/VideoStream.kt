@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.xueshg.mousesar.connection.PcConnection
+import top.xueshg.mousesar.connection.problemOf
 import top.xueshg.mousesar.core.cast.VideoFormat
 import top.xueshg.mousesar.core.cast.VideoFrame
 import top.xueshg.mousesar.core.cast.VideoPackets
@@ -78,7 +79,7 @@ class VideoStream(
                 }
                 error = failure // closing our own end can look like the 电脑端 closing it
             } catch (e: IOException) {
-                error = failure ?: "画面连接断开：${e.message ?: e.javaClass.simpleName}"
+                error = failure ?: problemOf(e)
             } finally {
                 watchdog.cancel()
                 runCatching { socket?.close() }

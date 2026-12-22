@@ -36,6 +36,13 @@ class ProtocolGoldenSampleTest {
     }
 
     @Test
+    fun `a message from a newer PC is recognised as unknown, a broken one is refused`() {
+        assertEquals(UnknownMessage(0xF0), ProtocolCodec.decode("00 03 F0 01 02".fromHex()))
+        assertThrows(ProtocolException::class.java) { ProtocolCodec.decode("00 03 07 01 02".fromHex()) }
+        assertThrows(ProtocolException::class.java) { ProtocolCodec.decode("00 02 73 00".fromHex()) }
+    }
+
+    @Test
     fun `rejects text that is not valid UTF-8`() {
         assertThrows(ProtocolException::class.java) { ProtocolCodec.decode("00 02 10 FF".fromHex()) }
     }
@@ -103,6 +110,17 @@ class ProtocolGoldenSampleTest {
             "Disconnected" -> Disconnected(DisconnectReason.valueOf(fields.getValue("reason")))
             "Welcome" -> Welcome(fields.getValue("paired").toBooleanStrict(), fields.getValue("pcName"))
             "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))
+            "FollowCursor" -> FollowCursor(fields.getValue("on").toBooleanStrict())
+            "CursorPosition" -> CursorPosition(fields.getValue("x").toInt(), fields.getValue("y").toInt())
+            "ClipboardText" -> ClipboardText(fields.getValue("text"))
+            "RequestClipboard" -> RequestClipboard
+            "SetClipboardSync" -> SetClipboardSync(fields.getValue("on").toBooleanStrict())
+            "FileOffer" -> FileOffer(fields.getValue("id").toInt(), fields.getValue("size").toLong(), fields.getValue("name"))
+            "SendFile" -> SendFile(fields.getValue("size").toLong(), fields.getValue("name"))
+            "FetchFile" -> FetchFile(fields.getValue("id").toInt())
+            "FileAccepted" -> FileAccepted
+            "FileRefused" -> FileRefused(fields.getValue("reason"))
+            "FileDone" -> FileDone
             else -> error("Unknown message in golden sample: $text")
         }
     }

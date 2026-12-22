@@ -98,6 +98,40 @@ data class CursorAppearance(
     }
 }
 
+/** During 投屏: whether the 电脑端 should keep telling where this phone's cursor is, so the picture can go along with it. */
+data class FollowCursor(val on: Boolean) : Message
+
+/** Where this phone's cursor (its 独立光标, or the system's) is on the cast display, as fractions 0..65535. */
+data class CursorPosition(val x: Int, val y: Int) : Message
+
+/** 剪贴板互传: puts this text on the other side's clipboard. Empty from the 电脑端: there is nothing to give. */
+data class ClipboardText(val text: String) : Message
+
+/** Asks the 电脑端 for what is on its clipboard: answered with [ClipboardText], or [FileOffer]s. */
+data object RequestClipboard : Message
+
+/** Whether the 电脑端 sends its clipboard text along whenever it changes. */
+data class SetClipboardSync(val on: Boolean) : Message
+
+/** The 电脑端 has a file for this phone; fetch it with [FetchFile] on a connection of its own. */
+data class FileOffer(val id: Int, val size: Long, val name: String) : Message
+
+/** First frame of a file connection, phone to PC: this file follows. [size] is -1 when not known. */
+data class SendFile(val size: Long, val name: String) : Message
+
+/** First frame of a file connection: give me the file of that [FileOffer]. */
+data class FetchFile(val id: Int) : Message
+
+data object FileAccepted : Message
+
+data class FileRefused(val reason: String) : Message
+
+/** The file arrived whole and is stored. */
+data object FileDone : Message
+
+/** A message of a type this version does not know: from a newer 电脑端, to be ignored. */
+data class UnknownMessage(val type: Int) : Message
+
 enum class DisconnectReason(val code: Int) {
     /** The user disconnected this 手机端 from the 电脑端's main window. */
     ByUser(0),

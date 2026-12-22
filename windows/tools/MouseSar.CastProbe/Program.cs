@@ -5,7 +5,8 @@ using MouseSar.Platform.Cursors;
 
 // Usage: MouseSar.CastProbe <out.h264> [seconds]
 // Casts the primary display the way the app does, first with the graphics driver and then the compatible way, and
-// writes what the phone would receive to <out.h264> and <out>-compatible.h264. Exit code 0 when both gave a picture.
+// writes what the phone would receive to <out.h264> and <out>-compatible.h264. Then tries the system cursor and the clipboard.
+// Exit code 0 when all of it works.
 var output = Path.GetFullPath(args.Length > 0 ? args[0] : "probe.h264");
 var seconds = args.Length > 1 ? int.Parse(args[1]) : 4;
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -29,6 +30,7 @@ foreach (var when in new[] { "at once", "after a second" })
         + $"reported showing {before} -> {during} -> {SystemCursor.Showing()}; {SystemCursor.ShowProblem ?? "no problem"}");
     Thread.Sleep(1000);
 }
+ok &= ClipboardProbe.Run();
 return ok ? 0 : 1;
 
 bool Probe(bool compatible, string path)

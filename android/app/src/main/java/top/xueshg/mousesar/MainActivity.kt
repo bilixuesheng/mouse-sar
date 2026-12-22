@@ -2,12 +2,14 @@ package top.xueshg.mousesar
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,19 +24,23 @@ import top.xueshg.mousesar.ui.AppRoot
 import top.xueshg.mousesar.ui.OpeningAnimation
 import top.xueshg.mousesar.ui.MouseSarTheme
 import top.xueshg.mousesar.overlay.rememberFloatingWindowOpener
-import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.core.protocol.PopupRejected
+import top.xueshg.mousesar.transfer.Transfers
 
 class MainActivity : ComponentActivity() {
     /** Set when the 悬浮窗 tile opened the app because the overlay permission is missing. */
     private var openFloatingRequested by mutableStateOf(false)
+
+    /** Set when another app shared something, so its progress shows. */
+    private var openSendRequested by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The app draws the same picture as the splash screen and animates on from there: no fade in between.
         installSplashScreen().setOnExitAnimationListener { it.remove() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        openFloatingRequested = intent?.getBooleanExtra(EXTRA_OPEN_FLOATING, false) == true
+        // Restored after a rotation or by the system, the intent is an old one.
+        if (savedInstanceState == null) take(intent)
         setContent {
             MouseSarTheme {
                 val openFloating = rememberFloatingWindowOpener()
@@ -44,7 +50,7 @@ class MainActivity : ComponentActivity() {
                         openFloating()
                     }
                 }
-                MouseSarApp(openFloating)
+                MouseSarApp(openFloating, openSendRequested, onSendOpened = { openSendRequested = false })
                 OpeningAnimation()
             }
         }
@@ -52,7 +58,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        take(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) Transfers.syncClipboard(this)
+    }
+
+    /** What the app was opened for, apart from just being opened. */
+    private fun take(intent: Intent) {
         if (intent.getBooleanExtra(EXTRA_OPEN_FLOATING, false)) openFloatingRequested = true
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return // sent already, the first time
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        Transfers.share(this, uris, intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+        if (uris.isNotEmpty()) openSendRequested = true
     }
 
     companion object {
@@ -62,7 +86,7 @@ class MainActivity : ComponentActivity() {
 
 
 @Composable
-private fun MouseSarApp(openFloating: () -> Unit) {
+private fun MouseSarApp(openFloating: () -> Unit, openSend: Boolean, onSendOpened: () -> Unit) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         launch {
@@ -70,9 +94,10 @@ private fun MouseSarApp(openFloating: () -> Unit) {
                 if (message is PopupRejected) toast(context, "对方已关闭弹窗")
             }
         }
+        launch { Transfers.notices.collect { toast(context, it) } }
         ConnectionManager.notices.collect { toast(context, it) }
     }
-    AppRoot(openFloating)
+    AppRoot(openFloating, openSend, onSendOpened)
 }
 
 private suspend fun toast(context: Context, text: String) = withContext(Dispatchers.Main) {
