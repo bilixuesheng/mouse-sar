@@ -7,11 +7,12 @@ namespace MouseSar.App;
 /// <summary>应用内更新: check when the window opens, then 下载并安装 the Inno Setup installer from the fastest source.</summary>
 public sealed partial class MainWindow
 {
-    /// <summary>The window is made anew each time it opens; that is no reason to ask GitHub every time.</summary>
+    /// <summary>The window may be opened often, and Mouse SAR run for weeks.</summary>
     private static readonly TimeSpan CheckAgainAfter = TimeSpan.FromHours(1);
 
+    private AppVersion? _availableUpdate;
+    private DateTimeOffset _updateCheckedAt;
     private bool _updateBusy;
-    private bool _installing; // the window stays, if only hidden, until this is over
 
     private static AppVersion CurrentVersion => AppVersion.From(typeof(MainWindow).Assembly.GetName().Version!);
 
@@ -21,21 +22,17 @@ public sealed partial class MainWindow
     {
         MirrorsBox.Text = string.Join("\r", Settings.UpdateMirrors ?? Updater.BuiltInMirrors);
         UpdateText.Text = $"当前版本 {CurrentVersion}";
-        ShowAvailableUpdate();
-        if (DateTimeOffset.Now - _background.UpdateCheckedAt > CheckAgainAfter) _ = CheckForUpdateAsync(quiet: true);
     }
 
-    private void ShowAvailableUpdate()
+    private void CheckForUpdateNowAndThen()
     {
-        if (_background.AvailableUpdate is not { } version) return;
-        UpdateText.Text = $"发现新版本 {version}（当前 {CurrentVersion}）。";
-        UpdateButton.Content = $"下载并安装 {version}";
+        if (DateTimeOffset.Now - _updateCheckedAt > CheckAgainAfter) _ = CheckForUpdateAsync(quiet: true);
     }
 
     private async void OnUpdateClicked(object sender, RoutedEventArgs e)
     {
-        if (_background.AvailableUpdate is null) await CheckForUpdateAsync(quiet: false);
-        else await DownloadAndInstallAsync(_background.AvailableUpdate);
+        if (_availableUpdate is null) await CheckForUpdateAsync(quiet: false);
+        else await DownloadAndInstallAsync(_availableUpdate);
     }
 
     private async Task CheckForUpdateAsync(bool quiet)
@@ -44,26 +41,34 @@ public sealed partial class MainWindow
         _updateBusy = true;
         UpdateButton.IsEnabled = false;
         if (!quiet) UpdateText.Text = "正在检查更新…";
-        string? failure = null;
+        _updateCheckedAt = DateTimeOffset.Now;
         try
         {
-            _background.UpdateCheckedAt = DateTimeOffset.Now;
-            _background.AvailableUpdate = await NewUpdater().CheckForUpdateAsync(CurrentVersion);
+            _availableUpdate = await NewUpdater().CheckForUpdateAsync(CurrentVersion);
+            if (_availableUpdate is not null)
+            {
+                UpdateText.Text = $"发现新版本 {_availableUpdate}（当前 {CurrentVersion}）。";
+                UpdateButton.Content = $"下载并安装 {_availableUpdate}";
+            }
+            else if (!quiet)
+            {
+                UpdateText.Text = $"已是最新版本（{CurrentVersion}）。";
+            }
         }
         catch (Exception ex)
         {
-            failure = $"检查更新失败：{ex.Message}";
+            if (!quiet) UpdateText.Text = $"检查更新失败：{ex.Message}";
         }
-        if (_closed) return;
-        _updateBusy = false;
-        UpdateButton.IsEnabled = true;
-        if (!quiet) UpdateText.Text = failure ?? $"已是最新版本（{CurrentVersion}）。";
-        ShowAvailableUpdate();
+        finally
+        {
+            _updateBusy = false;
+            UpdateButton.IsEnabled = true;
+        }
     }
 
     private async Task DownloadAndInstallAsync(AppVersion version)
     {
-        _updateBusy = _installing = true;
+        _updateBusy = true;
         UpdateButton.IsEnabled = false;
         UpdateText.Text = "正在给 GitHub 和镜像测速并下载…";
         try
@@ -75,7 +80,6 @@ public sealed partial class MainWindow
             UpdateText.Text = $"下载完成，SHA256 校验通过（来自 {new Uri(source).Host}）。正在启动安装程序…";
             // The installer upgrades the existing install (same AppId) and offers to restart Mouse SAR.
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            _installing = false;
             _exit();
         }
         catch (Exception ex)
@@ -85,7 +89,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            _updateBusy = _installing = false;
+            _updateBusy = false;
         }
     }
 

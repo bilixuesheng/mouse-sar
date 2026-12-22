@@ -10,7 +10,6 @@ using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
 using MouseSar.Core.Transfer;
-using MouseSar.Core.Update;
 using MouseSar.Platform.Cast;
 using MouseSar.Platform.Cursors;
 using MouseSar.Platform.Transfer;
@@ -20,7 +19,7 @@ namespace MouseSar.App;
 
 /// <summary>
 /// All that the 电脑端 does whether or not its main window is open: the server, the 会话核心, the 独立光标, the settings and
-/// the tray icon. The window only shows it, so it can be let go, with the memory it takes, while nobody looks at it.
+/// the tray icon. The window only shows it, so it is not made, with the memory it takes, before somebody asks for it.
 /// </summary>
 internal sealed class Background : IDisposable
 {
@@ -115,11 +114,6 @@ internal sealed class Background : IDisposable
 
     /// <summary>Changes are saved and take effect at once, but for the port and the hotkey.</summary>
     public PcSettings Settings { get; private set; }
-
-    /// <summary>The newest version, once a check found one that is newer than this.</summary>
-    public AppVersion? AvailableUpdate { get; set; }
-
-    public DateTimeOffset UpdateCheckedAt { get; set; }
 
     /// <summary>The last thing the user should know about, for the window to show; empty if there is none.</summary>
     public string Notice { get; private set; } = "";

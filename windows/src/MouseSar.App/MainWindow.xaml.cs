@@ -13,14 +13,16 @@ using Windows.UI.Core;
 
 namespace MouseSar.App;
 
-/// <summary>Shows what <see cref="Background"/> does, and its settings. Made when it is asked for, gone once it is closed.</summary>
+/// <summary>
+/// Shows what <see cref="Background"/> does, and its settings. Made the first time it is asked for, and from then on only
+/// hidden when it is closed: WinUI gives hardly anything of a window back, and takes more for each new one.
+/// </summary>
 public sealed partial class MainWindow : Window
 {
     private readonly Background _background;
     private readonly Action _exit;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueue _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(); // the window's own is gone once it is closed
     private Hotkey? _pendingHotkey;
-    private bool _closed; // what was waited for may come too late
+    private bool _exiting;
 
     /// <param name="exit">Ends the whole program (to install an update).</param>
     internal MainWindow(Background background, Action exit)
@@ -59,21 +61,24 @@ public sealed partial class MainWindow : Window
         // Closing it only puts Mouse SAR away in the tray; only 退出 in the tray's menu ends it.
         AppWindow.Closing += (_, e) =>
         {
-            if (!_installing) return;
-            e.Cancel = true; // the download goes on
+            if (_exiting) return;
+            e.Cancel = true;
             AppWindow.Hide();
+            Memory.GiveBack();
         };
-        Closed += (_, _) =>
-        {
-            _closed = true;
-            background.NoticeChanged -= OnNoticeChanged;
-            background.Session.ConnectionsChanged -= OnConnectionsChanged;
-            background.Session.PairingCodeChanged -= OnPairingCodeChanged;
-            background.Session.PairedDevicesChanged -= OnPairedDevicesChanged;
-            background.Transfers.Changed -= OnTransfersChanged;
-            background.Transfers.TextReceived -= OnTextReceived;
-            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
-        };
+    }
+
+    public void Open()
+    {
+        AppWindow.Show();
+        Activate();
+        CheckForUpdateNowAndThen();
+    }
+
+    public void CloseForGood()
+    {
+        _exiting = true;
+        Close();
     }
 
     private PcSettings Settings => _background.Settings;
@@ -89,11 +94,8 @@ public sealed partial class MainWindow : Window
         ShowPairingCode();
     });
 
-    /// <summary>Runs this on the window's thread, unless the window is gone by then.</summary>
-    private void Later(Action show) => _ui.TryEnqueue(() =>
-    {
-        if (!_closed) show();
-    });
+    /// <summary>Runs this on the window's thread.</summary>
+    private void Later(Action show) => DispatcherQueue.TryEnqueue(() => show());
 
     private void ShowNotice() => SettingsHint.Text = _background.Notice;
 
@@ -127,11 +129,10 @@ public sealed partial class MainWindow : Window
         try
         {
             var enabled = await Task.Run(() => _background.Autostart.IsEnabled);
-            if (_closed) return;
             AutostartSwitch.IsOn = enabled;
             AutostartSwitch.IsEnabled = true;
         }
-        catch (Exception e) when (!_closed)
+        catch (Exception e)
         {
             SettingsHint.Text = $"读取开机自启状态失败：{e.Message}";
         }
@@ -145,18 +146,16 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Run(() => { if (on) _background.Autostart.Enable(); else _background.Autostart.Disable(); });
-            if (_closed) return;
             SettingsHint.Text = on ? "已开启开机自启（任务计划，最高权限，不弹 UAC）。" : "已关闭开机自启。";
         }
         catch (Exception ex)
         {
-            if (_closed) return;
             SettingsHint.Text = ex.Message;
             AutostartSwitch.IsOn = !on;
         }
         finally
         {
-            if (!_closed) AutostartSwitch.IsEnabled = true;
+            AutostartSwitch.IsEnabled = true;
         }
     }
 
@@ -208,7 +207,7 @@ public sealed partial class MainWindow : Window
         var png = new PngByteQRCode(data).GetGraphic(8);
         var bitmap = new BitmapImage();
         await bitmap.SetSourceAsync(new MemoryStream(png).AsRandomAccessStream());
-        if (!_closed) PairingQr.Source = bitmap;
+        PairingQr.Source = bitmap;
     }
 
     private void ShowStatus()

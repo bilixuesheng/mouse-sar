@@ -6,7 +6,7 @@ namespace MouseSar.App;
 public partial class App : Application
 {
     private Background? _background;
-    private MainWindow? _window; // only while it is open
+    private MainWindow? _window; // from the first time it is opened
     private Mutex? _singleInstance;
 
     public App()
@@ -47,25 +47,13 @@ public partial class App : Application
         }
     }
 
-    private void ShowMainWindow()
-    {
-        if (_window is null)
-        {
-            _window = new MainWindow(_background!, ExitApp);
-            _window.Closed += (_, _) =>
-            {
-                _window = null;
-                Memory.GiveBack();
-            };
-        }
-        _window.AppWindow.Show();
-        _window.Activate();
-    }
+    private void ShowMainWindow() => (_window ??= new MainWindow(_background!, ExitApp)).Open();
 
     private void ExitApp()
     {
-        _window?.Close();
+        _window?.AppWindow.Hide();
         _background!.Dispose();
+        _window?.CloseForGood();
         Exit();
     }
 }

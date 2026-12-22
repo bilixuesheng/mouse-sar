@@ -30,7 +30,7 @@ public sealed partial class MainWindow
         {
             await Task.Delay(100);
             Interlocked.Exchange(ref _showingTransfers, 0);
-            if (!_closed) ShowTransfers();
+            ShowTransfers();
         });
     }
 
@@ -63,7 +63,6 @@ public sealed partial class MainWindow
     {
         if (SendTarget() is not { } target) return;
         var sent = await Task.Run(() => _background.Transfers.SendClipboard(target));
-        if (_closed) return;
         TransferHint.Text = sent ? $"已把剪贴板发给“{target.Name}”。" : "剪贴板里没有能发的内容。";
     }
 
