@@ -128,14 +128,14 @@ void Try(string name, uint window)
 
 void TryFormsOnly(uint window)
 {
-    var (x, y) = At("forms", "list");
-    Thread.Sleep(700); // not part of a double click with the one before
+    var (x, y) = At("forms", "textBox");
+    x = int.Parse(Fixtures.State("forms")["textLeft"]) + 8; // on the one letter in it
     for (var i = 0; i < 2; i++)
     {
         port.Press(window, MouseButton.Left, x, y);
         port.Release(window, MouseButton.Left, x, y);
     }
-    Check("forms: a double click", Is("forms", "doubles", "1"));
+    Check("forms: a double click selects a word", Is("forms", "selected", "1"));
     (x, y) = At("forms", "panel");
     port.Press(window, MouseButton.Left, x, y);
     for (var i = 1; i <= 5; i++)

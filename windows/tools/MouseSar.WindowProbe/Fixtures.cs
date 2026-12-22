@@ -38,9 +38,8 @@ internal static class Fixtures
         var list = new Forms.ListBox { Left = 20, Top = 140, Width = 300, Height = 180 };
         for (var i = 0; i < 200; i++) list.Items.Add($"第 {i} 行");
         var panel = new Forms.Panel { Left = 340, Top = 100, Width = 140, Height = 220, BackColor = System.Drawing.Color.SteelBlue };
-        var (clicks, doubles, drags, dialogs) = (0, 0, 0, 0);
+        var (clicks, drags, dialogs) = (0, 0, 0);
         button.Click += (_, _) => clicks++;
-        list.DoubleClick += (_, _) => doubles++;
         panel.MouseMove += (_, e) => { if (e.Button == Forms.MouseButtons.Left) drags++; };
         var ask = new Forms.Button { Text = "对话框", Left = 270, Top = 40, Width = 100, Height = 40 };
         ask.Click += (_, _) =>
@@ -58,8 +57,8 @@ internal static class Fixtures
         var timer = new Forms.Timer { Interval = 100, Enabled = true };
         timer.Tick += (_, _) => Write("forms",
             ("clicks", clicks), ("checked", check.Checked), ("text", text.Text), ("selected", text.SelectionLength), ("top", list.TopIndex),
-            ("picked", list.SelectedIndex), ("doubles", doubles), ("drags", drags), ("dialogs", dialogs), ("dialogButton", _dialogButton),
-            ("button", Centre(button)), ("check", Centre(check)), ("textBox", Centre(text)), ("list", Centre(list)), ("panel", Centre(panel)), ("ask", Centre(ask)));
+            ("picked", list.SelectedIndex), ("drags", drags), ("dialogs", dialogs), ("dialogButton", _dialogButton),
+            ("button", Centre(button)), ("check", Centre(check)), ("textBox", Centre(text)), ("textLeft", text.PointToScreen(default).X), ("list", Centre(list)), ("panel", Centre(panel)), ("ask", Centre(ask)));
         Forms.Application.Run(form);
     }
 

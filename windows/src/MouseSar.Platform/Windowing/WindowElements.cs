@@ -24,6 +24,7 @@ internal sealed class WindowElements
         {
             patient.ConnectionTimeout = 1000;
             patient.TransactionTimeout = 1500;
+            patient.AutoSetFocus = 0; // otherwise everything done to a window brings it to the front
         }
         _rectangles = _automation.CreateCacheRequest();
         _rectangles.AddProperty(BoundingRectangle);
