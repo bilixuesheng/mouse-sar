@@ -9,6 +9,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -54,11 +55,14 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSettings
 import top.xueshg.mousesar.MainActivity
 import top.xueshg.mousesar.TouchpadScreen
+import top.xueshg.mousesar.connection.PairedPc
+import top.xueshg.mousesar.connection.PairedPcs
 import top.xueshg.mousesar.core.protocol.ButtonDown
 import top.xueshg.mousesar.core.protocol.ButtonUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.core.protocol.TextInput
+import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.overlay.FloatingWindowService
 import top.xueshg.mousesar.settings.AppSettings
@@ -165,6 +169,20 @@ class ControlsTest {
         check(compose.onNode(hasText("连接") and hasClickAction()), roundAtRest = true)
         compose.onNodeWithText("浅色").assertIsOn()
         check(compose.onNodeWithText("深色"), roundAtRest = false)
+    }
+
+    @Test
+    fun `a paired computer has its connect button and its menu side by side`() {
+        val pc = PairedPc("aa", "书房电脑", "192.168.1.9", 47800)
+        PairedPcs.get(app).save(pc)
+        try {
+            compose.setContent { MouseSarTheme { HomePage(PaddingValues()) {} } }
+            val connect = compose.onNode(hasText("连接") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            val menu = compose.onNodeWithContentDescription("更多").fetchSemanticsNode().boundsInRoot
+            assertTrue("$connect is left of $menu", connect.width > 0 && connect.right <= menu.left)
+        } finally {
+            PairedPcs.get(app).remove(pc.fingerprint)
+        }
     }
 
     private fun pressAndCheck(label: String) {

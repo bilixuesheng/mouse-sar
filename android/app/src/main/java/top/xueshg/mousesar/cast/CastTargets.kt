@@ -3,6 +3,7 @@ package top.xueshg.mousesar.cast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -85,7 +86,7 @@ internal fun CastTargetList(
 
 @Composable
 private fun TargetRow(title: String, subtitle: String, chosen: Boolean, onClick: () -> Unit) {
-    val mark: (@Composable () -> Unit)? =
+    val mark: (@Composable RowScope.() -> Unit)? =
         if (chosen) ({ Icon(MouseSarIcons.Check, "正在投屏", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary) }) else null
     ListRow(title, subtitle, onClick = onClick, titleLines = 1, trailing = mark)
 }

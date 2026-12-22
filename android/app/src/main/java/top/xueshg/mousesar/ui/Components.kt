@@ -175,7 +175,7 @@ fun ListRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     titleLines: Int = Int.MAX_VALUE,
-    trailing: (@Composable () -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
@@ -188,15 +188,17 @@ fun ListRow(
             }
         }
     }
+    // Material puts what it is given here on top of each other.
+    val end = trailing?.let { @Composable { Row(verticalAlignment = Alignment.CenterVertically, content = it) } }
     if (onClick == null) {
-        ListItem(text, modifier, supportingContent = supporting, leadingContent = leading, trailingContent = trailing, colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow))
+        ListItem(text, modifier, supportingContent = supporting, leadingContent = leading, trailingContent = end, colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow))
     } else {
         ListItem(
             onClick = { view.buzz(); onClick() },
             modifier = modifier,
             enabled = enabled,
             leadingContent = leading,
-            trailingContent = trailing,
+            trailingContent = end,
             supportingContent = supporting,
             verticalAlignment = Alignment.CenterVertically,
             shapes = ListItemDefaults.shapes(pressedShape = MaterialTheme.shapes.extraLarge),
