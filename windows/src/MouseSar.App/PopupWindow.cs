@@ -64,6 +64,7 @@ internal sealed class PopupWindow : Window
             AppWindow.SetPresenter(presenter);
         }
 
+        Closed += (_, _) => Memory.GiveBack();
         if (popup.AutoCloseSeconds is { } seconds)
         {
             _secondsLeft = seconds;
