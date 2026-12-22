@@ -6,6 +6,7 @@ import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Surface
 import top.xueshg.mousesar.core.cast.H264
 import top.xueshg.mousesar.core.cast.VideoFormat
@@ -25,6 +26,16 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
     private var software = false
     private val freeInputs = ArrayDeque<Int>()
     private val pending = ArrayDeque<VideoFrame>()
+
+    private var fed = 0
+
+    /**
+     * When the current decoder should have shown something: the time (uptime) it was handed enough pictures for one to
+     * come out, or 0 while it is still being set up, which takes some phones seconds.
+     */
+    @Volatile
+    var workingSince = 0L
+        private set
 
     /** What went wrong last, for the user to pass on. */
     @Volatile
@@ -53,6 +64,9 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
         software = true
         restart()
     }
+
+    /** The next stream is on its way: the clock of [workingSince] starts again with it. */
+    fun expectNew() = handler.post { fed = 0; workingSince = 0 }
 
     fun release() = handler.post {
         stopCodec()
@@ -133,6 +147,7 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
                 }
                 buffer.put(frame.data)
                 c.queueInputBuffer(index, 0, frame.data.size, frame.ptsMicros, if (frame.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                if (++fed == ENOUGH_FRAMES) workingSince = SystemClock.uptimeMillis()
             } catch (e: IllegalStateException) {
                 fail(e)
                 return
@@ -143,12 +158,17 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
     private fun stopCodec() {
         codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
         codec = null
+        fed = 0
+        workingSince = 0
         freeInputs.clear()
         pending.clear()
     }
 
     private companion object {
         const val MAX_PENDING = 30
+
+        /** A decoder may hold a few pictures back before the first one comes out. */
+        const val ENOUGH_FRAMES = 6
 
         /** Android's own decoder ("c2.android.*", before Android 10 "OMX.google.*"). */
         fun softwareDecoder(): String? = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos

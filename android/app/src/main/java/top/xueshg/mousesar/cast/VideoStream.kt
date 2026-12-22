@@ -1,5 +1,6 @@
 package top.xueshg.mousesar.cast
 
+import android.os.SystemClock
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,7 @@ class VideoStream(
                         }
                     }
                 }
+                error = failure // closing our own end can look like the 电脑端 closing it
             } catch (e: IOException) {
                 error = failure ?: "画面连接断开：${e.message ?: e.javaClass.simpleName}"
             } finally {
@@ -97,19 +99,20 @@ class VideoStream(
 
     private suspend fun CoroutineScope.watch() {
         var waited = 0L
-        var framesWaited = 0L // since the first frame arrived
         var step = 0
         while (isActive && !shown) {
             delay(TICK_MILLIS)
             if (socket == null) continue // still connecting: that has its own timeout
             waited += TICK_MILLIS
-            if (frames > 0) framesWaited += TICK_MILLIS
             if (!shown) onState(VideoState.Waiting(frames))
+            // How long the decoder has had enough pictures without one of them reaching the screen.
+            val stuck = decoder.workingSince.let { if (it == 0L) 0 else SystemClock.uptimeMillis() - it }
             when {
-                // Pictures come in but none comes out: this phone's decoder.
-                step == 0 && framesWaited >= 1_500 -> { step = 1; decoder.useSoftware() }
-                step <= 1 && framesWaited >= 4_000 -> { step = 2; wish(WANT_COMPATIBLE) }
-                framesWaited >= 12_000 -> return giveUp("手机收到了画面，但解码不出来${decoder.lastError?.let { "（$it）" } ?: ""}")
+                step == 0 && stuck >= 1_500 -> { step = 1; decoder.useSoftware() }
+                // Not this phone's decoder then: something about the pictures.
+                step == 1 && stuck >= 3_000 -> { step = 2; decoder.expectNew(); wish(WANT_COMPATIBLE) }
+                (step == 2 && stuck >= 6_000) || (frames > 0 && waited >= 45_000) ->
+                    return giveUp("手机收到了画面，但解码不出来${decoder.lastError?.let { "（$it）" } ?: ""}")
                 // The 电脑端 itself notices when its driver delivers nothing; this is for when it does not.
                 frames == 0 && waited >= 15_000 -> return giveUp("已经连上电脑，但一直没有收到画面")
             }
