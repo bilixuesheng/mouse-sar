@@ -88,6 +88,7 @@ void Whole()
     Console.WriteLine($"  after all that: {left.Private - tray.Private:+0;-0} MB private, {left.Handles - tray.Handles:+0;-0} handles, {left.Threads - tray.Threads:+0;-0} threads");
     app.OpenWindow();
     Measure(app, "window open again");
+    if (app.Quit() is { } trouble) problems.Add($"退出 with the window open: {trouble}");
 }
 
 // Just started in the tray, as at sign-in.
@@ -97,6 +98,7 @@ void Quiet(string name, string[] settings)
     app.WaitForServer();
     Thread.Sleep(4000);
     Measure(app, name);
+    if (app.Quit() is { } trouble) problems.Add($"退出 without a window: {trouble}");
 }
 
 Usage Measure(App app, string state)
@@ -167,6 +169,23 @@ internal sealed class App : IDisposable
         second.WaitForExit(10_000);
     }
 
+    /// <summary>退出 in the tray icon's menu; what went wrong, if anything did.</summary>
+    public string? Quit()
+    {
+        nint tray = 0;
+        while ((tray = FindWindowExW(0, tray, "MouseSarBackground", null)) != 0)
+        {
+            GetWindowThreadProcessId(tray, out var process);
+            if (process == Process.Id) break;
+        }
+        if (tray == 0) return "no tray icon";
+        PostMessageW(tray, 0x8001 /* the icon's */, 1, 0x205 /* WM_RBUTTONUP */);
+        Thread.Sleep(1000);
+        foreach (var key in (nint[])[0x26 /* VK_UP: from the bottom */, 0x0D /* VK_RETURN */]) PostMessageW(tray, 0x100 /* WM_KEYDOWN */, key, 0);
+        if (!Process.WaitForExit(10_000)) return "it still runs";
+        return Process.ExitCode == 0 ? null : $"exit code {Process.ExitCode:X}";
+    }
+
     /// <summary>Its main window, if that is on the screen.</summary>
     private nint Window()
     {
@@ -193,13 +212,14 @@ internal sealed class App : IDisposable
 
     public void Dispose()
     {
-        Process.Kill();
+        if (!Process.HasExited) Process.Kill();
         Process.WaitForExit();
         Process.Dispose();
     }
 
     private delegate bool EnumProc(nint window, nint parameter);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowExW(nint parent, nint after, string className, string? title);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, nint parameter);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);

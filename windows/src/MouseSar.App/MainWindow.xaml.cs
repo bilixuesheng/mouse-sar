@@ -59,17 +59,11 @@ public sealed partial class MainWindow : Window
         background.Session.PairedDevicesChanged += OnPairedDevicesChanged;
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         // Closing it only puts Mouse SAR away in the tray; only 退出 in the tray's menu ends it.
-        Closed += (_, _) =>
+        AppWindow.Closing += (_, e) =>
         {
-            background.NoticeChanged -= OnNoticeChanged;
-            background.Session.ConnectionsChanged -= OnConnectionsChanged;
-            background.Session.PairingCodeChanged -= OnPairingCodeChanged;
-            background.Session.PairedDevicesChanged -= OnPairedDevicesChanged;
-            background.Transfers.Changed -= OnTransfersChanged;
-            background.Transfers.TextReceived -= OnTextReceived;
-            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
-            SystemBackdrop = null;
-            Content = null;
+            if (_exiting) return;
+            e.Cancel = true;
+            AppWindow.Hide();
             Memory.GiveBack();
         };
     }

@@ -47,15 +47,7 @@ public partial class App : Application
         }
     }
 
-    private void ShowMainWindow()
-    {
-        if (_window is null)
-        {
-            _window = new MainWindow(_background!, ExitApp);
-            _window.Closed += (_, _) => _window = null;
-        }
-        _window.Open();
-    }
+    private void ShowMainWindow() => (_window ??= new MainWindow(_background!, ExitApp)).Open();
 
     private void ExitApp()
     {

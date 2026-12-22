@@ -5,7 +5,8 @@ using MouseSar.Core.Session;
 using MouseSar.Platform.Cursors;
 
 // Usage: MouseSar.CursorSheet <out.png> [dpiScale]
-var output = args.Length > 0 ? args[0] : "cursors.png";
+var output = Path.GetFullPath(args.Length > 0 ? args[0] : "cursors.png");
+Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var dpi = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2f;
 CursorVisual V(CursorStyle style = CursorStyle.Arrow, double scale = 1, double bx = 0, double by = 0, double angle = 0,
     int edge = 0xFFFFFF, int glow = 0x1C94FF, int strength = 70, string? label = null, double size = 1) =>
