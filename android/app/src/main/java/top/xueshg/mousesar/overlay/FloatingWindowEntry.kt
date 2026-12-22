@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,9 +57,9 @@ fun rememberFloatingWindowOpener(): () -> Unit {
                     overlaySettings.launch(
                         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
                     )
-                }) { Text("去授权") }
+                }, shapes = ButtonDefaults.shapes()) { Text("去授权") }
             },
-            dismissButton = { TextButton(onClick = { explaining = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { explaining = false }, shapes = ButtonDefaults.shapes()) { Text("取消") } },
         )
     }
 

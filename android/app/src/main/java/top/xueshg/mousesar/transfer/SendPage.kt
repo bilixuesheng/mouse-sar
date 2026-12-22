@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +20,24 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -47,6 +53,7 @@ import top.xueshg.mousesar.ui.PageRow
 import top.xueshg.mousesar.ui.SettingGroup
 import top.xueshg.mousesar.ui.SubPageFrame
 import top.xueshg.mousesar.ui.SwitchRow
+import top.xueshg.mousesar.ui.pressedShape
 import top.xueshg.mousesar.ui.sharedContainer
 
 /** Tie each page to the button that opens it. */
@@ -95,7 +102,7 @@ fun SendPage(onPopup: () -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
             transfers.forEach { TransferRow(it) }
         }
         if (transfers.any { it.state == TransferState.Done || it.state == TransferState.Failed }) {
-            TextButton(onClick = Transfers::clearFinished, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("清除已结束的记录") }
+            TextButton(onClick = Transfers::clearFinished, modifier = Modifier.align(Alignment.CenterHorizontally), shapes = ButtonDefaults.shapes()) { Text("清除已结束的记录") }
         }
     }
 }
@@ -103,7 +110,8 @@ fun SendPage(onPopup: () -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
 @Composable
 private fun Tile(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick, modifier.heightIn(min = 112.dp), shape = MaterialTheme.shapes.extraLarge, color = colors.primaryContainer) {
+    val touches = remember { MutableInteractionSource() }
+    Surface(onClick, modifier.heightIn(min = 112.dp), shape = pressedShape(touches, resting = 28.dp, pressed = 16.dp), color = colors.primaryContainer, interactionSource = touches) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Icon(icon, null, Modifier.size(28.dp), tint = colors.onPrimaryContainer)
             Spacer(Modifier.size(12.dp))
@@ -115,7 +123,8 @@ private fun Tile(label: String, icon: ImageVector, modifier: Modifier, onClick: 
 @Composable
 private fun WideTile(label: String, description: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick, modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = colors.primaryContainer) {
+    val touches = remember { MutableInteractionSource() }
+    Surface(onClick, modifier.fillMaxWidth(), shape = pressedShape(touches, resting = 28.dp, pressed = 16.dp), color = colors.primaryContainer, interactionSource = touches) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(28.dp), tint = colors.onPrimaryContainer)
             Spacer(Modifier.size(16.dp))
@@ -135,11 +144,13 @@ internal fun TransferRow(transfer: Transfer) {
     val colors = MaterialTheme.colorScheme
     val over = transfer.state == TransferState.Done || transfer.state == TransferState.Failed
     val canOpen = transfer.uri != null && transfer.state == TransferState.Done
+    val touches = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxWidth()
+            .clip(pressedShape(touches, resting = 4.dp, pressed = 28.dp))
             .background(colors.surfaceContainerLow)
-            .then(if (canOpen) Modifier.clickable(role = Role.Button, onClickLabel = "打开") { Transfers.open(context, transfer) } else Modifier)
+            .then(if (canOpen) Modifier.clickable(touches, ripple(), role = Role.Button, onClickLabel = "打开") { Transfers.open(context, transfer) } else Modifier)
             .animateContentSize()
             .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
     ) {
@@ -157,9 +168,9 @@ internal fun TransferRow(transfer: Transfer) {
                 )
             }
             when {
-                !over -> IconButton(onClick = { Transfers.cancel(transfer.id) }, Modifier.semantics { contentDescription = "取消" }) { Icon(MouseSarIcons.Close, null) }
+                !over -> IconButton(onClick = { Transfers.cancel(transfer.id) }, modifier = Modifier.semantics { contentDescription = "取消" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Close, null) }
                 transfer.state == TransferState.Failed && Transfers.canRetry(transfer) ->
-                    TextButton(onClick = { Transfers.retry(context, transfer) }) { Text(if (transfer.incoming) "重试" else "重发") }
+                    TextButton(onClick = { Transfers.retry(context, transfer) }, shapes = ButtonDefaults.shapes()) { Text(if (transfer.incoming) "重试" else "重发") }
             }
         }
         if (transfer.state == TransferState.Running) {

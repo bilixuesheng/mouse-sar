@@ -17,7 +17,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,19 +35,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +80,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -113,12 +116,11 @@ import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.settings.CAST_BITRATES
 import top.xueshg.mousesar.settings.CAST_HEIGHTS
 import top.xueshg.mousesar.settings.CAST_RATES
+import top.xueshg.mousesar.ui.ChoiceButtons
 import top.xueshg.mousesar.ui.EmphasizedDecelerate
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.buzz
-import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.max
+import top.xueshg.mousesar.ui.pressedShape
 
 /** 输入方式 in 投屏模式: what a finger on the picture does. 键盘输入 is a panel that opens beside either. */
 enum class CastInput(val label: String, val icon: ImageVector) {
@@ -416,12 +418,13 @@ private fun Tool(icon: ImageVector, label: String, selected: Boolean, modifier: 
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
     val color = if (selected) colors.onPrimaryContainer else colors.onSurface
+    val touches = remember { MutableInteractionSource() }
     Column(
         modifier
             .height(ToolSize)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(pressedShape(touches, resting = 16.dp, pressed = 26.dp))
             .background(if (selected) colors.primaryContainer else Color.Transparent)
-            .clickable(role = Role.Button) { view.buzz(); onClick() }
+            .clickable(touches, ripple(), role = Role.Button) { view.buzz(); onClick() }
             .semantics { this.selected = selected },
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
@@ -433,9 +436,10 @@ private fun Tool(icon: ImageVector, label: String, selected: Boolean, modifier: 
 /** A small see-through button on the picture itself. */
 @Composable
 private fun PictureButton(modifier: Modifier, description: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val touches = remember { MutableInteractionSource() }
     Box(
-        modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
-            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick).semantics { contentDescription = description },
+        modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).clip(pressedShape(touches, resting = 20.dp, pressed = 12.dp)).background(Color.Black.copy(alpha = 0.55f))
+            .clickable(touches, ripple(), role = Role.Button, onClickLabel = description, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -446,7 +450,7 @@ private fun CastMessage(text: String, over: Boolean, modifier: Modifier, onRetry
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!over) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
         Text(text, color = Color.White, textAlign = TextAlign.Center)
-        if (over) Button(onClick = onRetry) { Text("重试") }
+        if (over) Button(onClick = onRetry, shapes = ButtonDefaults.shapes()) { Text("重试") }
     }
 }
 
@@ -595,11 +599,11 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("分辨率", style = MaterialTheme.typography.titleSmall)
-                Options(CAST_HEIGHTS, height) { height = it }
+                ChoiceButtons(CAST_HEIGHTS, height) { height = it }
                 Text("帧率", style = MaterialTheme.typography.titleSmall)
-                Options(CAST_RATES, fps) { fps = it }
+                ChoiceButtons(CAST_RATES, fps) { fps = it }
                 Text("码率", style = MaterialTheme.typography.titleSmall)
-                Options(CAST_BITRATES, bitrate) { bitrate = it }
+                ChoiceButtons(CAST_BITRATES, bitrate) { bitrate = it }
                 Text("自动：网络变差时降低码率和分辨率，画面不断流。", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -617,15 +621,8 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
                 settings.castFps = fps
                 settings.castCompatible = compatible
                 onApply()
-            }) { Text("应用") }
+            }, shapes = ButtonDefaults.shapes()) { Text("应用") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("取消") } },
     )
-}
-
-@Composable
-private fun Options(options: List<Pair<Int, String>>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (value, label) -> FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) }) }
-    }
 }

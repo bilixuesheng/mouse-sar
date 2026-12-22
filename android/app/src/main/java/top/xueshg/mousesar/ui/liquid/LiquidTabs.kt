@@ -264,7 +264,6 @@ internal fun LiquidTabs(
                                         6.dp.toPx(),
                                         size.minDimension * 0.75f,
                                         depthEffect = true,
-                                        chromaticAberration = true,
                                     )
                                 },
                                 highlight = { Highlight.Plain },
@@ -351,7 +350,6 @@ internal fun LiquidTabs(
                                     6.dp.toPx() * progress,
                                     size.minDimension * 0.75f * progress,
                                     depthEffect = true,
-                                    chromaticAberration = true,
                                 )
                             },
                             highlight = {
@@ -372,11 +370,8 @@ internal fun LiquidTabs(
                             shape = { CircleShape },
                             effects = {
                                 val progress = drag.pressProgress
-                                lens(
-                                    10f.dp.toPx() * progress,
-                                    14f.dp.toPx() * progress,
-                                    chromaticAberration = true,
-                                )
+                                // Refraction only: with chromaticAberration it splits into a rainbow around the bubble.
+                                lens(10f.dp.toPx() * progress, 14f.dp.toPx() * progress)
                             },
                             highlight = {
                                 val progress = drag.pressProgress

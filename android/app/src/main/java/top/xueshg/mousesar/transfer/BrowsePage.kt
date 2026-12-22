@@ -14,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,16 +33,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,6 +71,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.connection.problemOf
 import top.xueshg.mousesar.core.protocol.PcEntry
@@ -78,11 +86,8 @@ import top.xueshg.mousesar.ui.ListRow
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.SettingGroup
 import top.xueshg.mousesar.ui.SubPageFrame
+import top.xueshg.mousesar.ui.pressedShape
 import top.xueshg.mousesar.ui.sharedContainer
-import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** 浏览磁盘: the folders of the connected 电脑端, to take files from and put files into. */
 @Composable
@@ -229,7 +234,7 @@ private fun Trail(trail: List<Crumb>, onGo: (depth: Int) -> Unit) {
 private fun OrderMenu(order: PcOrder, onOrder: (PcOrder) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, Modifier.semantics { contentDescription = "排序"; stateDescription = order.label }) { Icon(MouseSarIcons.Sort, null) }
+        IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "排序"; stateDescription = order.label }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Sort, null) }
         DropdownMenu(open, { open = false }) {
             PcOrder.entries.forEach {
                 DropdownMenuItem(
@@ -270,7 +275,7 @@ internal fun FolderRows(entries: List<PcEntry>, picked: Set<String>, onFolder: (
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(entries) { i, entry ->
             // One block with rounded ends, as a [SettingGroup], however long.
-            val (top, bottom) = (if (i == 0) 24.dp else 0.dp) to if (i == entries.lastIndex) 24.dp else 0.dp
+            val (top, bottom) = (if (i == 0) 20.dp else 0.dp) to if (i == entries.lastIndex) 20.dp else 0.dp
             val shape = Modifier.clip(RoundedCornerShape(top, top, bottom, bottom))
             val date = dates.format(Date(entry.time * 1000))
             if (entry.kind != PcEntryKind.File) {
@@ -298,13 +303,13 @@ internal fun PickedBar(files: List<PcEntry>, all: Boolean, onClear: () -> Unit, 
     val context = LocalContext.current
     Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.surfaceContainerHigh) {
         Row(Modifier.heightIn(min = 56.dp).padding(start = 4.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClear, Modifier.semantics { contentDescription = "不选了" }) { Icon(MouseSarIcons.Close, null, Modifier.size(20.dp)) }
+            IconButton(onClear, modifier = Modifier.semantics { contentDescription = "不选了" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Close, null, Modifier.size(20.dp)) }
             Column(Modifier.weight(1f)) {
                 Text("已选 ${files.size} 个", style = MaterialTheme.typography.labelLarge)
                 Text(Formatter.formatShortFileSize(context, files.sumOf { it.size }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!all) TextButton(onAll) { Text("全选") }
-            Button(onDownload) { Text("拿到手机") }
+            if (!all) TextButton(onAll, shapes = ButtonDefaults.shapes()) { Text("全选") }
+            Button(onDownload, shapes = ButtonDefaults.shapes()) { Text("拿到手机") }
         }
     }
 }
@@ -314,7 +319,7 @@ private fun UploadButton(onUpload: (List<Uri>) -> Unit) {
     // The folder may have changed by the time the user has chosen.
     val upload by rememberUpdatedState(onUpload)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) upload(it) }
-    FilledTonalButton(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 52.dp)) {
+    FilledTonalButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 52.dp), shapes = ButtonDefaults.shapes()) {
         Icon(MouseSarIcons.ArrowUp, null, Modifier.size(18.dp))
         Spacer(Modifier.size(8.dp))
         Text("把手机里的文件放到这里")
@@ -324,8 +329,9 @@ private fun UploadButton(onUpload: (List<Uri>) -> Unit) {
 /** That files are on their way; tapping goes to where they are listed. */
 @Composable
 private fun Moving(count: Int, onShow: () -> Unit) {
+    val touches = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onShow).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(pressedShape(touches, resting = 20.dp, pressed = 12.dp)).clickable(touches, ripple(), role = Role.Button, onClick = onShow).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -336,7 +342,7 @@ private fun Moving(count: Int, onShow: () -> Unit) {
 }
 
 @Composable
-private fun Trouble(problem: String, onRetry: () -> Unit) = Message("现在打不开", problem) { FilledTonalButton(onRetry) { Text("重试") } }
+private fun Trouble(problem: String, onRetry: () -> Unit) = Message("现在打不开", problem) { FilledTonalButton(onRetry, shapes = ButtonDefaults.shapes()) { Text("重试") } }
 
 @Composable
 private fun Message(title: String, text: String, action: @Composable () -> Unit = {}) {

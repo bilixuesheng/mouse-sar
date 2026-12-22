@@ -15,11 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,12 +108,12 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
                             ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                                 .setPrompt("扫描电脑端主窗口上的二维码").setBeepEnabled(false).setOrientationLocked(false),
                         )
-                    }) {
+                    }, shapes = ButtonDefaults.shapes()) {
                         Icon(MouseSarIcons.Scan, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(8.dp))
                         Text("扫码配对")
                     }
-                    FilledTonalButton(enabled = !busy, modifier = Modifier.sharedContainer(PairTarget().key), onClick = { openPairing(PairTarget()) }) {
+                    FilledTonalButton(enabled = !busy, modifier = Modifier.sharedContainer(PairTarget().key), onClick = { openPairing(PairTarget()) }, shapes = ButtonDefaults.shapes()) {
                         Icon(MouseSarIcons.Dialpad, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(8.dp))
                         Text("输入地址")
@@ -132,8 +134,8 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
                     enabled = !busy,
                     onClick = connect,
                     trailing = {
-                        if (online != null) Button(onClick = connect, enabled = !busy) { Text("连接") }
-                        else FilledTonalButton(onClick = connect, enabled = !busy) { Text("连接") }
+                        if (online != null) Button(onClick = connect, enabled = !busy, shapes = ButtonDefaults.shapes()) { Text("连接") }
+                        else FilledTonalButton(onClick = connect, enabled = !busy, shapes = ButtonDefaults.shapes()) { Text("连接") }
                         PcMenu(enabled = !busy, onRemove = { removing = pc })
                     },
                 )
@@ -163,9 +165,9 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
                 TextButton(onClick = {
                     PairedPcs.get(context).remove(pc.fingerprint)
                     removing = null
-                }) { Text("移除") }
+                }, shapes = ButtonDefaults.shapes()) { Text("移除") }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { removing = null }, shapes = ButtonDefaults.shapes()) { Text("取消") } },
         )
     }
 }
@@ -175,7 +177,7 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
 private fun PcMenu(enabled: Boolean, onRemove: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "更多" }) { Icon(MouseSarIcons.More, null) }
+        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "更多" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.More, null) }
         DropdownMenu(open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text("移除这台电脑") }, onClick = { open = false; onRemove() })
         }

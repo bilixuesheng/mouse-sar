@@ -3,7 +3,6 @@ package top.xueshg.mousesar.cast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -11,10 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -84,7 +85,7 @@ internal fun CastTargetList(
 
 @Composable
 private fun TargetRow(title: String, subtitle: String, chosen: Boolean, onClick: () -> Unit) {
-    val mark: (@Composable RowScope.() -> Unit)? =
+    val mark: (@Composable () -> Unit)? =
         if (chosen) ({ Icon(MouseSarIcons.Check, "正在投屏", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary) }) else null
     ListRow(title, subtitle, onClick = onClick, titleLines = 1, trailing = mark)
 }
@@ -110,11 +111,11 @@ fun WindowBar(title: String, condition: WindowCondition, inFront: Boolean, onFro
                 )
             }
             when {
-                condition == WindowCondition.Minimized -> TextButton(onRestore) { Text("还原") }
-                inFront -> TextButton({ onFront(false) }) { Text("回到后台") }
-                else -> TextButton({ onFront(true) }) { Text("切到前台") }
+                condition == WindowCondition.Minimized -> TextButton(onRestore, shapes = ButtonDefaults.shapes()) { Text("还原") }
+                inFront -> TextButton({ onFront(false) }, shapes = ButtonDefaults.shapes()) { Text("回到后台") }
+                else -> TextButton({ onFront(true) }, shapes = ButtonDefaults.shapes()) { Text("切到前台") }
             }
-            IconButton(onLeave, Modifier.semantics { contentDescription = "回到整个屏幕" }) { Icon(MouseSarIcons.Close, null, Modifier.size(20.dp)) }
+            IconButton(onLeave, modifier = Modifier.semantics { contentDescription = "回到整个屏幕" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Close, null, Modifier.size(20.dp)) }
         }
     }
 }

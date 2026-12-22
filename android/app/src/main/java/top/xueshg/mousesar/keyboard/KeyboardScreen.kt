@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -140,7 +141,7 @@ private fun DraftField(
         )
     }
     val send = @Composable {
-        FilledIconButton(onClick = onSend, enabled = text.isNotEmpty(), modifier = Modifier.semantics { contentDescription = "发送" }) {
+        FilledIconButton(onClick = onSend, enabled = text.isNotEmpty(), modifier = Modifier.semantics { contentDescription = "发送" }, shapes = IconButtonDefaults.shapes()) {
             Icon(MouseSarIcons.ArrowUp, null)
         }
     }
@@ -159,7 +160,7 @@ private fun DraftField(
             }
         }
         if (onClose != null) {
-            FilledTonalIconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "收起键盘" }) { Icon(MouseSarIcons.Down, null) }
+            FilledTonalIconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "收起键盘" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Down, null) }
         }
     }
 }

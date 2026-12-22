@@ -1,12 +1,15 @@
 package top.xueshg.mousesar.ui
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,33 +25,43 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Pages do not get wider than this: on a tablet, or sideways, rows would stretch out of sight of each other. */
@@ -90,6 +102,7 @@ fun SubPageFrame(
                 onClick = onBack,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = colors.surfaceContainerHigh),
                 modifier = Modifier.semantics { contentDescription = "返回" },
+                shapes = IconButtonDefaults.shapes(),
             ) { Icon(MouseSarIcons.Back, null) }
             Spacer(Modifier.size(12.dp))
             Text(
@@ -134,22 +147,25 @@ fun SettingGroup(title: String? = null, note: String? = null, content: @Composab
                 title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 14.dp, bottom = 8.dp).semantics { heading() },
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
             )
         }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.largeIncreased), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
         if (note != null) {
             Text(
                 note,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
             )
         }
     }
 }
 
-/** A row of a [SettingGroup]: icon, title and subtitle, and something at the end. */
+/**
+ * A row of a [SettingGroup]: icon, title and subtitle, and something at the end. One that can be tapped grows round
+ * corners while the finger is on it and springs back after.
+ */
 @Composable
 fun ListRow(
     title: String,
@@ -159,34 +175,34 @@ fun ListRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     titleLines: Int = Int.MAX_VALUE,
-    trailing: (@Composable RowScope.() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(colors.surfaceContainerLow)
-            .then(if (onClick != null) Modifier.clickable(enabled, role = Role.Button) { view.buzz(); onClick() } else Modifier)
-            .alpha(if (enabled) 1f else 0.5f)
-            .heightIn(min = 64.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
+    val text = @Composable { Text(title, maxLines = titleLines, overflow = TextOverflow.Ellipsis) }
+    val supporting = subtitle?.let { @Composable { Text(it) } }
+    val leading = icon?.let {
+        @Composable {
             Box(Modifier.size(40.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(22.dp), tint = colors.onSecondaryContainer)
+                Icon(it, null, Modifier.size(22.dp), tint = colors.onSecondaryContainer)
             }
-            Spacer(Modifier.size(14.dp))
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        }
-        if (trailing != null) {
-            Spacer(Modifier.size(10.dp))
-            trailing()
-        }
+    }
+    if (onClick == null) {
+        ListItem(text, modifier, supportingContent = supporting, leadingContent = leading, trailingContent = trailing, colors = ListItemDefaults.colors(containerColor = colors.surfaceContainerLow))
+    } else {
+        ListItem(
+            onClick = { view.buzz(); onClick() },
+            modifier = modifier,
+            enabled = enabled,
+            leadingContent = leading,
+            trailingContent = trailing,
+            supportingContent = supporting,
+            verticalAlignment = Alignment.CenterVertically,
+            shapes = ListItemDefaults.shapes(pressedShape = MaterialTheme.shapes.extraLarge),
+            colors = ListItemDefaults.segmentedColors(containerColor = colors.surfaceContainerLow),
+            content = text,
+        )
     }
 }
 
@@ -202,7 +218,7 @@ fun SwitchRow(title: String, description: String?, checked: Boolean, enabled: Bo
         title, description,
         onClick = { onCheckedChange(!checked) },
         enabled = enabled,
-        modifier = Modifier.semantics { stateDescription = if (checked) "开" else "关" },
+        modifier = Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(checked) },
     ) { Switch(checked = checked, onCheckedChange = null, enabled = enabled) }
 }
 
@@ -221,18 +237,49 @@ fun SliderRow(title: String, text: String, value: Float, range: ClosedFloatingPo
 /** A row that picks one of a few [options] (value to label). */
 @Composable
 fun <T> ChoiceRow(title: String, description: String?, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(top = 12.dp, bottom = 6.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp))
-        if (description != null) {
-            Text(
-                description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { (value, label) -> FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) }) }
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        if (description != null) Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.size(4.dp))
+        ChoiceButtons(options, selected, onSelect)
+    }
+}
+
+/**
+ * One of a few [options] (value to label), as buttons joined in one bar: the chosen one is round, and so are the others
+ * while pressed. Where they do not fit side by side (large text), they go on below.
+ */
+@Composable
+fun <T> ChoiceButtons(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    val view = LocalView.current
+    val round = ButtonGroupDefaults.connectedButtonCheckedShape
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { index, (value, label) ->
+            ToggleButton(
+                checked = value == selected,
+                onCheckedChange = { view.buzz(); onSelect(value) },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes(pressedShape = round)
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes(pressedShape = round)
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes(pressedShape = round)
+                },
+                colors = ToggleButtonDefaults.toggleButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+            ) { Text(label, maxLines = 1) }
         }
     }
+}
+
+/**
+ * The shape of something of our own that can be pressed: corners of [resting], which spring to [pressed] while the
+ * finger is on it, as Material's own buttons do.
+ */
+@Composable
+fun pressedShape(touches: InteractionSource, resting: Dp, pressed: Dp): Shape {
+    val held by touches.collectIsPressedAsState()
+    val corner by animateDpAsState(if (held) pressed else resting, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
+    return RoundedCornerShape(corner.coerceAtLeast(0.dp))
 }
 
 @Composable

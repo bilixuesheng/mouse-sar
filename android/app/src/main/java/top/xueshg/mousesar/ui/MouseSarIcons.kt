@@ -11,7 +11,6 @@ import androidx.compose.ui.unit.dp
 
 /** Mouse SAR's own line icons (24 dp, 1.8 dp strokes, round ends), tinted by whoever draws them. */
 object MouseSarIcons {
-    val Home = icon { moveTo(4f, 10.5f); lineTo(12f, 4f); lineTo(20f, 10.5f); moveTo(6.5f, 9f); lineTo(6.5f, 19f); lineTo(17.5f, 19f); lineTo(17.5f, 9f); moveTo(10f, 19f); lineTo(10f, 14f); lineTo(14f, 14f); lineTo(14f, 19f) }
     val Touchpad = icon { roundRect(3.5f, 4f, 17f, 16f, 3f); moveTo(3.5f, 14.5f); lineTo(20.5f, 14.5f); moveTo(12f, 14.5f); lineTo(12f, 20f) }
     val Keyboard = icon {
         roundRect(2.5f, 6f, 19f, 12f, 2.5f)
