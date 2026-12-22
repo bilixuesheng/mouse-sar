@@ -77,12 +77,15 @@ internal sealed class CursorPainter
         var centre = (X: CursorArt.GlowCentre.X * unit * v.Scale, Y: CursorArt.GlowCentre.Y * unit * v.Scale);
         var haloX = (float)(origin + centre.X * cos - centre.Y * sin);
         var haloY = (float)(origin + centre.X * sin + centre.Y * cos);
+        var falloff = CursorArt.GlowFalloff;
+        var toIndex = (falloff.Length - 1) / (CursorArt.GlowReach * unit * CursorArt.GlowReach * unit);
         for (var y = 0; y < height; y++)
         {
+            var dy2 = (y - haloY) * (y - haloY);
             for (var x = 0; x < width; x++)
             {
-                var r = MathF.Sqrt((x - haloX) * (x - haloX) + (y - haloY) * (y - haloY)) / unit;
-                _glow[y * width + x] = CursorArt.GlowFalloff(r);
+                var index = ((x - haloX) * (x - haloX) + dy2) * toIndex;
+                _glow[y * width + x] = index < falloff.Length ? falloff[(int)index] : 0;
             }
         }
         var glow = Rgb(v.GlowRgb);
@@ -143,7 +146,8 @@ internal sealed class CursorPainter
         if (maxX < 0) return _crisp;
 
         Array.Clear(_accumulator);
-        var samples = Math.Clamp((int)(length / 1.1), 8, 140);
+        // Exactly one copy per pixel along the longer axis: any other spacing, rounded to whole pixels, leaves stripes.
+        var samples = Math.Max(2, (int)Math.Round(Math.Max(Math.Abs(blurX), Math.Abs(blurY))));
         float totalWeight = 0;
         for (var k = 1; k <= samples; k++)
         {

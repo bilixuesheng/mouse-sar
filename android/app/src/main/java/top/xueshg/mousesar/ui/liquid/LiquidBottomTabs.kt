@@ -4,7 +4,6 @@
 // Original: catalog/components/LiquidBottomTabs.kt, LiquidBottomTab.kt
 package top.xueshg.mousesar.ui.liquid
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -65,7 +64,6 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
-import top.xueshg.mousesar.shell.glassTintAlpha
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
@@ -91,8 +89,7 @@ internal fun LiquidBottomTabs(
 ) {
     val tabsCount = tabLabels.size
     val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    // Android 9–11 have no blur behind the glass, so the tint has to carry the bar on its own.
-    val containerColor = (if (isLightTheme) Color.White else Color.Black).copy(alpha = glassTintAlpha(Build.VERSION.SDK_INT))
+    val containerColor = (if (isLightTheme) Color.White else Color.Black).copy(alpha = 0.55f)
 
     val l = ((if (isLightTheme) 0.58f else 0.42f) * 2f - 1f).let { sign(it) * it * it }
     val glassBrightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l)

@@ -5,11 +5,11 @@ import org.junit.jupiter.api.Test
 
 class ShellPolicyTest {
     @Test
-    fun `glass tint stays light where the system blurs behind it and nearly opaque on Android 9 to 11`() {
-        assertEquals(0.55f, glassTintAlpha(sdkInt = 31))
-        assertEquals(0.55f, glassTintAlpha(sdkInt = 36))
-        assertEquals(0.9f, glassTintAlpha(sdkInt = 30))
-        assertEquals(0.9f, glassTintAlpha(sdkInt = 28))
+    fun `the bar is liquid glass from Android 12 and a plain capsule on Android 9 to 11`() {
+        assertEquals(true, hasLiquidGlass(sdkInt = 31))
+        assertEquals(true, hasLiquidGlass(sdkInt = 36))
+        assertEquals(false, hasLiquidGlass(sdkInt = 30))
+        assertEquals(false, hasLiquidGlass(sdkInt = 28))
     }
 
     @Test

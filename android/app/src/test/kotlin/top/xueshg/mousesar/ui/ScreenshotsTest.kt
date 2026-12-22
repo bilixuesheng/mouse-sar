@@ -58,7 +58,7 @@ class ScreenshotsTest {
     }
 
     @Test
-    fun home() = paparazzi.snapshot { Frame(AppTab.Home, listOf(AppTab.Home, AppTab.Settings)) { HomePage(page) {} } }
+    fun home() = paparazzi.snapshot { Frame(AppTab.Home, listOf(AppTab.Home, AppTab.Settings)) { HomePage(page) } }
 
     @Test
     fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true)) { SettingsPage(page) {} } }

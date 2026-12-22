@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -41,30 +42,37 @@ private val BarMargin = 10.dp
 
 /**
  * The app frame: the current tab's page fills the window and the liquid glass tab bar floats over its bottom.
- * Connected, the bar offers 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置. Connecting from 主页 jumps to 触控板.
+ * Connected, the bar offers 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置. Connecting
+ * jumps to 触控板, disconnecting back to 主页. 投屏 in landscape has the screen to itself.
  */
 @Composable
 fun AppRoot(openFloating: () -> Unit) {
     val state by ConnectionManager.state.collectAsState()
     val connected = state is ConnectionManager.State.Connected || state is ConnectionManager.State.Reconnecting
     val tabs = visibleTabs(connected)
-    var tab by rememberSaveable { mutableStateOf(AppTab.Home) }
+    var chosen by rememberSaveable { mutableStateOf(AppTab.Home) }
+    var wasConnected by rememberSaveable { mutableStateOf(connected) }
+    // Picked here and not only in the effect below, so a page that just went away never shows for a frame.
+    val tab = if (chosen in tabs) chosen else tabs.first()
     LaunchedEffect(connected) {
-        if (connected && tab !in visibleTabs(true)) tab = AppTab.Touchpad
-        if (!connected && tab !in visibleTabs(false)) tab = AppTab.Home
+        chosen = if (wasConnected && !connected) AppTab.Home else tab
+        wasConnected = connected
     }
+    val configuration = LocalConfiguration.current
+    // Sideways the PC's picture fills the screen and the bar would lie on its taskbar: the page has its own way out.
+    val fullScreen = tab == AppTab.Cast && configuration.screenWidthDp > configuration.screenHeightDp
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        val padding = pagePadding()
+        val padding = pagePadding(bar = !fullScreen)
         val backdrop = rememberLayerBackdrop()
 
         if (tab == AppTab.Cast) {
             // The video stays out of the glass's backdrop: a TextureView recorded into another layer may not update.
-            CastScreen(padding)
+            CastScreen(padding, onLeave = if (fullScreen) ({ chosen = AppTab.Touchpad }) else null)
         } else {
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                 when (tab) {
-                    AppTab.Home -> HomePage(padding, openFloating)
+                    AppTab.Home -> HomePage(padding)
                     AppTab.Touchpad -> TouchpadScreen(
                         onMessages = ConnectionManager::send,
                         modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -79,11 +87,11 @@ fun AppRoot(openFloating: () -> Unit) {
             }
         }
 
-        LiquidNavBar(
+        if (!fullScreen) LiquidNavBar(
             backdrop = backdrop,
             tabs = tabs,
             selected = tab,
-            onSelect = { tab = it },
+            onSelect = { chosen = it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -93,15 +101,15 @@ fun AppRoot(openFloating: () -> Unit) {
     }
 }
 
-/** Safe-drawing insets plus room for the bar (its height, its margin and a little air above it). */
+/** Safe-drawing insets plus, with the [bar] showing, room for it (its height, its margin and a little air above it). */
 @Composable
-private fun pagePadding(): PaddingValues {
+private fun pagePadding(bar: Boolean): PaddingValues {
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
     return PaddingValues(
         start = insets.calculateStartPadding(direction),
         top = insets.calculateTopPadding(),
         end = insets.calculateEndPadding(direction),
-        bottom = insets.calculateBottomPadding() + liquidBottomBarHeight() + BarMargin + 14.dp,
+        bottom = insets.calculateBottomPadding() + if (bar) liquidBottomBarHeight() + BarMargin + 14.dp else 0.dp,
     )
 }

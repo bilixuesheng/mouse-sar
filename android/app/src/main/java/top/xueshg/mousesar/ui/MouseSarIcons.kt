@@ -48,7 +48,7 @@ object MouseSarIcons {
     /** The 独立光标 dart, filled. */
     val Cursor = ImageVector.Builder("cursor", 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = SolidColor(Color.Black)) {
-            moveTo(3.72f, 7.53f); quadTo(1.40f, 1.14f, 7.86f, 3.81f); lineTo(16.94f, 7.57f); quadTo(23.77f, 10.40f, 18.79f, 12.23f); lineTo(14.75f, 13.72f); quadTo(13.81f, 14.07f, 13.36f, 15.12f); lineTo(11.72f, 18.93f); quadTo(9.62f, 23.78f, 7.20f, 17.11f); close()
+            moveTo(2.97f, 5.78f); arcTo(2.26f, 2.26f, 0f, false, true, 5.96f, 2.92f); lineTo(19.96f, 8.70f); arcTo(1.95f, 1.95f, 0f, false, true, 19.78f, 12.36f); lineTo(15.75f, 13.60f); arcTo(3.89f, 3.89f, 0f, false, false, 13.23f, 15.99f); lineTo(11.79f, 19.96f); arcTo(1.96f, 1.96f, 0f, false, true, 8.11f, 19.96f); close()
         }
     }.build()
 

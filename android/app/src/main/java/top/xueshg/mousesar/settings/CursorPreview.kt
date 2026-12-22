@@ -152,6 +152,7 @@ private class PreviewMotion {
     var x = 0f; var y = 0f
     var angle = 0f
     private var vx = 0f; private var vy = 0f
+    private var lastX = 0f; private var lastY = 0f
     private var angularVelocity = 0f
     private var width = 0f; private var height = 0f
     private var wander = 0f
@@ -162,7 +163,7 @@ private class PreviewMotion {
     private var nextAutoClick = 2.4f
 
     fun bounds(w: Float, h: Float) {
-        if (width == 0f) { x = w * 0.3f; y = h * 0.35f }
+        if (width == 0f) jumpTo(w * 0.3f, h * 0.35f)
         width = w; height = h
     }
 
@@ -171,13 +172,17 @@ private class PreviewMotion {
         if (dt <= 0f || width == 0f) return
         if (!dragging && now - lastTouch > 2.5f) {
             wander += dt
-            val tx = width * (0.5f + 0.34f * sin(wander * 1.3f))
-            val ty = height * (0.42f + 0.22f * sin(wander * 2.6f))
-            move(tx, ty, dt)
+            val tx = width * (0.5f + 0.34f * sin(wander * 1.8f))
+            val ty = height * (0.42f + 0.22f * sin(wander * 3.6f))
+            // Glides over from wherever the finger left it.
+            val k = 1 - exp(-dt * 8)
+            x += (tx - x) * k; y += (ty - y) * k
             if (now > nextAutoClick) { clickAt = now; nextAutoClick = now + 2.4f }
-        } else if (!dragging) {
-            vx *= exp(-dt * 20); vy *= exp(-dt * 20)
         }
+        // Speed is what the cursor covered since the last frame, lightly smoothed: a finger held still means no speed.
+        val k = 1 - exp(-dt * 60)
+        vx += ((x - lastX) / dt - vx) * k; vy += ((y - lastY) / dt - vy) * k
+        lastX = x; lastY = y
         // Tilt spring, with the PC's CursorField constants. The box stands for a 1920 px wide screen, so crossing it
         // takes as long as crossing a PC screen at the same speed, and leans as far.
         val pcPxPerMs = vx / width * SCREEN_WIDTH / 1000f
@@ -192,15 +197,13 @@ private class PreviewMotion {
         }
     }
 
-    private fun move(tx: Float, ty: Float, dt: Float) {
-        vx = (tx - x) / dt; vy = (ty - y) / dt
-        x = tx; y = ty
-    }
+    /** Places the cursor without counting it as movement. */
+    private fun jumpTo(px: Float, py: Float) { x = px; y = py; lastX = px; lastY = py; vx = 0f; vy = 0f }
 
-    fun grab(px: Float, py: Float) { dragging = true; lastTouch = now; x = px; y = py; vx = 0f; vy = 0f }
-    fun dragTo(px: Float, py: Float) { lastTouch = now; move(px, py, 0.016f) }
+    fun grab(px: Float, py: Float) { dragging = true; lastTouch = now; jumpTo(px, py) }
+    fun dragTo(px: Float, py: Float) { lastTouch = now; x = px; y = py }
     fun release() { dragging = false; lastTouch = now }
-    fun click(px: Float, py: Float) { lastTouch = now; x = px; y = py; vx = 0f; vy = 0f; clickAt = now }
+    fun click(px: Float, py: Float) { lastTouch = now; jumpTo(px, py); clickAt = now }
 
     /** Blur vector in pixels: speed (px/s) over a 28 ms exposure, at most 140 px. */
     fun blur(): Pair<Float, Float> = (vx * 0.028f).coerceIn(-140f, 140f) to (vy * 0.028f).coerceIn(-140f, 140f)
