@@ -48,6 +48,16 @@ public static class SystemCursor
         return Visibility.Set(visible);
     }
 
+    /// <summary>Why <see cref="Show"/> did not work, if it did not.</summary>
+    public static string? ShowProblem => Visibility.Problem;
+
+    /// <summary>Whether Windows reports the system cursor as showing (it may still be drawn nowhere).</summary>
+    public static bool Showing()
+    {
+        var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
+        return GetCursorInfo(ref info) && (info.flags & CursorShowing) != 0;
+    }
+
     /// <summary>The shape on screen now: a standard one, <see cref="CursorStyle.Custom"/>, or Unknown when a program hid it.</summary>
     public static CursorStyle CurrentStyle()
     {

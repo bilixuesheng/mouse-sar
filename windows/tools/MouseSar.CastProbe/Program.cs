@@ -17,8 +17,18 @@ var ok = Probe(compatible: false, output)
     & Probe(compatible: true, Path.ChangeExtension(output, null) + "-compatible.h264");
 
 // 瞬移点击 hides the system cursor while it is away.
-Console.WriteLine($"Hiding the system cursor: {(SystemCursor.Show(false) ? "works" : "not possible here")}");
-SystemCursor.Show(true);
+foreach (var when in new[] { "at once", "after a second" })
+{
+    var before = SystemCursor.Showing();
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var hidden = SystemCursor.Show(false);
+    var took = clock.Elapsed.TotalMilliseconds;
+    var during = SystemCursor.Showing();
+    var shown = SystemCursor.Show(true);
+    Console.WriteLine($"Hiding the system cursor {when}: {hidden} in {took:0.0} ms, back: {shown}; "
+        + $"reported showing {before} -> {during} -> {SystemCursor.Showing()}; {SystemCursor.ShowProblem ?? "no problem"}");
+    Thread.Sleep(1000);
+}
 return ok ? 0 : 1;
 
 bool Probe(bool compatible, string path)

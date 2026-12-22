@@ -17,6 +17,9 @@ internal sealed class SystemCursorVisibility
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Set(true);
     }
 
+    /// <summary>Why it did not work, if it did not.</summary>
+    public string? Problem { get; private set; }
+
     /// <summary>Takes effect before this returns; false where Windows does not allow it.</summary>
     public bool Set(bool visible)
     {
@@ -28,11 +31,16 @@ internal sealed class SystemCursorVisibility
     private void Run()
     {
         var ready = false;
-        try { ready = MagInitialize(); }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        try
+        {
+            ready = MagInitialize();
+            if (!ready) Problem = $"MagInitialize: {Marshal.GetLastPInvokeErrorMessage()}";
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { Problem = e.Message; }
         foreach (var request in _requests.GetConsumingEnumerable())
         {
             request.Worked = ready && MagShowSystemCursor(request.Visible);
+            if (ready && !request.Worked) Problem = $"MagShowSystemCursor: {Marshal.GetLastPInvokeErrorMessage()}";
             request.Done.Set();
         }
     }
@@ -44,9 +52,9 @@ internal sealed class SystemCursorVisibility
         public bool Worked { get; set; }
     }
 
-    [DllImport("magnification.dll")]
+    [DllImport("magnification.dll", SetLastError = true)]
     private static extern bool MagInitialize();
 
-    [DllImport("magnification.dll")]
+    [DllImport("magnification.dll", SetLastError = true)]
     private static extern bool MagShowSystemCursor(bool show);
 }
