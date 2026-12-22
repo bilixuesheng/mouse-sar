@@ -28,9 +28,15 @@ internal static class ClipboardProbe
         ok &= Check("copied files", clipboard.Read().Files is [var path] && path == file);
 
         PowerShell("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
-            + "[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 20, 10)); "
-            + "[System.Windows.Forms.Clipboard]::SetDataObject([System.Windows.Forms.Clipboard]::GetDataObject(), $true)");
-        ok &= Check("a picture as PNG", clipboard.Read().Png is { Length: > 8 } png && png.AsSpan(1, 3).SequenceEqual("PNG"u8));
+            + "[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 20, 10))");
+        var picture = clipboard.Read();
+        var isPng = picture.Png is { Length: > 8 } png && png.AsSpan(1, 3).SequenceEqual("PNG"u8);
+        ok &= Check("a picture as PNG", isPng);
+        if (!isPng)
+        {
+            Console.WriteLine($"  read: text {picture.Text?.Length}, files {picture.Files?.Count}, png {picture.Png?.Length}; on the clipboard: "
+                + PowerShell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ', '").Trim());
+        }
 
         PowerShell("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.DataObject; $d.SetText('secret'); "
             + "$d.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object System.IO.MemoryStream (,[byte[]](0,0,0,0)))); "
