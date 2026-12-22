@@ -9,6 +9,8 @@ namespace MouseSar.Platform.Cast;
 internal static class CaptureInterop
 {
     private static readonly Guid GraphicsCaptureItemIid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+    private static readonly Guid CaptureFrameIid = new("FA50C623-38DA-4B32-ACF3-FA9734AD800E");
+    private static readonly Guid DxgiAccessIid = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
     private static readonly Guid Texture2DIid = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
 
     public static GraphicsCaptureItem ItemForMonitor(nint monitor) => Item((interop, iid) => interop.CreateForMonitor(monitor, ref iid));
@@ -19,9 +21,17 @@ internal static class CaptureInterop
     {
         var factory = ActivationFactory.Get("Windows.Graphics.Capture.GraphicsCaptureItem");
         var interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factory.ThisPtr);
-        var pointer = create(interop, GraphicsCaptureItemIid);
-        try { return GraphicsCaptureItem.FromAbi(pointer); }
-        finally { Marshal.Release(pointer); }
+        var pointer = nint.Zero;
+        try
+        {
+            pointer = create(interop, GraphicsCaptureItemIid);
+            return GraphicsCaptureItem.FromAbi(pointer);
+        }
+        finally
+        {
+            if (pointer != 0) Marshal.Release(pointer);
+            Marshal.ReleaseComObject(interop);
+        }
     }
 
     /// <summary>Wraps a D3D11 device (its IDXGIDevice) as the WinRT device the capture frame pool needs.</summary>
@@ -32,36 +42,44 @@ internal static class CaptureInterop
         finally { Marshal.Release(pointer); }
     }
 
-    /// <summary>The WinRT device for a D3D11 device.</summary>
-    public static IDirect3DDevice WinRtDeviceOf(Vortice.Direct3D11.ID3D11Device device)
-    {
-        using var dxgi = device.QueryInterface<Vortice.DXGI.IDXGIDevice>();
-        return WinRtDevice(dxgi.NativePointer);
-    }
-
     /// <summary>Windows 11 can leave out the yellow frame it draws around what is captured; Windows 10 cannot.</summary>
     public static void HideBorder(GraphicsCaptureSession session)
     {
+        var unknown = Marshal.GetObjectForIUnknown(((IWinRTObject)session).NativeObject.ThisPtr);
         try
         {
-            if (Marshal.GetObjectForIUnknown(((IWinRTObject)session).NativeObject.ThisPtr) is IGraphicsCaptureSession3 newer) newer.SetIsBorderRequired(0);
+            if (unknown is IGraphicsCaptureSession3 newer) newer.SetIsBorderRequired(0);
         }
         catch (Exception e) when (e is COMException or InvalidCastException or UnauthorizedAccessException) { /* then the frame stays */ }
+        finally
+        {
+            Marshal.ReleaseComObject(unknown);
+        }
     }
 
-    /// <summary>The ID3D11Texture2D behind a captured frame's surface (an AddRef'd pointer).</summary>
-    public static nint Texture(IDirect3DSurface surface)
+    /// <summary>
+    /// The ID3D11Texture2D of a captured frame (an AddRef'd pointer). Without a .NET object for its surface: that would keep
+    /// the whole picture until .NET collects it, and does not say that it is large.
+    /// </summary>
+    public static unsafe nint Texture(Direct3D11CaptureFrame frame)
     {
-        var unknown = MarshalInterface<IDirect3DSurface>.FromManaged(surface);
+        nint captured = 0, surface = 0, access = 0, texture = 0;
         try
         {
-            var access = (IDirect3DDxgiInterfaceAccess)Marshal.GetObjectForIUnknown(unknown);
-            var iid = Texture2DIid;
-            return access.GetInterface(ref iid);
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(((IWinRTObject)frame).NativeObject.ThisPtr, in CaptureFrameIid, out captured));
+            // IDirect3D11CaptureFrame.Surface: the first after IUnknown's three and IInspectable's three.
+            Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, nint*, int>)(*(void***)captured)[6])(captured, &surface));
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(surface, in DxgiAccessIid, out access));
+            // IDirect3DDxgiInterfaceAccess.GetInterface: the first after IUnknown's three.
+            fixed (Guid* iid = &Texture2DIid)
+                Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)(*(void***)access)[3])(access, iid, &texture));
+            return texture;
         }
         finally
         {
-            Marshal.Release(unknown);
+            if (access != 0) Marshal.Release(access);
+            if (surface != 0) Marshal.Release(surface);
+            if (captured != 0) Marshal.Release(captured);
         }
     }
 
@@ -85,14 +103,6 @@ internal static class CaptureInterop
         void GetTrustLevel(out int level);
         void GetIsBorderRequired(out byte value);
         void SetIsBorderRequired(byte value);
-    }
-
-    [ComImport]
-    [Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDirect3DDxgiInterfaceAccess
-    {
-        nint GetInterface(ref Guid iid);
     }
 
     [DllImport("d3d11.dll")]

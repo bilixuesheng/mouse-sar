@@ -10,6 +10,7 @@ using Vortice.DXGI;
 using Vortice.Mathematics;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
+using Windows.Graphics.DirectX.Direct3D11;
 
 namespace MouseSar.Platform.Cast;
 
@@ -48,6 +49,7 @@ public sealed class ScreenCaster : ICaster
     private readonly ID3D11VideoContext? _videoContext;
     private readonly byte[][] _cpuRing = new byte[RingSize][];
     private ID3D11Texture2D? _staging;
+    private readonly IDirect3DDevice _winRtDevice;
     private readonly GraphicsCaptureItem _item;
     private readonly Direct3D11CaptureFramePool _framePool;
     private readonly GraphicsCaptureSession _session;
@@ -150,11 +152,11 @@ public sealed class ScreenCaster : ICaster
             // Ahead of a game that keeps the graphics card busy; without it the picture stutters just then.
             try { dxgiDevice.SetGPUThreadPriority(7); }
             catch (SharpGen.Runtime.SharpGenException) { /* then at the usual one */ }
-            var winRtDevice = CaptureInterop.WinRtDevice(dxgiDevice.NativePointer);
+            _winRtDevice = CaptureInterop.WinRtDevice(dxgiDevice.NativePointer);
             _item = window != 0 ? CaptureInterop.ItemForWindow(window) : CaptureInterop.ItemForMonitor(monitor);
             _poolSize = (_item.Size.Width, _item.Size.Height);
             _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-                winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
+                _winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
         }
         _framePool.FrameArrived += (pool, _) => OnFrameArrived(pool);
         _session = _framePool.CreateCaptureSession(_item);
@@ -225,10 +227,9 @@ public sealed class ScreenCaster : ICaster
         {
             // The display changed resolution: let the pool follow.
             _poolSize = size;
-            pool.Recreate(CaptureInterop.WinRtDeviceOf(_device), DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, frame.ContentSize);
+            pool.Recreate(_winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, frame.ContentSize);
         }
-        var texturePointer = CaptureInterop.Texture(frame.Surface);
-        using var texture = new ID3D11Texture2D(texturePointer);
+        using var texture = new ID3D11Texture2D(CaptureInterop.Texture(frame));
         lock (_frameLock)
         {
             if (_stop.IsCancellationRequested) return;
@@ -657,6 +658,10 @@ public sealed class ScreenCaster : ICaster
         _staging?.Dispose();
         _videoContext?.Dispose();
         _videoDevice?.Dispose();
+        _winRtDevice.Dispose();
+        // Direct3D puts off taking its resources apart until the next work, which does not come any more.
+        _context.ClearState();
+        _context.Flush();
         _context.Dispose();
         _device.Dispose();
     }
