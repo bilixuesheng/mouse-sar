@@ -12,7 +12,7 @@ public interface ITransferPort
     /// <summary>This 手机端 has disconnected.</summary>
     void Gone(int deviceId);
 
-    /// <summary>Carries one file over a connection of its own, whose first frame was <paramref name="request"/>. Blocks until done.</summary>
+    /// <summary>Carries one file, or what is in a folder, over a connection of its own, whose first frame was <paramref name="request"/>. Blocks until done.</summary>
     /// <param name="drop">Closes the connection from any thread.</param>
     void Serve(ConnectedDevice from, Message request, Stream stream, Action drop);
 

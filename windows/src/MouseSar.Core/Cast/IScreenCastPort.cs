@@ -79,7 +79,11 @@ public interface ICaster : IDisposable
     event Action<int, int>? Resized;
 
     /// <summary>Begins. <paramref name="output"/> gets each access unit, whether it is a keyframe, and its time (µs), on one thread.</summary>
-    void Start(Action<byte[], bool, long> output);
+    /// <param name="ready">
+    /// Asked before each picture: while it says no, the network or the 手机端 is behind, and the caster waits to encode the
+    /// newest picture once it says yes.
+    /// </param>
+    void Start(Action<byte[], bool, long> output, Func<bool> ready);
 
     void SetBitrate(int kbps);
 

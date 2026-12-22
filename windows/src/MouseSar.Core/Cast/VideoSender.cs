@@ -5,8 +5,9 @@ using MouseSar.Core.Protocol;
 namespace MouseSar.Core.Cast;
 
 /// <summary>
-/// One video connection: runs an <see cref="ICaster"/>, queues its frames for a writer thread, and lets a
-/// <see cref="CastRateController"/> drop frames and steer bitrate and resolution as the network allows.
+/// One video connection: runs an <see cref="ICaster"/>, queues its frames for a writer thread, holds it back
+/// while the 手机端 is behind (<see cref="PictureFlow"/>), and lets a <see cref="CastRateController"/> steer bitrate and
+/// resolution as the network allows.
 /// <para>
 /// Graphics drivers fail in many ways: with an error, by never producing a picture, or with one the 手机端 cannot show.
 /// Whichever it is, the cast restarts once in the compatible way, which needs no driver; only when that fails too does
@@ -22,6 +23,7 @@ public sealed class VideoSender : IDisposable
     private readonly ICastSource _source;
     private readonly TimeSpan _patience;
     private readonly BlockingCollection<VideoPacket> _queue = new();
+    private readonly PictureFlow _flow = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Thread _writer;
     private readonly Timer _watchdog;
@@ -86,6 +88,12 @@ public sealed class VideoSender : IDisposable
         lock (_lock) _caster?.RequestKeyframe();
     }
 
+    /// <summary>The 手机端 will report every picture it takes.</summary>
+    public void WillReport() => _flow.WillReport();
+
+    /// <summary>The 手机端 has taken another picture (or let it go): one report for each, in order.</summary>
+    public void PictureTaken() => _flow.Taken(_clock.Elapsed);
+
     /// <summary>Restarts in the compatible way, unless it already runs that way.</summary>
     public void UseCompatible(string why, Exception? exception)
     {
@@ -123,7 +131,7 @@ public sealed class VideoSender : IDisposable
                 caster.Resized += (w, h) => ThreadPool.QueueUserWorkItem(_ => OnResized(generation, w, h));
                 _caster = caster;
                 var parameterSets = new H264ParameterSets();
-                caster.Start((data, keyframe, pts) => OnEncoded(generation, caster, parameterSets, data, keyframe, pts));
+                caster.Start((data, keyframe, pts) => OnEncoded(generation, caster, parameterSets, data, keyframe, pts), Ready);
                 Report?.Invoke($"投屏开始：{_target.Name} {_target.Width}×{_target.Height} → {width}×{height}，{fps} fps，{_rate.BitrateKbps} kbps，{caster.Description}", null);
             }
             catch (Exception e) // whatever the graphics stack throws; there is another way to try
@@ -195,10 +203,11 @@ public sealed class VideoSender : IDisposable
             }
             _pictureCame = true;
         }
-        var decision = _rate.OnFrame(keyframe, _queue.Count, _clock.Elapsed);
+        var now = _clock.Elapsed;
+        _flow.Sent(data.Length, now);
+        Enqueue(new VideoFrame(keyframe, ptsMicros, data));
+        var decision = _rate.OnPicture(_flow.WasBehind(), _flow.ThroughputKbps(now), now);
         if (decision.BitrateKbps is { } kbps) caster.SetBitrate(kbps);
-        if (decision.RequestKeyframe) caster.RequestKeyframe();
-        if (decision.Send) Enqueue(new VideoFrame(keyframe, ptsMicros, data));
         if (decision.MaxHeight is { } height)
         {
             // Not on the encoder thread: restarting disposes the caster, which waits for this thread.
@@ -208,6 +217,8 @@ public sealed class VideoSender : IDisposable
             });
         }
     }
+
+    private bool Ready() => _ended || _flow.Ready(_queue.Count, _clock.Elapsed);
 
     private void Enqueue(VideoPacket packet)
     {

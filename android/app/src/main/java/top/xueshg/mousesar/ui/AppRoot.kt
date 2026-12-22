@@ -78,6 +78,7 @@ import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.settings.TouchpadSettings
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.shell.visibleTabs
+import top.xueshg.mousesar.transfer.BrowsePage
 import top.xueshg.mousesar.transfer.SendPage
 import top.xueshg.mousesar.ui.liquid.liquidBarThickness
 
@@ -182,7 +183,12 @@ fun AppRoot(
                             SubPage.Connection -> ConnectionSettings(back)
                             SubPage.Appearance -> AppearanceSettings(back)
                             SubPage.About -> AboutPage(back)
-                            SubPage.Send -> SendPage(onPopup = { under = SubPage.Send; subPage = SubPage.Popup }, back)
+                            SubPage.Send -> SendPage(
+                                onPopup = { under = SubPage.Send; subPage = SubPage.Popup },
+                                onBrowse = { under = SubPage.Send; subPage = SubPage.Browse },
+                                back,
+                            )
+                            SubPage.Browse -> BrowsePage(back)
                             SubPage.Popup -> PopupComposePage(onSend = { ConnectionManager.send(listOf(it)) }, back)
                             SubPage.Pair -> PairPage(pairTarget, back)
                         }

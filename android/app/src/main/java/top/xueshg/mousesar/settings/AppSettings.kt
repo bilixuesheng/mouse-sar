@@ -63,6 +63,9 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var heldPc by prefs.string("held_pc", "")
     var askedForNotifications by prefs.boolean("asked_for_notifications", false)
 
+    /** 浏览磁盘: how a folder is sorted (a PcOrder's name). */
+    var browseOrder by prefs.string("browse_order", "Name")
+
     /** 光标模式: true for 独立光标, false for 接管光标. Each 手机端 chooses its own. */
     var independentCursor by prefs.boolean("independent_cursor", false)
 

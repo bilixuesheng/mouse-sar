@@ -59,6 +59,9 @@ public static class ProtocolCodec
     private const byte TypeWindowCastStarted = 0x93;
     private const byte TypeWindowState = 0x94;
     private const byte TypeSetWindowInFront = 0x95;
+    private const byte TypeListFolder = 0xA0;
+    private const byte TypeFolderEntries = 0xA1;
+    private const byte TypeFetchPath = 0xA2;
 
     /// <summary>Every type above: one of these that does not decode is malformed, any other is from a newer version.</summary>
     private static readonly HashSet<byte> KnownTypes =
@@ -70,7 +73,7 @@ public static class ProtocolCodec
         TypeCursorPosition, TypeClipboardText,
         TypeRequestClipboard, TypeSetClipboardSync, TypeFileOffer, TypeSendFile, TypeFetchFile, TypeFileAccepted, TypeFileRefused,
         TypeFileDone, TypeRequestWindows, TypeWindowList, TypeStartWindowCast, TypeWindowCastStarted, TypeWindowState,
-        TypeSetWindowInFront,
+        TypeSetWindowInFront, TypeListFolder, TypeFolderEntries, TypeFetchPath,
     ];
     private const int MaxTouchContacts = 10;
     private const byte WelcomeFlagPaired = 0x01;
@@ -123,7 +126,7 @@ public static class ProtocolCodec
             RequestClipboard => [TypeRequestClipboard],
             SetClipboardSync s => [TypeSetClipboardSync, s.On ? (byte)1 : (byte)0],
             FileOffer f => [TypeFileOffer, .. Int32(f.Id), .. Int64(f.Size), .. Utf8WithLength(f.Name)],
-            SendFile f => [TypeSendFile, .. Int64(f.Size), .. Utf8WithLength(f.Name)],
+            SendFile f => [TypeSendFile, .. Int64(f.Size), .. Utf8WithLength(f.Name), .. f.Folder.Length == 0 ? (byte[])[] : Utf8WithLength(f.Folder)],
             FetchFile f => [TypeFetchFile, .. Int32(f.Id)],
             FileAccepted => [TypeFileAccepted],
             FileRefused f => [TypeFileRefused, .. StrictUtf8.GetBytes(f.Reason)],
@@ -136,6 +139,9 @@ public static class ProtocolCodec
             WindowCastStarted c => [TypeWindowCastStarted, .. UInt32(c.WindowId), .. UInt16(c.Width), .. UInt16(c.Height), .. Utf8WithLength(c.Title)],
             WindowState s => [TypeWindowState, (byte)s.State],
             SetWindowInFront f => [TypeSetWindowInFront, f.On ? (byte)1 : (byte)0],
+            ListFolder l => [TypeListFolder, .. StrictUtf8.GetBytes(l.Path)],
+            FolderEntries f => [TypeFolderEntries, f.Last ? (byte)1 : (byte)0, .. UInt16(f.Entries.Count), .. f.Entries.SelectMany(EncodeEntry)],
+            FetchPath f => [TypeFetchPath, .. StrictUtf8.GetBytes(f.Path)],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
@@ -217,7 +223,7 @@ public static class ProtocolCodec
             TypeSetClipboardSync when payload.Length == 1 && payload[0] <= 1 => new SetClipboardSync(payload[0] == 1),
             TypeFileOffer when payload.Length >= 12 && BinaryPrimitives.ReadInt32BigEndian(payload) >= 0 => new FileOffer(
                 BinaryPrimitives.ReadInt32BigEndian(payload), FileSize(payload[4..]), OnlyText(payload[12..])),
-            TypeSendFile when payload.Length >= 8 => new SendFile(FileSize(payload), OnlyText(payload[8..])),
+            TypeSendFile when payload.Length >= 8 => DecodeSendFile(payload),
             TypeFetchFile when payload.Length == 4 => new FetchFile(BinaryPrimitives.ReadInt32BigEndian(payload)),
             TypeFileAccepted when payload.IsEmpty => new FileAccepted(),
             TypeFileRefused => new FileRefused(Utf8(payload)),
@@ -232,6 +238,9 @@ public static class ProtocolCodec
                 BinaryPrimitives.ReadUInt16BigEndian(payload[6..]), OnlyText(payload[8..])),
             TypeWindowState when payload.Length == 1 && Enum.IsDefined((WindowCondition)payload[0]) => new WindowState((WindowCondition)payload[0]),
             TypeSetWindowInFront when payload.Length == 1 && payload[0] <= 1 => new SetWindowInFront(payload[0] == 1),
+            TypeListFolder => new ListFolder(Utf8(payload)),
+            TypeFolderEntries => DecodeFolderEntries(payload),
+            TypeFetchPath when !payload.IsEmpty => new FetchPath(Utf8(payload)),
             _ when KnownTypes.Contains(body[0]) => throw new ProtocolException($"Malformed message of type 0x{body[0]:X2}"),
             _ => new UnknownMessage(body[0]),
         };
@@ -297,6 +306,36 @@ public static class ProtocolCodec
         }
         if (!rest.IsEmpty) throw new ProtocolException("Malformed window list");
         return new WindowList(windows);
+    }
+
+    private static SendFile DecodeSendFile(ReadOnlySpan<byte> payload)
+    {
+        var rest = payload[8..];
+        var name = ReadUtf8WithLength(ref rest);
+        return new SendFile(FileSize(payload), name, rest.IsEmpty ? "" : OnlyText(rest));
+    }
+
+    /// <summary>How many bytes of a frame this takes.</summary>
+    public static int SizeOf(PcEntry entry) => 21 + Encoding.UTF8.GetByteCount(entry.Name) + Encoding.UTF8.GetByteCount(entry.Path);
+
+    private static byte[] EncodeEntry(PcEntry e) =>
+        [(byte)e.Kind, .. Int64(e.Size), .. Int64(e.Time), .. Utf8WithLength(e.Name), .. Utf8WithLength(e.Path)];
+
+    private static FolderEntries DecodeFolderEntries(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 3 || payload[0] > 1) throw new ProtocolException("Malformed folder entries");
+        var count = BinaryPrimitives.ReadUInt16BigEndian(payload[1..]);
+        var rest = payload[3..];
+        var entries = new List<PcEntry>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (rest.Length < 17 || !Enum.IsDefined((PcEntryKind)rest[0])) throw new ProtocolException("Malformed folder entries");
+            var (kind, size, time) = ((PcEntryKind)rest[0], BinaryPrimitives.ReadInt64BigEndian(rest[1..]), BinaryPrimitives.ReadInt64BigEndian(rest[9..]));
+            rest = rest[17..];
+            entries.Add(new PcEntry(kind, ReadUtf8WithLength(ref rest), size, time, ReadUtf8WithLength(ref rest)));
+        }
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed folder entries");
+        return new FolderEntries(payload[0] == 1, entries);
     }
 
     private static TouchFrame DecodeTouchFrame(ReadOnlySpan<byte> payload)

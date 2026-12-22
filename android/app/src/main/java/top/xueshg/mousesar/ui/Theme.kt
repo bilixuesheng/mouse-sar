@@ -3,6 +3,7 @@ package top.xueshg.mousesar.ui
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
@@ -10,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import top.xueshg.mousesar.settings.AppSettings
@@ -30,7 +32,10 @@ fun MouseSarTheme(dark: Boolean = isDark(AppSettings.get(LocalContext.current)),
         dark -> darkColorScheme(primary = Color(0xFFB8C3FF), secondary = Color(0xFFC6BFFF), tertiary = Color(0xFF8FD3FF))
         else -> lightColorScheme(primary = Brand, secondary = Color(0xFF6D4FD9), tertiary = Color(0xFF0E7CB5))
     }
-    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
+    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
+        // Without it, texts that name no colour are black, in the dark too.
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
+    }
 }
 
 /** Whether the app is dark now: as chosen in 外观, or with the system. */

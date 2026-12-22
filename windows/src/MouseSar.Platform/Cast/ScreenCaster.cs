@@ -18,7 +18,8 @@ namespace MouseSar.Platform.Cast;
 /// each frame to NV12 on the GPU with the D3D11 video processor, and encodes it to H.264. The compatible way does the
 /// conversion on the CPU and encodes with Microsoft's software encoder instead. The screen only yields a frame when it
 /// changes; while it does not, the last one is sent again now and then, or it would wait inside encoders and decoders
-/// that release a frame only when another follows. When the encoder falls behind, it gets the newest frame.
+/// that release a frame only when another follows. When the encoder, the network or the 手机端 falls behind, the next
+/// frame encoded is the newest one.
 ///
 /// A window is captured whatever covers it, but by itself: <see cref="WindowExtras"/> draws its menus and the 独立光标 on.
 /// </summary>
@@ -28,6 +29,15 @@ public sealed class ScreenCaster : ICaster
     private const int RingSize = 6;
 
     private static readonly TimeSpan RepeatAfter = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// The first repeats come at once: a decoder may hold a picture back until one or two more follow, and what the user
+    /// waits for (a letter typed, a menu opened) is often a single change.
+    /// </summary>
+    private const int QuickRepeats = 2;
+
+    /// <summary>How often to look whether the 手机端 has caught up.</summary>
+    private static readonly TimeSpan CatchUpCheck = TimeSpan.FromMilliseconds(2);
 
     /// <summary>How long a window must keep a new size before the picture follows: it changes all the time while being resized.</summary>
     private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(300);
@@ -46,6 +56,7 @@ public sealed class ScreenCaster : ICaster
     private readonly int _width;
     private readonly int _height;
     private readonly TimeSpan _minGap;
+    private readonly TimeSpan _quickRepeat;
     private readonly ID3D11Texture2D[] _ring = new ID3D11Texture2D[RingSize];
     private readonly ID3D11VideoProcessorOutputView?[] _ringViews = new ID3D11VideoProcessorOutputView?[RingSize];
     private ID3D11Texture2D? _copy;
@@ -54,6 +65,8 @@ public sealed class ScreenCaster : ICaster
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _stop = new();
     private Thread? _encoderThread;
+    private Func<bool> _ready = () => true;
+    private IDisposable? _timing;
     // A plain object, not System.Threading.Lock: frames are handed over with Monitor.Wait/PulseAll, which need the
     // Monitor that `lock` only takes on ordinary objects.
     private readonly object _frameLock = new();
@@ -63,7 +76,9 @@ public sealed class ScreenCaster : ICaster
     private int _nextSlot;
     private int? _pending;
     private int? _lastSent;
-    private TimeSpan _lastSentAt;
+    private TimeSpan _lastSentAt, _lastNewAt;
+    private int _repeats;
+    private byte[]? _cpuFrame;
     private bool _conversionChecked;
 
     // Only for a window: what goes on top of it, the picture without that, and since when it has had another size.
@@ -95,6 +110,7 @@ public sealed class ScreenCaster : ICaster
         _height = spec.Height;
         // A display faster than this must not eat the bitrate; some slack, so one at exactly this rate loses nothing.
         _minGap = TimeSpan.FromSeconds(0.8 / spec.Fps);
+        _quickRepeat = TimeSpan.FromSeconds(1.2 / spec.Fps); // later than the next change would come
         var (adapter, vendor, card) = PickAdapter(monitor, spec.Compatible);
         using (adapter)
         {
@@ -131,6 +147,9 @@ public sealed class ScreenCaster : ICaster
 
         using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
         {
+            // Ahead of a game that keeps the graphics card busy; without it the picture stutters just then.
+            try { dxgiDevice.SetGPUThreadPriority(7); }
+            catch (SharpGen.Runtime.SharpGenException) { /* then at the usual one */ }
             var winRtDevice = CaptureInterop.WinRtDevice(dxgiDevice.NativePointer);
             _item = window != 0 ? CaptureInterop.ItemForWindow(window) : CaptureInterop.ItemForMonitor(monitor);
             _poolSize = (_item.Size.Width, _item.Size.Height);
@@ -145,8 +164,10 @@ public sealed class ScreenCaster : ICaster
 
     public string Description { get; }
 
-    public void Start(Action<byte[], bool, long> output)
+    public void Start(Action<byte[], bool, long> output, Func<bool> ready)
     {
+        _ready = ready;
+        _timing = PreciseTiming.Hold();
         _encoderThread = new Thread(() =>
         {
             try { _encoder.Run(NextFrame, (data, key, time) => output(data, key, time / 10), _stop.Token); }
@@ -575,8 +596,8 @@ public sealed class ScreenCaster : ICaster
     }
 
     /// <summary>
-    /// Blocks until there is a frame to encode: a new one, or the last one again when the screen has not changed for
-    /// <see cref="RepeatAfter"/>. Null when stopping.
+    /// Blocks until there is a frame to encode and it is not too soon for it: a new one, or the last one again when the
+    /// screen has not changed for a while. Null when stopping.
     /// </summary>
     private EncoderInput? NextFrame()
     {
@@ -585,19 +606,28 @@ public sealed class ScreenCaster : ICaster
             while (true)
             {
                 if (_stop.IsCancellationRequested) return null;
-                var since = _clock.Elapsed - _lastSentAt;
-                if (_pending is not null && (_lastSent is null || since >= _minGap)) break;
-                if (_pending is null && _lastSent is not null && since >= RepeatAfter) break;
-                var wait = _lastSent is null ? RepeatAfter : (_pending is null ? RepeatAfter : _minGap) - since;
+                // Something new never has to wait because of a repeat.
+                var due = _pending is not null ? _lastNewAt + _minGap : _lastSentAt + (_repeats < QuickRepeats ? _quickRepeat : RepeatAfter);
+                var wait = _lastSent is not null ? due - _clock.Elapsed : _pending is not null ? TimeSpan.Zero : RepeatAfter;
+                if (wait <= TimeSpan.Zero)
+                {
+                    if (_ready()) break;
+                    wait = CatchUpCheck;
+                }
                 System.Threading.Monitor.Wait(_frameLock, Math.Clamp((int)Math.Ceiling(wait.TotalMilliseconds), 1, 100));
             }
             var slot = _pending ?? _lastSent!.Value;
+            _lastSentAt = _clock.Elapsed;
+            if (_pending is null) _repeats++;
+            else (_repeats, _lastNewAt) = (0, _lastSentAt);
             _pending = null;
             _lastSent = slot;
-            _lastSentAt = _clock.Elapsed;
-            return _videoDevice is null
-                ? new EncoderInput(null, (byte[])_cpuRing[slot].Clone(), _lastSentAt.Ticks)
-                : new EncoderInput(_ring[slot], null, _lastSentAt.Ticks);
+            if (_videoDevice is not null) return new EncoderInput(_ring[slot], null, _lastSentAt.Ticks);
+            // A copy, as the slot may get a new picture meanwhile; always the same one, as the encoder is done with it
+            // before it asks again, and megabytes of garbage for every picture make the app stop to clean up.
+            _cpuFrame ??= new byte[_cpuRing[slot].Length];
+            _cpuRing[slot].CopyTo(_cpuFrame, 0);
+            return new EncoderInput(null, _cpuFrame, _lastSentAt.Ticks);
         }
     }
 
@@ -606,6 +636,7 @@ public sealed class ScreenCaster : ICaster
         _stop.Cancel();
         lock (_frameLock) System.Threading.Monitor.PulseAll(_frameLock);
         _drawing?.Dispose();
+        _timing?.Dispose();
         _session.Dispose();
         _framePool.Dispose();
         _encoderThread?.Join(TimeSpan.FromSeconds(2));

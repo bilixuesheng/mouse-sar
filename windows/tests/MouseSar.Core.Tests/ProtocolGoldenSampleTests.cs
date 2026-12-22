@@ -111,7 +111,7 @@ public class ProtocolGoldenSampleTests
             "RequestClipboard" => new RequestClipboard(),
             "SetClipboardSync" => new SetClipboardSync(bool.Parse(fields["on"])),
             "FileOffer" => new FileOffer(int.Parse(fields["id"]), long.Parse(fields["size"]), fields["name"]),
-            "SendFile" => new SendFile(long.Parse(fields["size"]), fields["name"]),
+            "SendFile" => new SendFile(long.Parse(fields["size"]), fields["name"], fields.GetValueOrDefault("folder", "")),
             "FetchFile" => new FetchFile(int.Parse(fields["id"])),
             "FileAccepted" => new FileAccepted(),
             "FileRefused" => new FileRefused(fields["reason"]),
@@ -128,6 +128,13 @@ public class ProtocolGoldenSampleTests
             "WindowCastStarted" => new WindowCastStarted(uint.Parse(fields["windowId"]), int.Parse(fields["width"]), int.Parse(fields["height"]), fields["title"]),
             "WindowState" => new WindowState(Enum.Parse<WindowCondition>(fields["state"])),
             "SetWindowInFront" => new SetWindowInFront(bool.Parse(fields["on"])),
+            "ListFolder" => new ListFolder(fields["path"]),
+            "FolderEntries" => new FolderEntries(bool.Parse(fields["last"]), fields["entries"].Length == 0 ? [] : fields["entries"].Split(';').Select(e =>
+            {
+                var p = e.Split(',');
+                return new PcEntry(Enum.Parse<PcEntryKind>(p[0]), p[3], long.Parse(p[1]), long.Parse(p[2]), p[4]);
+            }).ToList()),
+            "FetchPath" => new FetchPath(fields["path"]),
             _ => throw new ArgumentException($"Unknown message in golden sample: {text}"),
         };
     }

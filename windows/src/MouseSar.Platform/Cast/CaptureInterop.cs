@@ -125,6 +125,8 @@ internal static class CodecApi
 
     public const uint RateControlCbr = 0;
 
+    public static bool Supports(this ICodecAPI codec, Guid api) => codec.IsSupported(ref api) == 0;
+
     /// <summary>Sets a value; encoders that do not support it are left alone (returns false).</summary>
     public static bool TrySet(this ICodecAPI codec, Guid api, object value)
     {

@@ -15,6 +15,8 @@ import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -31,6 +33,7 @@ import top.xueshg.mousesar.connection.PcConnection
 import top.xueshg.mousesar.connection.problemOf
 import top.xueshg.mousesar.core.protocol.ClipboardText
 import top.xueshg.mousesar.core.protocol.FetchFile
+import top.xueshg.mousesar.core.protocol.FetchPath
 import top.xueshg.mousesar.core.protocol.FileAccepted
 import top.xueshg.mousesar.core.protocol.FileDone
 import top.xueshg.mousesar.core.protocol.FileOffer
@@ -62,6 +65,8 @@ data class Transfer(
     val moved: Long = 0,
     val uri: Uri? = null,
     val problem: String? = null,
+    /** 浏览磁盘: the folder of the 电脑端 it goes to; of a file that comes in, where it is there. Else empty. */
+    val place: String = "",
 )
 
 /**
@@ -192,19 +197,33 @@ object Transfers {
         pending.getAndUpdate { null }?.let { (uris, text) -> share(context, uris, text) }
     }
 
-    fun sendFiles(context: Context, uris: List<Uri>) {
-        val pc = (ConnectionManager.state.value as? ConnectionManager.State.Connected)?.pc
-        if (pc == null) {
-            _notices.tryEmit("还没有连上电脑")
-            return
+    private fun connectedPc(): PairedPc? =
+        (ConnectionManager.state.value as? ConnectionManager.State.Connected)?.pc.also { if (it == null) _notices.tryEmit("还没有连上电脑") }
+
+    /** 浏览磁盘: fetches files of the 电脑端 by their paths. */
+    fun download(context: Context, files: List<PcFile>) {
+        val pc = connectedPc() ?: return
+        val app = context.applicationContext
+        scope.launch {
+            val done = files.map { it to add(pc, it.name, it.size, incoming = true, uri = null, place = it.path) }
+                .map { (file, id) -> async { receive(app, pc, id, file.name, FetchPath(file.path)) } }
+                .awaitAll().filterNotNull()
+            // One notification for each would bury the others.
+            if (done.size == 1) announce(app, done[0])
+            else if (done.isNotEmpty()) _notices.tryEmit("${done.size} 个文件已存到“${PhoneFiles.PLACE}”")
         }
+    }
+
+    /** @param folder 浏览磁盘: the folder of the 电脑端 they go to instead of where received files go. */
+    fun sendFiles(context: Context, uris: List<Uri>, folder: String = "") {
+        val pc = connectedPc() ?: return
         val app = context.applicationContext
         scope.launch {
             // Listed all at once, so the user sees what is still to come.
             uris.map { uri ->
                 val file = PhoneFiles.describe(app, uri)
-                file to add(pc, file.name, file.size, incoming = false, uri)
-            }.forEach { (file, id) -> launch { send(app, pc, file, id) } }
+                file to add(pc, file.name, file.size, incoming = false, uri, folder)
+            }.forEach { (file, id) -> launch { send(app, pc, file, id, folder) } }
         }
     }
 
@@ -215,10 +234,13 @@ object Transfers {
 
     fun clearFinished() = _list.update { list -> list.filter { it.state == TransferState.Waiting || it.state == TransferState.Running } }
 
-    /** Sends a failed one again (the 电脑端 has to offer its own again). */
+    /** Whether a failed one can be moved again: what the 电脑端 offered, it has to offer again. */
+    fun canRetry(transfer: Transfer) = !transfer.incoming || transfer.place.isNotEmpty()
+
     fun retry(context: Context, transfer: Transfer) {
         _list.update { list -> list.filter { it.id != transfer.id } }
-        transfer.uri?.let { sendFiles(context, listOf(it)) }
+        if (transfer.incoming) download(context, listOf(PcFile(transfer.place, transfer.name, transfer.size)))
+        else transfer.uri?.let { sendFiles(context, listOf(it), transfer.place) }
     }
 
     fun open(context: Context, transfer: Transfer) {
@@ -230,7 +252,7 @@ object Transfers {
         }
     }
 
-    private suspend fun send(context: Context, pc: PairedPc, file: PickedFile, id: Int) = move(id, pc) { socket, input ->
+    private suspend fun send(context: Context, pc: PairedPc, file: PickedFile, id: Int, folder: String) = move(id, pc) { socket, input ->
         val contents = try {
             context.contentResolver.openInputStream(file.uri)
         } catch (e: SecurityException) {
@@ -238,7 +260,7 @@ object Transfers {
         } ?: throw IOException("打不开这个文件")
         contents.use {
             val output = socket.outputStream
-            output.write(ProtocolCodec.encode(SendFile(file.size, file.name)))
+            output.write(ProtocolCodec.encode(SendFile(file.size, file.name, folder)))
             input.expect<FileAccepted>()
             try {
                 val sent = FileChunks.send(it, output, progress(id))
@@ -254,16 +276,19 @@ object Transfers {
 
     private fun fetch(context: Context, pc: PairedPc, offer: FileOffer) {
         val id = add(pc, offer.name, offer.size, incoming = true, uri = null)
-        scope.launch {
-            move(id, pc) { socket, input ->
-                socket.outputStream.write(ProtocolCodec.encode(FetchFile(offer.id)))
-                input.expect<FileAccepted>()
-                val uri = PhoneFiles.receive(context, offer.name) { FileChunks.receive(input, it, progress(id)) }
-                socket.outputStream.write(ProtocolCodec.encode(FileDone))
-                uri
-            }
-            _list.value.firstOrNull { it.id == id && it.state == TransferState.Done }?.let { announce(context, it) }
+        scope.launch { receive(context, pc, id, offer.name, FetchFile(offer.id))?.let { announce(context, it) } }
+    }
+
+    /** Fetches the file that [request] asks for; null when it did not arrive. */
+    private suspend fun receive(context: Context, pc: PairedPc, id: Int, name: String, request: Message): Transfer? {
+        move(id, pc) { socket, input ->
+            socket.outputStream.write(ProtocolCodec.encode(request))
+            input.expect<FileAccepted>()
+            val uri = PhoneFiles.receive(context, name) { FileChunks.receive(input, it, progress(id)) }
+            socket.outputStream.write(ProtocolCodec.encode(FileDone))
+            uri
         }
+        return _list.value.firstOrNull { it.id == id && it.state == TransferState.Done }
     }
 
     /** One file on a connection of its own; [work] returns where the file is on this phone. */
@@ -304,9 +329,9 @@ object Transfers {
     /** Why the 电脑端 stopped taking the file, if it still managed to say so. */
     private fun InputStream.refusal(): String? = runCatching { (ProtocolCodec.readFrame(this) as? FileRefused)?.reason }.getOrNull()
 
-    private fun add(pc: PairedPc, name: String, size: Long, incoming: Boolean, uri: Uri?): Int {
+    private fun add(pc: PairedPc, name: String, size: Long, incoming: Boolean, uri: Uri?, place: String = ""): Int {
         val id = synchronized(this) { ++nextId }
-        _list.update { listOf(Transfer(id, pc, name, size, incoming, TransferState.Waiting, uri = uri)) + it }
+        _list.update { listOf(Transfer(id, pc, name, size, incoming, TransferState.Waiting, uri = uri, place = place)) + it }
         return id
     }
 

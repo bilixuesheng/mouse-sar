@@ -6,8 +6,8 @@ namespace MouseSar.Core.Cast;
 /// </summary>
 public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposable
 {
-    /// <summary>What a 手机端 may send on its video connection, one byte each. Older ones send nothing.</summary>
-    public const byte WantKeyframe = 1, WantCompatible = 2;
+    /// <summary>What a 手机端 may send on its video connection, one byte each. Older ones do not send all of them.</summary>
+    public const byte WantKeyframe = 1, WantCompatible = 2, PictureTaken = 3, WillReport = 4;
 
     private readonly Lock _lock = new();
     private readonly Dictionary<int, (CastTarget Target, CastSettings Settings)> _requests = [];
@@ -71,7 +71,9 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
             {
                 foreach (var wish in buffer.AsSpan(0, read))
                 {
-                    if (wish == WantKeyframe) sender.RequestKeyframe();
+                    if (wish == PictureTaken) sender.PictureTaken();
+                    else if (wish == WillReport) sender.WillReport();
+                    else if (wish == WantKeyframe) sender.RequestKeyframe();
                     else if (wish == WantCompatible) sender.UseCompatible("手机端显示不出画面", null);
                 }
             }

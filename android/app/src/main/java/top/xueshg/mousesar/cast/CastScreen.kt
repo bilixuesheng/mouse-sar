@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.Surface as VideoSurface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -88,6 +89,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import top.xueshg.mousesar.TouchpadArea
 import top.xueshg.mousesar.connection.ConnectionManager
+import top.xueshg.mousesar.connection.LowLatencyWifi
 import top.xueshg.mousesar.core.cast.PictureTransform
 import top.xueshg.mousesar.core.protocol.CastStarted
 import top.xueshg.mousesar.core.protocol.CastStopped
@@ -261,6 +263,8 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
             }
         }
     }
+    LowLatencyWifi()
+    FastestRefresh()
     BackHandler(full) { onFull(false) }
     BackHandler(keyboard) { keyboard = false }
 
@@ -549,6 +553,25 @@ private class CastPlayer(private val scope: CoroutineScope) {
     private fun stopStream() {
         stream?.close()
         stream = null
+    }
+}
+
+/**
+ * While this is on screen, the screen refreshes as often as it can: phones slow down when nobody touches them, and each
+ * picture then waits longer to be shown.
+ */
+@Composable
+private fun FastestRefresh() {
+    val window = LocalActivity.current?.window ?: return
+    val view = LocalView.current
+    DisposableEffect(window) {
+        fun prefer(rate: Float) { window.attributes = window.attributes.apply { preferredRefreshRate = rate } }
+        view.display?.let { display ->
+            val mode = display.mode
+            val sameSize = display.supportedModes.filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
+            prefer(sameSize.maxOfOrNull { it.refreshRate } ?: 0f)
+        }
+        onDispose { prefer(0f) }
     }
 }
 

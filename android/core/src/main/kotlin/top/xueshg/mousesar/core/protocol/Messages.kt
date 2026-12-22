@@ -116,8 +116,11 @@ data class SetClipboardSync(val on: Boolean) : Message
 /** The 电脑端 has a file for this phone; fetch it with [FetchFile] on a connection of its own. */
 data class FileOffer(val id: Int, val size: Long, val name: String) : Message
 
-/** First frame of a file connection, phone to PC: this file follows. [size] is -1 when not known. */
-data class SendFile(val size: Long, val name: String) : Message
+/**
+ * First frame of a file connection, phone to PC: this file follows. [size] is -1 when not known. 浏览磁盘: it goes to
+ * [folder]; empty means where received files go.
+ */
+data class SendFile(val size: Long, val name: String, val folder: String = "") : Message
 
 /** First frame of a file connection: give me the file of that [FileOffer]. */
 data class FetchFile(val id: Int) : Message
@@ -128,6 +131,23 @@ data class FileRefused(val reason: String) : Message
 
 /** The file arrived whole and is stored. */
 data object FileDone : Message
+
+/** 浏览磁盘, first frame on a connection of its own: what is in this folder? Empty asks for the drives and usual folders. */
+data class ListFolder(val path: String) : Message
+
+enum class PcEntryKind { File, Folder, Drive, Place }
+
+/**
+ * Something in a folder of the 电脑端, or among its drives. [size] is a file's, or what is free on a drive; [time] is when
+ * it was changed, in Unix seconds. Only drives and places (usual folders, such as 桌面) carry their [path].
+ */
+data class PcEntry(val kind: PcEntryKind, val name: String, val size: Long = 0, val time: Long = 0, val path: String = "")
+
+/** Part of the answer to [ListFolder], in no particular order. */
+data class FolderEntries(val last: Boolean, val entries: List<PcEntry>) : Message
+
+/** 浏览磁盘, first frame of a file connection: give me this file. Goes on as after [FetchFile]. */
+data class FetchPath(val path: String) : Message
 
 /** 单独控制窗口: asks for the [WindowList]. */
 data object RequestWindows : Message

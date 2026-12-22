@@ -61,7 +61,16 @@ public sealed partial class MainWindow : Window
         AppIcon.Apply(AppWindow);
         _cast = new CastManager(new ScreenCastSource(() => _session!.CursorFrame()));
         _windows = new WindowPort(_clipboard);
-        _transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"));
+        _transfers = new TransferCenter(_clipboard, Path.Combine(DownloadsFolder.Path, "Mouse SAR"), Path.Combine(Path.GetTempPath(), "MouseSar"),
+            new PcFolders(
+            [
+                ("桌面", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
+                ("下载", DownloadsFolder.Path),
+                ("文档", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
+                ("图片", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
+                ("视频", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
+                ("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)),
+            ])) { BrowsingAllowed = _settings.BrowseFolders };
         _session = new SessionCore(new Win32DesktopPort(DispatcherQueue), new SessionOptions
         {
             PcName = Environment.MachineName,
@@ -86,6 +95,7 @@ public sealed partial class MainWindow : Window
         PopupsSwitch.IsOn = _settings.ReceivePopups;
         PreviewSwitch.IsOn = _settings.WindowPreview;
         BackgroundClicksSwitch.IsOn = _settings.BackgroundClicks;
+        BrowseSwitch.IsOn = _settings.BrowseFolders;
 
         AddressText.Text = $"本机 IP：{string.Join("、", LocalIPv4Addresses())} · 端口 {_settings.Port}";
         PortBox.Value = _settings.Port;
@@ -234,6 +244,14 @@ public sealed partial class MainWindow : Window
         if (BackgroundClicksSwitch.IsOn == _settings.BackgroundClicks) return; // initial load, not a user change
         _session.BackgroundClicks = BackgroundClicksSwitch.IsOn;
         _settings = _settings with { BackgroundClicks = BackgroundClicksSwitch.IsOn };
+        _settings.Save(SettingsPath);
+    }
+
+    private void OnBrowseToggled(object sender, RoutedEventArgs e)
+    {
+        if (BrowseSwitch.IsOn == _settings.BrowseFolders) return; // initial load, not a user change
+        _transfers.BrowsingAllowed = BrowseSwitch.IsOn;
+        _settings = _settings with { BrowseFolders = BrowseSwitch.IsOn };
         _settings.Save(SettingsPath);
     }
 

@@ -18,7 +18,8 @@ Directory.CreateDirectory(folder);
 var identity = PcIdentity.LoadOrCreate(Path.Combine(folder, "identity.pfx"));
 using var cast = new CastManager(new FileCastSource(video, size));
 var clipboard = new FileClipboard(Path.Combine(folder, "clipboard.txt"));
-var transfers = new TransferCenter(clipboard, Path.Combine(folder, "received"), Path.Combine(folder, "sent"));
+var transfers = new TransferCenter(clipboard, Path.Combine(folder, "received"), Path.Combine(folder, "sent"),
+    new PcFolders([("桌面", Directory.CreateDirectory(Path.GetFullPath(Path.Combine(folder, "desktop"))).FullName)])) { BrowsingAllowed = true };
 transfers.Received += t => Print($"收到文件：{t.Path}（{t.Size} 字节，来自 {t.DeviceName}）");
 transfers.TextReceived += (d, text) => Print($"{d.Name} 发来剪贴板：{text}");
 var session = new SessionCore(new PrintingDesktop(), new SessionOptions
@@ -167,7 +168,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
         public event Action<Exception>? Failed { add { } remove { } }
         public event Action<int, int>? Resized { add { } remove { } }
 
-        public void Start(Action<byte[], bool, long> output)
+        public void Start(Action<byte[], bool, long> output, Func<bool> ready)
         {
             if (path == "broken" && !spec.Compatible) return;
             var frames = AccessUnits(File.ReadAllBytes(path == "broken" ? Environment.GetEnvironmentVariable("DEVPC_VIDEO")! : path));
@@ -175,6 +176,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
             {
                 for (long n = 0; !_stop.IsCancellationRequested; n++)
                 {
+                    while (!ready() && !_stop.IsCancellationRequested) Thread.Sleep(2);
                     output(frames[(int)(n % frames.Count)], false, n * 1_000_000 / spec.Fps);
                     Thread.Sleep(1000 / spec.Fps);
                 }

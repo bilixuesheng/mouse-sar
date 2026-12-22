@@ -17,13 +17,18 @@ public sealed class TransferTests : IDisposable
 
     public TransferTests()
     {
-        _center = new TransferCenter(_clipboard, Received, Path.Combine(_folder, "sent"));
+        Directory.CreateDirectory(Disk);
+        _center = new TransferCenter(_clipboard, Received, Path.Combine(_folder, "sent"),
+            new PcFolders([("桌面", Disk), ("音乐", Path.Combine(_folder, "nothing here"))])) { BrowsingAllowed = true };
         var store = new InMemoryPairedDeviceStore();
         store.Save([new PairedDevice(Phone, "Pixel", default), new PairedDevice(OtherPhone, "小米", default)]);
         _session = new SessionCore(new RecordingDesktopPort(), new SessionOptions { PairedDeviceStore = store, Transfers = _center });
     }
 
     private string Received => Path.Combine(_folder, "received");
+
+    /// <summary>Stands for a disk of the PC.</summary>
+    private string Disk => Path.Combine(_folder, "disk");
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
@@ -248,6 +253,151 @@ public sealed class TransferTests : IDisposable
         Assert.True(File.Exists(path)); // the user's own file is never touched
     }
 
+    // --- 浏览磁盘 ---
+
+    [Fact]
+    public void Without_a_path_a_phone_gets_the_usual_folders_that_are_there()
+    {
+        Connect();
+
+        Assert.Equal([new PcEntry(PcEntryKind.Place, "桌面", Path: Disk)], List("").Where(e => e.Kind == PcEntryKind.Place));
+    }
+
+    [Fact]
+    public void A_folder_shows_its_files_and_folders_but_nothing_hidden()
+    {
+        Connect();
+        Directory.CreateDirectory(Path.Combine(Disk, "照片"));
+        var file = Path.Combine(Disk, "a.txt");
+        File.WriteAllBytes(file, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(file, DateTime.UnixEpoch.AddSeconds(1_700_000_000));
+        var hidden = Path.Combine(Disk, ".hidden");
+        File.WriteAllText(hidden, "");
+        if (OperatingSystem.IsWindows()) File.SetAttributes(hidden, FileAttributes.Hidden);
+
+        var entries = List(Disk);
+
+        Assert.Equal(2, entries.Count);
+        Assert.Contains(new PcEntry(PcEntryKind.File, "a.txt", 3, 1_700_000_000), entries);
+        Assert.Contains(entries, e => e is { Kind: PcEntryKind.Folder, Name: "照片", Size: 0 });
+    }
+
+    [Fact]
+    public void A_huge_folder_takes_several_frames()
+    {
+        PcEntry[] many = [.. Enumerable.Range(0, 5000).Select(i => new PcEntry(PcEntryKind.File, $"很长很长的文件名 {i}.txt", i))];
+
+        var frames = PcFolders.InFrames(many).ToList();
+
+        Assert.True(frames.Count > 1);
+        Assert.Equal(many, frames.SelectMany(f => f.Entries));
+        Assert.Equal([.. Enumerable.Repeat(false, frames.Count - 1), true], frames.Select(f => f.Last));
+        Assert.All(frames, f => ProtocolCodec.Encode(f)); // each fits in a frame
+        Assert.Equal([new FolderEntries(true, [])], PcFolders.InFrames([]));
+    }
+
+    [Fact]
+    public async Task A_phone_takes_a_file_by_its_path_and_the_pc_shows_it()
+    {
+        Connect();
+        var path = Path.Combine(Disk, "报告.pdf");
+        File.WriteAllBytes(path, [1, 2, 3]);
+
+        var (contents, _) = await Fetch(Phone, new FetchPath(path));
+
+        Assert.Equal([1, 2, 3], contents);
+        var shown = Assert.Single(_center.Transfers);
+        Assert.Equal(("报告.pdf", TransferState.Done, false, path), (shown.Name, shown.State, shown.Incoming, shown.Path));
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task A_file_of_the_clipboard_folder_taken_by_its_path_stays()
+    {
+        Connect();
+        var path = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, "sent")).FullName, "x.png");
+        File.WriteAllBytes(path, [1]);
+
+        await Fetch(Phone, new FetchPath(path));
+
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task A_phone_puts_a_file_into_the_folder_it_has_open_and_never_over_another()
+    {
+        Connect();
+        File.WriteAllBytes(Path.Combine(Disk, "a.txt"), [9]);
+
+        await SendToPc(new SendFile(2, "a.txt", Disk), [1, 2]);
+
+        Assert.Equal([9], File.ReadAllBytes(Path.Combine(Disk, "a.txt")));
+        Assert.Equal([1, 2], File.ReadAllBytes(Path.Combine(Disk, "a (1).txt")));
+        Assert.Equal(2, Directory.GetFileSystemEntries(Disk).Length);
+        Assert.False(Directory.Exists(Received));
+    }
+
+    [Fact]
+    public async Task Nothing_is_shown_taken_or_put_while_the_switch_is_off()
+    {
+        Connect();
+        _center.BrowsingAllowed = false;
+        var path = Path.Combine(Disk, "a.txt");
+        File.WriteAllBytes(path, [1]);
+
+        Assert.Equal(TransferCenter.BrowsingOff, Assert.IsType<FileRefused>(Assert.Single(Ask(new ListFolder("")))).Reason);
+        Assert.Equal(TransferCenter.BrowsingOff, Assert.IsType<FileRefused>(Assert.Single(Ask(new ListFolder(Disk)))).Reason);
+        Assert.IsType<FileRefused>((await Fetch(Phone, new FetchPath(path))).Refusal);
+        Assert.IsType<FileRefused>(Assert.Single(Ask(new SendFile(1, "b.txt", Disk))));
+        Assert.Empty(_center.Transfers);
+        Assert.Equal([path], Directory.GetFileSystemEntries(Disk));
+
+        await SendToPc(new SendFile(1, "b.txt"), [1]); // the ordinary way goes on working
+        Assert.True(File.Exists(Path.Combine(Received, "b.txt")));
+    }
+
+    [Fact]
+    public async Task Turning_the_switch_off_stops_what_is_running()
+    {
+        Connect();
+        var path = Path.Combine(Disk, "big");
+        using (var big = File.Create(path)) big.SetLength(200_000_000);
+        var (phone, pc) = Duplex(full: 1_000_000);
+        var serve = Task.Run(() => _center.Serve(_session.AuthorizeTransfer(Phone)!, new FetchPath(path), pc, pc.Dispose));
+        Assert.IsType<FileAccepted>(ProtocolCodec.ReadFrame(phone));
+
+        _center.BrowsingAllowed = false;
+        await phone.CopyToAsync(Stream.Null).WaitAsync(TimeSpan.FromSeconds(10));
+        await serve.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(TransferState.Failed, Assert.Single(_center.Transfers).State);
+    }
+
+    [Fact]
+    public void What_is_gone_or_no_plain_path_is_refused()
+    {
+        Connect();
+        var gone = Path.Combine(Disk, "gone");
+        string[] odd = [@"\\server\share", "relative", @"\\?\C:\", "//x"];
+
+        Assert.All((Message[])[new ListFolder(gone), new FetchPath(gone), new FetchPath(Disk), new SendFile(1, "a", gone), .. odd.Select(p => new ListFolder(p))],
+            m => Assert.IsType<FileRefused>(Assert.Single(Ask(m))));
+        Assert.Empty(_center.Transfers);
+        Assert.False(Directory.Exists(gone));
+    }
+
+    [Theory]
+    [InlineData(@"C:\", true)]
+    [InlineData(@"d:\电影\a.mp4", true)]
+    [InlineData(@"C:", false)]
+    [InlineData(@"C:a.txt", false)]
+    [InlineData(@"C:\a.txt:secret", false)]
+    [InlineData(@"\\server\share\a", false)]
+    [InlineData(@"\\?\C:\a", false)]
+    [InlineData(@"\\.\PhysicalDrive0", false)]
+    [InlineData("", false)]
+    public void On_windows_only_paths_on_a_drive_count(string path, bool good) => Assert.Equal(good, PcFolders.IsOnDrive(path));
+
     [Fact]
     public void Only_a_connected_paired_phone_gets_a_file_connection()
     {
@@ -283,10 +433,25 @@ public sealed class TransferTests : IDisposable
         return answers;
     }
 
-    private async Task<(byte[]? Contents, Message? Refusal)> Fetch(string fingerprint, int id)
+    private IReadOnlyList<PcEntry> List(string path) => [.. Ask(new ListFolder(path)).Cast<FolderEntries>().SelectMany(f => f.Entries)];
+
+    /// <summary>Everything the 电脑端 answers to one request.</summary>
+    private List<Message> Ask(Message request)
+    {
+        var answer = new MemoryStream();
+        _center.Serve(_session.AuthorizeTransfer(Phone)!, request, answer, () => { });
+        answer.Position = 0;
+        var messages = new List<Message>();
+        while (ProtocolCodec.ReadFrame(answer) is { } message) messages.Add(message);
+        return messages;
+    }
+
+    private Task<(byte[]? Contents, Message? Refusal)> Fetch(string fingerprint, int id) => Fetch(fingerprint, new FetchFile(id));
+
+    private async Task<(byte[]? Contents, Message? Refusal)> Fetch(string fingerprint, Message request)
     {
         var (phone, pc) = Duplex();
-        var serve = Task.Run(() => _center.Serve(_session.AuthorizeTransfer(fingerprint)!, new FetchFile(id), pc, pc.Dispose));
+        var serve = Task.Run(() => _center.Serve(_session.AuthorizeTransfer(fingerprint)!, request, pc, pc.Dispose));
         var answer = ProtocolCodec.ReadFrame(phone);
         byte[]? contents = null;
         if (answer is FileAccepted)
@@ -300,9 +465,10 @@ public sealed class TransferTests : IDisposable
         return (contents, answer as FileRefused);
     }
 
-    private static (Stream, Stream) Duplex()
+    /// <param name="full">Bytes on their way after which the sender has to wait; 0 is never.</param>
+    private static (Stream, Stream) Duplex(int full = 0)
     {
-        var (up, down) = (new Pipe(new PipeOptions(pauseWriterThreshold: 0)), new Pipe(new PipeOptions(pauseWriterThreshold: 0)));
+        var (up, down) = (new Pipe(new PipeOptions(pauseWriterThreshold: 0)), new Pipe(new PipeOptions(pauseWriterThreshold: full, resumeWriterThreshold: full / 2)));
         return (new PipeEnd(down.Reader.AsStream(), up.Writer.AsStream()), new PipeEnd(up.Reader.AsStream(), down.Writer.AsStream()));
     }
 

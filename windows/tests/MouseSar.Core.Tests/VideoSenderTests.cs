@@ -146,6 +146,34 @@ public sealed class VideoSenderTests : IDisposable
     }
 
     [Fact]
+    public void No_new_picture_is_made_while_the_phone_has_not_taken_the_earlier_ones()
+    {
+        _source.OnStart = caster => caster.Output(Keyframe, false, 0);
+        var sender = Start();
+        sender.WillReport();
+        var caster = _source.Casters[0];
+        caster.Output(Delta, false, 1);
+        Assert.True(caster.Ready());
+        caster.Output(Delta, false, 2);
+
+        Assert.False(caster.Ready());
+        sender.PictureTaken();
+        Assert.True(caster.Ready());
+    }
+
+    [Fact]
+    public void A_phone_that_does_not_report_is_sent_pictures_as_fast_as_the_network_takes_them()
+    {
+        _source.OnStart = caster => caster.Output(Keyframe, false, 0);
+        Start();
+        var caster = _source.Casters[0];
+        for (var i = 0; i < 100; i++) caster.Output(Delta, false, i);
+        for (var i = 0; i < 102; i++) Next();
+
+        Assert.True(SpinWait.SpinUntil(caster.Ready, 1000));
+    }
+
+    [Fact]
     public void The_phone_can_ask_for_the_compatible_way_once()
     {
         _source.OnStart = caster => caster.Output(Keyframe, false, 0);
@@ -179,6 +207,7 @@ public sealed class VideoSenderTests : IDisposable
     {
         public CastSpec Spec => spec;
         public Action<byte[], bool, long> Output { get; private set; } = null!;
+        public Func<bool> Ready { get; private set; } = null!;
         public byte[]? Header { get; set; }
         public bool Disposed { get; private set; }
         public int KeyframesRequested { get; private set; }
@@ -189,7 +218,7 @@ public sealed class VideoSenderTests : IDisposable
 
         public void Break(Exception e) => Failed?.Invoke(e);
         public void Resize(int width, int height) => Resized?.Invoke(width, height);
-        public void Start(Action<byte[], bool, long> output) { Output = output; onStart(this); }
+        public void Start(Action<byte[], bool, long> output, Func<bool> ready) { (Output, Ready) = (output, ready); onStart(this); }
         public void SetBitrate(int kbps) { }
         public void RequestKeyframe() => KeyframesRequested++;
         public void Dispose() => Disposed = true;
