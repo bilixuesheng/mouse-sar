@@ -46,7 +46,7 @@ jobs:
           $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
-      - name: Probe (what the portable app takes: in the tray, with a phone, casting; and whether it gives that back)
+      - name: Probe (what the portable app takes in the tray, with a phone and casting, and whether it gives that back)
         working-directory: windows
         run: >
           dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
