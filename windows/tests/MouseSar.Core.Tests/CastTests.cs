@@ -289,8 +289,8 @@ public class CastTests
         public List<string> Log { get; } = [];
         public IReadOnlyList<CastDisplay> GetDisplays() =>
             [.. displays.Select((d, i) => new CastDisplay(d, i == 0 ? 0 : 2560, 0))];
-        public void StartCast(int deviceId, DisplayInfo display, StartCast r) =>
-            Log.Add($"start {deviceId} {display.Id} {r.MaxHeight} {r.BitrateKbps} {r.Fps}");
+        public void StartCast(int deviceId, CastTarget target, CastSettings s) =>
+            Log.Add($"start {deviceId} {((DisplayTarget)target).Display.Id} {s.MaxHeight} {s.BitrateKbps} {s.Fps}");
         public void StopCast(int deviceId) => Log.Add($"stop {deviceId}");
         public void ServeVideo(int deviceId, Stream stream) { }
         public event Action<int, string>? CastFailed;

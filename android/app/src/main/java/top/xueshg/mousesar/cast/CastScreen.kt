@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,7 +43,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -98,8 +96,16 @@ import top.xueshg.mousesar.core.protocol.DisplayInfo
 import top.xueshg.mousesar.core.protocol.DisplayList
 import top.xueshg.mousesar.core.protocol.FollowCursor
 import top.xueshg.mousesar.core.protocol.RequestDisplays
+import top.xueshg.mousesar.core.protocol.RequestWindows
+import top.xueshg.mousesar.core.protocol.SetWindowInFront
 import top.xueshg.mousesar.core.protocol.StartCast
+import top.xueshg.mousesar.core.protocol.StartWindowCast
 import top.xueshg.mousesar.core.protocol.StopCast
+import top.xueshg.mousesar.core.protocol.WindowCastStarted
+import top.xueshg.mousesar.core.protocol.WindowCondition
+import top.xueshg.mousesar.core.protocol.WindowInfo
+import top.xueshg.mousesar.core.protocol.WindowList
+import top.xueshg.mousesar.core.protocol.WindowState
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.settings.CAST_BITRATES
@@ -127,9 +133,9 @@ private const val SETTLE_MILLIS = 400L
 private const val GLIDE_MILLIS = 110f
 
 /**
- * 投屏模式: the 电脑端 display, live. The toolbar chooses what fingers on the picture do (触控板 or 触屏), opens the
- * keyboard panel below the picture, zooms, hides everything else ([full]) and leads to 画面设置 (display, resolution
- * and bitrate).
+ * 投屏模式: a 电脑端 display, live, or one window that is then controlled on its own (单独控制窗口). The toolbar chooses
+ * what fingers on the picture do (触控板 or 触屏), opens the keyboard panel below the picture, chooses display or window,
+ * zooms, hides everything else ([full]) and leads to 画面设置 (resolution, bitrate).
  *
  * The keyboard leaves less height, so the picture then fills what is left and keeps this phone's cursor (the 独立光标,
  * or the system's) in the middle; with the 触控板 it does the same when zoomed in. [sideways] puts the toolbar at the
@@ -142,7 +148,13 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
     val scope = rememberCoroutineScope()
     val connected = ConnectionManager.state.collectAsState().value as? ConnectionManager.State.Connected
     var displays by remember { mutableStateOf<List<DisplayInfo>>(emptyList()) }
-    var started by remember { mutableStateOf<CastStarted?>(null) }
+    var windows by remember { mutableStateOf<List<WindowInfo>?>(null) }
+    /** The window to control on its own; null for the whole display. */
+    var window by remember { mutableStateOf<WindowInfo?>(null) }
+    var windowCondition by remember { mutableStateOf(WindowCondition.Normal) }
+    var windowInFront by remember { mutableStateOf(false) }
+    /** The 电脑端 confirmed the cast: of this display, or of the window (0). */
+    var started by remember { mutableStateOf<Int?>(null) }
     /** Why there is no cast, as the 电脑端 or this page sees it; the player's own state is separate. */
     var refused by remember { mutableStateOf<String?>(null) }
     var input by rememberSaveable { mutableStateOf(CastInput.Touchpad) }
@@ -153,15 +165,32 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
     var cursor by remember { mutableStateOf<CursorPosition?>(null) }
     var touching by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showTargets by remember { mutableStateOf(false) }
     val player = remember { CastPlayer(scope) }
     val videoSize = player.videoSize
 
     fun startCast(list: List<DisplayInfo> = displays) {
+        player.compatible = settings.castCompatible
+        window?.let {
+            refused = null
+            ConnectionManager.send(listOf(StartWindowCast(it.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
+            return
+        }
         val display = list.firstOrNull { it.id == settings.castDisplayId } ?: list.firstOrNull { it.primary } ?: list.firstOrNull()
         refused = if (display == null) "电脑端没有可投屏的显示器" else null
         if (display == null) return
-        player.compatible = settings.castCompatible
         ConnectionManager.send(listOf(StartCast(display.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
+    }
+
+    /** Another display or window. The picture's place and size are for the old one. */
+    fun show(target: WindowInfo?) {
+        window = target
+        windowCondition = WindowCondition.Normal
+        windowInFront = false
+        chosen = PictureTransform()
+        cursor = null
+        showTargets = false
+        startCast()
     }
 
     // (Re)start whenever the control connection is (re)established.
@@ -169,6 +198,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
         val connection = connected ?: return@LaunchedEffect
         player.target = Triple(connection.pc.host, connection.pc.port, connection.pc.fingerprint)
         started = null
+        windowInFront = false
         // Subscribe before asking, so the answer cannot slip past.
         launch(start = CoroutineStart.UNDISPATCHED) {
             ConnectionManager.incoming.collect { message ->
@@ -178,10 +208,20 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                         if (started == null) startCast(message.displays)
                     }
                     is CastStarted -> {
-                        started = message
+                        started = message.displayId
                         player.want()
                     }
-                    is CastStopped -> refused = message.reason
+                    is WindowList -> windows = message.windows
+                    is WindowCastStarted -> {
+                        started = 0
+                        windowCondition = WindowCondition.Normal
+                        player.want()
+                    }
+                    is WindowState -> windowCondition = message.state
+                    is CastStopped -> {
+                        refused = message.reason
+                        window = null // closed, or ended at the PC: trying again shows the whole display
+                    }
                     is CursorPosition -> cursor = message
                     else -> Unit
                 }
@@ -237,14 +277,33 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
         }
     }
 
-    val tools: @Composable () -> Unit = {
+    val tools: @Composable (Modifier) -> Unit = { modifier ->
         CastInput.entries.forEach { method ->
-            Tool(method.icon, method.label, selected = input == method && !zoomMode) { input = method; zoomMode = false }
+            Tool(method.icon, method.label, selected = input == method && !zoomMode, modifier) { input = method; zoomMode = false }
         }
-        Tool(MouseSarIcons.Keyboard, "键盘", selected = keyboard) { keyboard = !keyboard }
-        Tool(MouseSarIcons.Zoom, "缩放", selected = zoomMode) { zoomMode = !zoomMode }
-        Tool(MouseSarIcons.Fullscreen, "全屏", selected = false) { onFull(true) }
-        Tool(MouseSarIcons.Settings, "画面", selected = false) { showSettings = true }
+        Tool(MouseSarIcons.Keyboard, "键盘", selected = keyboard, modifier) { keyboard = !keyboard }
+        Tool(MouseSarIcons.Window, "窗口", selected = window != null, modifier) {
+            windows = null
+            ConnectionManager.send(listOf(RequestDisplays, RequestWindows))
+            showTargets = true
+        }
+        Tool(MouseSarIcons.Zoom, "缩放", selected = zoomMode, modifier) { zoomMode = !zoomMode }
+        Tool(MouseSarIcons.Fullscreen, "全屏", selected = false, modifier) { onFull(true) }
+        Tool(MouseSarIcons.Settings, "画面", selected = false, modifier) { showSettings = true }
+    }
+    val windowBar: @Composable (Modifier) -> Unit = { modifier ->
+        window?.takeIf { started != null && refused == null }?.let {
+            WindowBar(
+                it.title, windowCondition, windowInFront,
+                onFront = { front ->
+                    windowInFront = front
+                    ConnectionManager.send(listOf(SetWindowInFront(front)))
+                },
+                onRestore = ::startCast,
+                onLeave = { show(null) },
+                modifier,
+            )
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { page = it }) {
@@ -270,7 +329,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                     input == CastInput.Touchpad -> TouchpadArea(ConnectionManager::send, Modifier.fillMaxSize())
                     else -> started?.let {
                         TouchscreenInput(
-                            it.displayId,
+                            it,
                             pictureRect = {
                                 player.videoSize?.takeIf { !room.isEmpty }?.let { size ->
                                     shown().pictureRect(room.width, room.height, size.width.toFloat(), size.height.toFloat())
@@ -288,6 +347,8 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                         started = null
                     }
                 }
+                // In full screen only when there is something to do about the window.
+                if (!full || windowCondition != WindowCondition.Normal) windowBar(Modifier.align(Alignment.TopCenter).padding(6.dp).widthIn(max = 460.dp))
                 if (chosen.scale > 1f) {
                     PictureButton(Modifier.align(Alignment.BottomCenter).padding(8.dp), "还原画面大小", { chosen = PictureTransform() }) {
                         Text("%.1f 倍 · 还原".format(chosen.scale), Modifier.padding(horizontal = 14.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
@@ -315,19 +376,28 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                     picture(Modifier.weight(1f).fillMaxWidth())
                     panel(Modifier.fillMaxHeight(0.62f))
                 }
-                if (!full) Column(Modifier.width(ToolSize + 8.dp).fillMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) { tools() }
+                if (!full) Column(Modifier.width(ToolSize + 8.dp).fillMaxHeight().verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) { tools(Modifier.width(ToolSize)) }
             }
         } else {
             Column(Modifier.fillMaxSize().padding(contentPadding)) {
-                if (!full) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceEvenly) { tools() }
+                if (!full) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceEvenly) { tools(Modifier.weight(1f)) }
                 picture(Modifier.weight(1f).fillMaxWidth())
                 panel(Modifier.height(300.dp))
             }
         }
     }
 
+    if (showTargets) {
+        val display = displays.firstOrNull { it.id == settings.castDisplayId } ?: displays.firstOrNull { it.primary }
+        CastTargetSheet(
+            displays, windows, display?.id, window?.id,
+            onDisplay = { settings.castDisplayId = it.id; show(null) },
+            onWindow = ::show,
+            onDismiss = { showTargets = false },
+        )
+    }
     if (showSettings) {
-        CastSettingsDialog(displays, settings, onDismiss = { showSettings = false }) {
+        CastSettingsDialog(settings, onDismiss = { showSettings = false }) {
             showSettings = false
             // Another way of making the picture needs a new connection; anything else changes on this one.
             if (player.compatible != settings.castCompatible) player.stop()
@@ -338,13 +408,13 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
 
 /** A toolbar button: an icon with its name below, so nobody has to guess. */
 @Composable
-private fun Tool(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun Tool(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
     val color = if (selected) colors.onPrimaryContainer else colors.onSurface
     Column(
-        Modifier
-            .size(ToolSize)
+        modifier
+            .height(ToolSize)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) colors.primaryContainer else Color.Transparent)
             .clickable(role = Role.Button) { view.buzz(); onClick() }
@@ -491,8 +561,7 @@ private fun VideoState.describe(): String? = when (this) {
 }
 
 @Composable
-private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSettings, onDismiss: () -> Unit, onApply: () -> Unit) {
-    var display by remember { mutableStateOf(settings.castDisplayId) }
+private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onApply: () -> Unit) {
     var height by remember { mutableStateOf(settings.castMaxHeight) }
     var bitrate by remember { mutableStateOf(settings.castBitrateKbps) }
     var fps by remember { mutableStateOf(settings.castFps) }
@@ -502,17 +571,6 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
         title = { Text("画面设置") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("显示器", style = MaterialTheme.typography.titleSmall)
-                displays.forEach { d ->
-                    val selected = display == d.id || (display !in displays.map { it.id } && d.primary)
-                    Row(
-                        Modifier.selectable(selected, onClick = { display = d.id }).padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected, onClick = { display = d.id })
-                        Text("${d.name}  ${d.width}×${d.height}")
-                    }
-                }
                 Text("分辨率", style = MaterialTheme.typography.titleSmall)
                 Options(CAST_HEIGHTS, height) { height = it }
                 Text("帧率", style = MaterialTheme.typography.titleSmall)
@@ -531,7 +589,6 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
         },
         confirmButton = {
             TextButton(onClick = {
-                settings.castDisplayId = display
                 settings.castMaxHeight = height
                 settings.castBitrateKbps = bitrate
                 settings.castFps = fps

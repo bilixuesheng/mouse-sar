@@ -1,14 +1,16 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
 using MouseSar.Core.Session;
+using MouseSar.Platform.Windowing;
 
 namespace MouseSar.Platform.Cursors;
 
 /// <summary>
 /// 独立光标渲染器: draws every 独立光标 the 会话核心 reports, once per display refresh. Each cursor gets its own small
 /// window: layered (per-pixel alpha via UpdateLayeredWindow), topmost, click-through and never activated, so the
-/// person at the PC keeps using their own mouse and keyboard. The renderer only draws; all state comes from
-/// <c>frame</c>.
+/// person at the PC keeps using their own mouse and keyboard. A cursor that belongs to a window (单独控制窗口) lies just
+/// above that one instead of on top of everything, so whatever covers the window covers it too. The renderer only draws;
+/// all state comes from <c>frame</c>.
 /// </summary>
 public sealed class CursorOverlay : IDisposable
 {
@@ -100,6 +102,9 @@ public sealed class CursorOverlay : IDisposable
         private Size _size;
         private object? _drawnKey;
         private readonly CursorPainter _painter = new();
+        private nint _above;
+        private long _placedAt;
+        private bool _hidden;
 
         public CursorWindow()
         {
@@ -136,7 +141,35 @@ public sealed class CursorOverlay : IDisposable
                 var blend = new BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = 1 };
                 UpdateLayeredWindowMove(_hwnd, 0, ref position, 0, 0, 0, 0, ref blend, UlwAlpha);
             }
-            if (reassertTopmost) SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+            if (v.Window != 0) StayAbove((nint)v.Window);
+            else if (reassertTopmost || _above != 0)
+            {
+                Hide(false);
+                SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+                _above = 0;
+            }
+        }
+
+        /// <summary>Goes right above a window, or above the menu or dialog it has open.</summary>
+        private void StayAbove(nint window)
+        {
+            var now = Environment.TickCount64;
+            if (_above == window && now - _placedAt < 100) return;
+            (_above, _placedAt) = (window, now);
+            Hide(WindowNative.IsIconic(window));
+            if (_hidden) return;
+            var top = WindowFinder.InFrontOf(window).FirstOrDefault(window);
+            var next = WindowNative.GetWindow(top, WindowNative.GwHwndPrev);
+            if (next == _hwnd) return;
+            if (next == 0) next = ((long)WindowNative.GetWindowLongPtr(top, WindowNative.GwlExStyle) & WindowNative.WsExTopmost) != 0 ? HwndTopmost : 0;
+            SetWindowPos(_hwnd, next, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        }
+
+        private void Hide(bool hide)
+        {
+            if (hide == _hidden) return;
+            _hidden = hide;
+            ShowWindow(_hwnd, hide ? 0 /* SW_HIDE */ : SwShowNoActivate);
         }
 
         private void EnsureSurface(Size size)

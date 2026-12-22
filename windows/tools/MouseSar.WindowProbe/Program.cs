@@ -1,0 +1,372 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using MouseSar.Core.Cast;
+using MouseSar.Core.Protocol;
+using MouseSar.Core.Session;
+using MouseSar.Platform.Cast;
+using MouseSar.Platform.Cursors;
+using MouseSar.Platform.Transfer;
+using MouseSar.Platform.Windowing;
+using MouseSar.WindowProbe;
+
+// Usage: MouseSar.WindowProbe <out folder>
+// 单独控制窗口 on a real Windows: controls a Windows Forms, a WPF and a browser window while another window covers them
+// all and has the keyboard, and checks that the real mouse and the window in front stay as they are. Saves the 投屏 of a
+// covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png).
+// Exit code 0 when all of it works.
+System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
+if (args is ["fixture", var kind])
+{
+    var ui = new Thread(kind switch { "wpf" => Fixtures.RunWpf, "cover" => Fixtures.RunCover, _ => Fixtures.RunForms });
+    ui.SetApartmentState(ApartmentState.STA);
+    ui.Start();
+    ui.Join();
+    return 0;
+}
+
+var output = Directory.CreateDirectory(args.Length > 0 ? args[0] : ".").FullName;
+var failed = 0;
+var programs = new List<Process>();
+using var clipboard = new WindowsClipboard();
+using var port = new WindowPort(clipboard);
+nint front = 0;
+var ignored = new HashSet<uint>();
+port.InputIgnored += w => { lock (ignored) ignored.Add(w); };
+try
+{
+    foreach (var name in new[] { "forms", "wpf" })
+    {
+        File.Delete(Fixtures.StatePath(name));
+        programs.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["fixture", name]))!);
+    }
+    var browser = StartBrowser();
+    var forms = WaitFor("探针 WinForms");
+    var wpf = WaitFor("探针 WPF");
+    var page = browser is null ? null : WaitFor("probe page");
+    Thread.Sleep(2000);
+    Console.WriteLine("Windows: " + string.Join(" | ", port.GetWindows().Select(w => $"{w.Title} [{w.Program}] {w.Width}x{w.Height}")));
+
+    programs.Add(Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["fixture", "cover"]))!);
+    var cover = WaitFor("正在用的程序");
+    port.BringToFront(cover!.Id);
+    Thread.Sleep(1000);
+    SetCursorPos(700, 500);
+    front = GetForegroundWindow();
+    Check("the covering window is in front", front == (nint)cover.Id);
+    // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
+    using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
+
+    Try("forms", forms!.Id);
+    TryFormsOnly(forms.Id);
+    Try("wpf", wpf!.Id);
+    if (page is not null) TryPage(page.Id);
+
+    Check("the real mouse has not moved", GetCursorPos(out var at) && at == new Point(700, 500));
+
+    // The same while Mouse SAR's own window is the one in front.
+    front = ShowOwnCover();
+    Thread.Sleep(1000);
+    Check("the own window is in front", GetForegroundWindow() == front);
+    Console.WriteLine("--- behind the own window");
+    Click(wpf.Id, "wpf", "check");
+    Check("wpf: a click unticks the box", Is("wpf", "checked", "False"));
+    Click(forms.Id, "forms", "textBox");
+    port.TypeText(forms.Id, "w");
+    Check("forms: text is typed", Until(() => Fixtures.State("forms")["text"].Contains('w')));
+    if (page is not null)
+    {
+        var place = port.Locate(page.Id)!;
+        port.Press(page.Id, MouseButton.Left, place.Left + place.Width / 2, place.Top + place.Height * 45 / 100);
+        port.Release(page.Id, MouseButton.Left, place.Left + place.Width / 2, place.Top + place.Height * 45 / 100);
+        Check("browser: a click presses a button", Until(() => Title(page.Id).Contains("clicks=2")), Title(page.Id));
+    }
+    Cast(forms.Id);
+    Preview(forms.Id);
+
+    typist.Change(Timeout.Infinite, Timeout.Infinite);
+    front = 0;
+    port.BringToFront(forms.Id);
+    Thread.Sleep(500);
+    Check("can be brought to the front", GetForegroundWindow() == (nint)forms.Id);
+}
+finally
+{
+    foreach (var program in programs)
+    {
+        try { program.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { }
+    }
+}
+Console.WriteLine(failed == 0 ? "All good" : $"{failed} failed");
+return failed == 0 ? 0 : 1;
+
+void Try(string name, uint window)
+{
+    Console.WriteLine($"--- {name}");
+    Click(window, name, "button");
+    Check($"{name}: a click presses a button once", Is(name, "clicks", "1"));
+    Click(window, name, "check");
+    Check($"{name}: a click ticks a box", Is(name, "checked", "True"));
+    Click(window, name, "textBox");
+    port.TypeText(window, "你好 abc");
+    Check($"{name}: text is typed", Is(name, "text", "你好 abc"));
+    port.PressKey(window, 0x11);
+    port.PressKey(window, 'A');
+    port.ReleaseKey(window, 'A');
+    port.ReleaseKey(window, 0x11);
+    port.PressKey(window, 'Q');
+    port.ReleaseKey(window, 'Q');
+    Check($"{name}: Ctrl+A and a key replace it", Is(name, "text", "q"));
+    var (x, y) = At(name, "list");
+    port.ScrollWheel(window, 0, -120, x, y);
+    port.ScrollWheel(window, 0, -120, x, y);
+    Check($"{name}: the wheel scrolls", Until(() => Fixtures.State(name)["top"] is not ("0" or "-1")));
+    Click(window, name, "list");
+    Check($"{name}: a click picks an entry", Until(() => Fixtures.State(name)["picked"] != "-1"));
+}
+
+void TryFormsOnly(uint window)
+{
+    var (x, y) = At("forms", "textBox");
+    x = int.Parse(Fixtures.State("forms")["textLeft"]) + 8; // on the one letter in it
+    for (var i = 0; i < 2; i++)
+    {
+        port.Press(window, MouseButton.Left, x, y);
+        port.Release(window, MouseButton.Left, x, y);
+    }
+    Check("forms: a double click selects a word", Is("forms", "selected", "1"));
+    (x, y) = At("forms", "panel");
+    port.Press(window, MouseButton.Left, x, y);
+    for (var i = 1; i <= 5; i++)
+    {
+        port.MoveTo(window, x + i * 5, y);
+        port.Flush();
+    }
+    port.Release(window, MouseButton.Left, x + 25, y);
+    Check("forms: dragging", Until(() => int.Parse(Fixtures.State("forms")["drags"]) >= 3));
+
+    // The text box's own menu, a real Windows menu: right click, then "Select all".
+    Click(window, "forms", "textBox");
+    port.PressKey(window, 0x27); // to the end: nothing selected
+    port.ReleaseKey(window, 0x27);
+    var (tx, ty) = At("forms", "textBox");
+    port.Press(window, MouseButton.Right, tx, ty);
+    port.Release(window, MouseButton.Right, tx, ty);
+    port.Flush();
+    Check("forms: a right click opens the menu", Until(() => FindWindowW("#32768", null) != 0));
+    if (SelectAllItem() is { } item)
+    {
+        port.Press(window, MouseButton.Left, item.X, item.Y);
+        port.Release(window, MouseButton.Left, item.X, item.Y);
+        port.Flush();
+        Check("forms: a click in the menu does what it says", Until(() => Fixtures.State("forms")["selected"] == "1"));
+    }
+    else
+    {
+        Check("forms: the menu has \"Select all\"", false);
+    }
+
+    Click(window, "forms", "ask");
+    Check("forms: a dialog opens", Until(() => Fixtures.State("forms")["dialogButton"] != ""));
+    Click(window, "forms", "dialogButton");
+    Check("forms: and its button closes it", Is("forms", "dialogs", "1"));
+}
+
+void TryPage(uint window)
+{
+    Console.WriteLine("--- browser");
+    var place = port.Locate(window)!;
+    var x = place.Left + place.Width / 2;
+    port.Press(window, MouseButton.Left, x, place.Top + place.Height * 45 / 100);
+    port.Release(window, MouseButton.Left, x, place.Top + place.Height * 45 / 100);
+    Check("browser: a click presses a button", Until(() => Title(window).Contains("clicks=1")), Title(window));
+    port.Press(window, MouseButton.Left, x, place.Top + place.Height * 85 / 100);
+    port.Release(window, MouseButton.Left, x, place.Top + place.Height * 85 / 100);
+    port.TypeText(window, "你好 abc");
+    Check("browser: text is typed", Until(() => Title(window).Contains("text=你好 abc end")), Title(window));
+    port.PressKey(window, 0x11);
+    port.PressKey(window, 'A');
+    port.ReleaseKey(window, 'A');
+    port.ReleaseKey(window, 0x11);
+    port.PressKey(window, 'Q');
+    port.ReleaseKey(window, 'Q');
+    Check("browser: Ctrl+A and a key replace it", Until(() => Title(window).Contains("text=q end")), Title(window));
+}
+
+// What the phone would get for a covered window, with a cursor on it.
+void Cast(uint window)
+{
+    Console.WriteLine("--- cast");
+    var place = port.Locate(window)!;
+    IReadOnlyList<CursorVisual> cursors = [Cursor(window, place)];
+    foreach (var compatible in new[] { false, true })
+    {
+        var connection = new MemoryStream();
+        string? failure = null;
+        using (var sender = new VideoSender(connection, new ScreenCastSource(() => cursors), new WindowTarget(window, "", place.Width, place.Height), new CastSettings(720, 2000, 30), compatible))
+        {
+            sender.Report += (message, e) => Console.WriteLine(e is null ? message : $"{message}: {e}");
+            sender.Failed += reason => failure = reason;
+            sender.Start();
+            for (var i = 0; i < 60; i++)
+            {
+                Thread.Sleep(50);
+                cursors = [cursors[0] with { X = cursors[0].X + 2 }];
+            }
+        }
+        var (received, frames) = (new MemoryStream(connection.ToArray()), 0);
+        using var file = File.Create(Path.Combine(output, compatible ? "window-cast-compatible.h264" : "window-cast.h264"));
+        while (Next(received) is { } packet)
+        {
+            if (packet is VideoFormat format) Console.WriteLine($"Picture {format.Width}x{format.Height}");
+            if (packet is not VideoFrame frame) continue;
+            file.Write(frame.Data);
+            frames++;
+        }
+        Check($"cast of a covered window{(compatible ? ", the compatible way" : "")}: {frames} frames", failure is null && frames >= 15, failure);
+    }
+}
+
+void Preview(uint window)
+{
+    var place = port.Locate(window)!;
+    using var previews = new WindowPreviews();
+    previews.Show([new WindowControl(1, "我的手机", window, "探针 WinForms")]);
+    using var overlay = new CursorOverlay(() => previews.WithCursors([Cursor(window, place)]));
+    Thread.Sleep(2500);
+    var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+    using var shot = new Bitmap(screen.Width, screen.Height);
+    using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(screen.Location, Point.Empty, screen.Size);
+    shot.Save(Path.Combine(output, "window-preview.png"));
+}
+
+static CursorVisual Cursor(uint window, WindowPlace place) =>
+    new(1, place.Left + place.Width / 2, place.Top + place.Height / 2, CursorStyle.Arrow, 1, 0, 0, 0xFFFFFF, 0x4B7BFF, 60, "我的手机", Window: window);
+
+void Click(uint window, string name, string control)
+{
+    var (x, y) = At(name, control);
+    port.Press(window, MouseButton.Left, x, y);
+    port.Release(window, MouseButton.Left, x, y);
+    port.Flush();
+}
+
+static (int X, int Y) At(string name, string control)
+{
+    var parts = Fixtures.State(name)[control].Split(',');
+    return (int.Parse(parts[0]), int.Parse(parts[1]));
+}
+
+static bool Is(string name, string key, string value) => Until(() => Fixtures.State(name)[key] == value);
+
+static bool Until(Func<bool> done)
+{
+    for (var i = 0; i < 40; i++)
+    {
+        if (done()) return true;
+        Thread.Sleep(75);
+    }
+    return false;
+}
+
+void Check(string what, bool good, string? detail = null)
+{
+    if (front != 0 && GetForegroundWindow() is var now && now != front)
+    {
+        failed++;
+        Console.WriteLine($"FAIL by the end of this, another window has come to the front: {port.GetWindows().FirstOrDefault(w => w.Id == (uint)now)?.Title ?? now.ToString("X")}");
+        port.BringToFront((uint)front);
+        Thread.Sleep(300);
+    }
+    if (!good) failed++;
+    Console.WriteLine($"{(good ? "ok  " : "FAIL")} {what}{(good || detail is null ? "" : $": {detail}")}");
+    if (good) return;
+    foreach (var name in new[] { "forms", "wpf" })
+        Console.WriteLine($"       {name}: {string.Join(" ", Fixtures.State(name).Select(s => $"{s.Key}={s.Value}"))}");
+}
+
+WindowInfo? WaitFor(string title)
+{
+    WindowInfo? found = null;
+    for (var i = 0; i < 150 && found is null; i++)
+    {
+        found = port.GetWindows().FirstOrDefault(w => w.Title.StartsWith(title));
+        if (found is null) Thread.Sleep(200);
+    }
+    return found ?? throw new InvalidOperationException($"No window \"{title}\"");
+}
+
+string Title(uint window) => port.GetWindows().FirstOrDefault(w => w.Id == window)?.Title ?? "(closed)";
+
+Process? StartBrowser()
+{
+    var edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe");
+    if (!File.Exists(edge)) return null;
+    var html = Path.Combine(Path.GetTempPath(), "mousesar-probe.html");
+    File.WriteAllText(html, Fixtures.Page);
+    var profile = Directory.CreateTempSubdirectory("mousesar-edge").FullName;
+    var process = Process.Start(new ProcessStartInfo(edge, [$"--app={new Uri(html)}", $"--user-data-dir={profile}", "--no-first-run", "--window-position=120,120", "--window-size=560,440"]))!;
+    programs.Add(process);
+    return process;
+}
+
+static nint ShowOwnCover()
+{
+    nint handle = 0;
+    using var shown = new ManualResetEventSlim();
+    var ui = new Thread(() =>
+    {
+        var form = Fixtures.Cover("Mouse SAR");
+        form.Shown += (_, _) =>
+        {
+            SetForegroundWindow(form.Handle);
+            handle = form.Handle;
+            shown.Set();
+        };
+        System.Windows.Forms.Application.Run(form);
+    }) { IsBackground = true };
+    ui.SetApartmentState(ApartmentState.STA);
+    ui.Start();
+    shown.Wait();
+    return handle;
+}
+
+static void PressRealKey(byte key)
+{
+    keybd_event(key, 0, 0, 0);
+    keybd_event(key, 0, 2 /* up */, 0);
+}
+
+static Point? SelectAllItem()
+{
+    var popup = FindWindowW("#32768", null);
+    if (popup == 0) return null;
+    var menu = SendMessageW(popup, 0x1E1 /* MN_GETHMENU */, 0, 0);
+    for (var i = 0; i < GetMenuItemCount(menu); i++)
+        if (GetMenuItemID(menu, i) == 0xB1 /* EM_SETSEL */ && GetMenuItemRect(popup, menu, (uint)i, out var r)) return new Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+    return null;
+}
+
+static VideoPacket? Next(Stream stream)
+{
+    try { return VideoPackets.Read(stream); }
+    catch (IOException) { return null; }
+}
+
+[DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
+[DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
+[DllImport("user32.dll")] static extern nint GetForegroundWindow();
+[DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindowW(string? className, string? title);
+[DllImport("user32.dll")] static extern nint SendMessageW(nint hwnd, uint message, nint wParam, nint lParam);
+[DllImport("user32.dll")] static extern int GetMenuItemCount(nint menu);
+[DllImport("user32.dll")] static extern uint GetMenuItemID(nint menu, int index);
+[DllImport("user32.dll")] static extern bool GetMenuItemRect(nint hwnd, nint menu, uint item, out MenuRect rect);
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct MenuRect
+{
+    public int Left, Top, Right, Bottom;
+}

@@ -53,6 +53,12 @@ public static class ProtocolCodec
     private const byte TypeFileAccepted = 0x86;
     private const byte TypeFileRefused = 0x87;
     private const byte TypeFileDone = 0x88;
+    private const byte TypeRequestWindows = 0x90;
+    private const byte TypeWindowList = 0x91;
+    private const byte TypeStartWindowCast = 0x92;
+    private const byte TypeWindowCastStarted = 0x93;
+    private const byte TypeWindowState = 0x94;
+    private const byte TypeSetWindowInFront = 0x95;
 
     /// <summary>Every type above: one of these that does not decode is malformed, any other is from a newer version.</summary>
     private static readonly HashSet<byte> KnownTypes =
@@ -63,7 +69,8 @@ public static class ProtocolCodec
         TypeVideoHello, TypeCastStopped, TypeTouchFrame, TypeSetCursorMode, TypeCursorAppearance, TypeFollowCursor,
         TypeCursorPosition, TypeClipboardText,
         TypeRequestClipboard, TypeSetClipboardSync, TypeFileOffer, TypeSendFile, TypeFetchFile, TypeFileAccepted, TypeFileRefused,
-        TypeFileDone,
+        TypeFileDone, TypeRequestWindows, TypeWindowList, TypeStartWindowCast, TypeWindowCastStarted, TypeWindowState,
+        TypeSetWindowInFront,
     ];
     private const int MaxTouchContacts = 10;
     private const byte WelcomeFlagPaired = 0x01;
@@ -121,6 +128,14 @@ public static class ProtocolCodec
             FileAccepted => [TypeFileAccepted],
             FileRefused f => [TypeFileRefused, .. StrictUtf8.GetBytes(f.Reason)],
             FileDone => [TypeFileDone],
+            RequestWindows => [TypeRequestWindows],
+            WindowList l => [TypeWindowList, checked((byte)l.Windows.Count), .. l.Windows.SelectMany(w => (byte[])[
+                .. UInt32(w.Id), .. UInt16(w.Width), .. UInt16(w.Height), w.Minimized ? (byte)1 : (byte)0,
+                .. Utf8WithLength(w.Title), .. Utf8WithLength(w.Program)])],
+            StartWindowCast c => [TypeStartWindowCast, .. UInt32(c.WindowId), .. UInt16(c.MaxHeight), .. UInt16(c.BitrateKbps), checked((byte)c.Fps)],
+            WindowCastStarted c => [TypeWindowCastStarted, .. UInt32(c.WindowId), .. UInt16(c.Width), .. UInt16(c.Height), .. Utf8WithLength(c.Title)],
+            WindowState s => [TypeWindowState, (byte)s.State],
+            SetWindowInFront f => [TypeSetWindowInFront, f.On ? (byte)1 : (byte)0],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
             _ => throw new ArgumentException($"Unsupported message {message}"),
         };
@@ -207,6 +222,16 @@ public static class ProtocolCodec
             TypeFileAccepted when payload.IsEmpty => new FileAccepted(),
             TypeFileRefused => new FileRefused(Utf8(payload)),
             TypeFileDone when payload.IsEmpty => new FileDone(),
+            TypeRequestWindows when payload.IsEmpty => new RequestWindows(),
+            TypeWindowList => DecodeWindowList(payload),
+            TypeStartWindowCast when payload.Length == 9 => new StartWindowCast(
+                BinaryPrimitives.ReadUInt32BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[4..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[6..]), payload[8]),
+            TypeWindowCastStarted when payload.Length >= 8 => new WindowCastStarted(
+                BinaryPrimitives.ReadUInt32BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[4..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[6..]), OnlyText(payload[8..])),
+            TypeWindowState when payload.Length == 1 && Enum.IsDefined((WindowCondition)payload[0]) => new WindowState((WindowCondition)payload[0]),
+            TypeSetWindowInFront when payload.Length == 1 && payload[0] <= 1 => new SetWindowInFront(payload[0] == 1),
             _ when KnownTypes.Contains(body[0]) => throw new ProtocolException($"Malformed message of type 0x{body[0]:X2}"),
             _ => new UnknownMessage(body[0]),
         };
@@ -254,6 +279,24 @@ public static class ProtocolCodec
         }
         if (!rest.IsEmpty) throw new ProtocolException("Malformed display list");
         return new DisplayList(displays);
+    }
+
+    private static WindowList DecodeWindowList(ReadOnlySpan<byte> payload)
+    {
+        if (payload.IsEmpty) throw new ProtocolException("Malformed window list");
+        var count = payload[0];
+        var rest = payload[1..];
+        var windows = new List<WindowInfo>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (rest.Length < 9 || (rest[8] & ~1) != 0) throw new ProtocolException("Malformed window list");
+            var (id, width, height, minimized) = (BinaryPrimitives.ReadUInt32BigEndian(rest), BinaryPrimitives.ReadUInt16BigEndian(rest[4..]),
+                BinaryPrimitives.ReadUInt16BigEndian(rest[6..]), rest[8] == 1);
+            rest = rest[9..];
+            windows.Add(new WindowInfo(id, ReadUtf8WithLength(ref rest), ReadUtf8WithLength(ref rest), width, height, minimized));
+        }
+        if (!rest.IsEmpty) throw new ProtocolException("Malformed window list");
+        return new WindowList(windows);
     }
 
     private static TouchFrame DecodeTouchFrame(ReadOnlySpan<byte> payload)
@@ -330,6 +373,8 @@ public static class ProtocolCodec
         BinaryPrimitives.WriteUInt16BigEndian(bytes, checked((ushort)value));
         return bytes;
     }
+
+    private static byte[] UInt32(uint value) => Int32(unchecked((int)value));
 
     private static byte[] Int32(int value)
     {

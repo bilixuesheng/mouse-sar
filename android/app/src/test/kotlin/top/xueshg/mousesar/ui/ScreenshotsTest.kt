@@ -34,7 +34,12 @@ import org.junit.Test
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.PopupComposePage
 import top.xueshg.mousesar.cast.CastScreen
+import top.xueshg.mousesar.cast.CastTargetList
+import top.xueshg.mousesar.cast.WindowBar
 import top.xueshg.mousesar.connection.PairedPc
+import top.xueshg.mousesar.core.protocol.DisplayInfo
+import top.xueshg.mousesar.core.protocol.WindowCondition
+import top.xueshg.mousesar.core.protocol.WindowInfo
 import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.home.PairPage
 import top.xueshg.mousesar.home.PairTarget
@@ -195,6 +200,34 @@ class ScreenshotsTest {
             Transfer(4, pc, "截图.png", 220_000, true, TransferState.Waiting),
         )
         paparazzi.snapshot { Page { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(16.dp)) { SettingGroup("文件") { files.forEach { TransferRow(it) } } } } }
+    }
+
+    /** 投什么, and the bar over the picture of a window that is controlled on its own. */
+    @Test
+    fun castTargets() = paparazzi.snapshot {
+        Page(dark = true) {
+            CastTargetList(
+                listOf(DisplayInfo(0, "显示器 1", 2560, 1440, true), DisplayInfo(1, "显示器 2", 1920, 1080, false)),
+                listOf(
+                    WindowInfo(1, "预算 2027.xlsx - Excel", "Microsoft Excel", 1600, 1000, false),
+                    WindowInfo(2, "一个标题特别特别长的网页，长到一行根本放不下 - Microsoft Edge", "Microsoft Edge", 1280, 900, false),
+                    WindowInfo(3, "随便写写.txt - 记事本", "记事本", 800, 600, true),
+                ),
+                display = 0, window = 1, {}, {},
+            )
+        }
+    }
+
+    @Test
+    fun castWindowBar() = paparazzi.snapshot {
+        Page(dark = true) {
+            Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                WindowBar("预算 2027.xlsx - Excel", WindowCondition.Normal, false, {}, {}, {})
+                WindowBar("预算 2027.xlsx - Excel", WindowCondition.Normal, true, {}, {}, {})
+                WindowBar("随便写写.txt - 记事本", WindowCondition.Minimized, false, {}, {}, {})
+                WindowBar("某个游戏", WindowCondition.IgnoresInput, false, {}, {}, {})
+            }
+        }
     }
 
     /** 投屏 with its keyboard panel, upright (function keys) and sideways (the whole keyboard). */

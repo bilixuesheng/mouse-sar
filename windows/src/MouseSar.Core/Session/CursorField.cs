@@ -10,9 +10,10 @@ namespace MouseSar.Core.Session;
 /// <param name="Label">The device name to show beside the cursor, or null.</param>
 /// <param name="Angle">Tilt in degrees around the hotspot, clockwise: the cursor leans into its motion and sways back.</param>
 /// <param name="Size">光标大小 the user chose: 1 is the normal size.</param>
+/// <param name="Window">The window this cursor belongs to (单独控制窗口): it is drawn on that one alone. 0: on top of everything.</param>
 public sealed record CursorVisual(
     int DeviceId, double X, double Y, CursorStyle Style, double Scale, double BlurX, double BlurY,
-    int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0, double Size = 1)
+    int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0, double Size = 1, uint Window = 0)
 {
     /// <summary>The longest motion blur there is, in pixels.</summary>
     public const double MaxBlur = 140;
@@ -88,6 +89,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         public (double X0, double Y0, double X1, double Y1, TimeSpan Start)? Flight { get; set; }
         public List<MouseButton> Held { get; } = [];
         public bool Gone { get; set; }
+
+        /// <summary>单独控制窗口: the window it stays on, and where that is.</summary>
+        public (uint Id, WindowPlace Place)? Window { get; set; }
         public double Angle { get; set; }
         public double AngularVelocity { get; set; }
         public TimeSpan? LastFrame { get; set; }
@@ -132,13 +136,48 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public void MoveBy(int deviceId, int dx, int dy)
     {
         if (!_cursors.TryGetValue(deviceId, out var cursor)) return;
-        var (left, top, width, height) = desktop.VirtualScreen();
+        var (left, top, width, height) = cursor.Window is { Place: var on } ? (on.Left, on.Top, on.Width, on.Height) : desktop.VirtualScreen();
         var x = Math.Clamp(cursor.X + dx, left, left + width - 1);
         var y = Math.Clamp(cursor.Y + dy, top, top + height - 1);
         (cursor.X, cursor.Y) = (x, y);
         cursor.LastMove = clock();
         cursor.Flight = null;
         if (_owner == cursor) desktop.SetCursorPosition(Round(x), Round(y));
+    }
+
+    /// <summary>
+    /// 单独控制窗口: keeps the device's cursor on a window, which may move: the cursor goes along with it. One that is
+    /// elsewhere appears in the window's middle.
+    /// </summary>
+    public void KeepOn(int deviceId, uint window, WindowPlace place)
+    {
+        if (!_cursors.TryGetValue(deviceId, out var cursor) || cursor.Window == (window, place)) return;
+        if (cursor.Window is { } before && before.Id == window)
+        {
+            var (dx, dy) = (place.Left - before.Place.Left, place.Top - before.Place.Top);
+            var x = Math.Clamp(cursor.X + dx, place.Left, place.Left + Math.Max(0, place.Width - 1));
+            var y = Math.Clamp(cursor.Y + dy, place.Top, place.Top + Math.Max(0, place.Height - 1));
+            (cursor.X, cursor.Y) = (x, y);
+            cursor.Drawn = (cursor.Drawn.X + dx, cursor.Drawn.Y + dy);
+        }
+        else if (!place.Contains(cursor.X, cursor.Y))
+        {
+            (cursor.X, cursor.Y) = (place.Left + place.Width / 2, place.Top + place.Height / 2);
+            (cursor.Drawn, cursor.Pull, cursor.Flight) = ((cursor.X, cursor.Y), (0, 0), null);
+        }
+        cursor.Window = (window, place);
+    }
+
+    /// <summary>The device's cursor may go anywhere again.</summary>
+    public void LetGo(int deviceId)
+    {
+        if (_cursors.TryGetValue(deviceId, out var cursor)) cursor.Window = null;
+    }
+
+    /// <summary>Shows a click that something else carries out.</summary>
+    public void ShowClick(int deviceId)
+    {
+        if (_cursors.TryGetValue(deviceId, out var cursor)) cursor.ClickStart = clock();
     }
 
     public void Press(int deviceId, MouseButton button)
@@ -203,14 +242,14 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     }
 
     /// <summary>Cursors that came to rest somewhere new, and where: their style should be inferred there.</summary>
-    public IReadOnlyList<(int DeviceId, double X, double Y)> StylesToInfer()
+    public IReadOnlyList<(int DeviceId, uint Window, double X, double Y)> StylesToInfer()
     {
         var now = clock();
         return [.. _cursors.Values
             .Where(c => now - c.LastMove >= RestBeforeInference)
             .Where(c => c.Flight is not { } f || now - f.Start >= FlightDuration)
             .Where(c => c.StyleKnownAt != (c.X, c.Y))
-            .Select(c => (c.DeviceId, c.X, c.Y))];
+            .Select(c => (c.DeviceId, c.Window?.Id ?? 0, c.X, c.Y))];
     }
 
     /// <summary>Applies an inferred style, unless the cursor has moved on since (then it will be asked again).</summary>
@@ -237,7 +276,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
             var shorten = Math.Min(1, CursorVisual.MaxBlur / Math.Max(Math.Sqrt(blurX * blurX + blurY * blurY), 1e-9));
             var a = c.Appearance;
             return new CursorVisual(c.DeviceId, c.Drawn.X, c.Drawn.Y, c.Style, ClickScaleAt(c, now), blurX * shorten, blurY * shorten,
-                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle, a.SizePercent / 100.0);
+                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle, a.SizePercent / 100.0, c.Window?.Id ?? 0);
         })];
     }
 

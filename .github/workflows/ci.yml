@@ -52,6 +52,10 @@ jobs:
       - name: Probe (cast the screen for 4 s, with the graphics driver and the compatible way; the clipboard)
         working-directory: windows
         run: dotnet run --project tools/MouseSar.CastProbe -c Release -- ../dist/cast-probe.h264 4
+      - name: Probe (control covered windows on their own, without the real mouse)
+        if: success() || failure()
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.WindowProbe -c Release -- ../dist
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -61,6 +65,7 @@ jobs:
             dist/screenshot.png
             dist/cast-probe*.h264
             dist/cursors.png
+            dist/window-*
           if-no-files-found: error
 
   android:

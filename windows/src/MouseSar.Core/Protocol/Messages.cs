@@ -177,6 +177,46 @@ public sealed record FileRefused(string Reason) : Message;
 /// <summary>The receiving side has the whole file safely stored.</summary>
 public sealed record FileDone : Message;
 
+/// <summary>单独控制窗口: asks for the <see cref="WindowList"/>.</summary>
+public sealed record RequestWindows : Message;
+
+/// <summary>A program's window that can be controlled on its own. <see cref="Id"/> is its HWND, which fits in 32 bits.</summary>
+public sealed record WindowInfo(uint Id, string Title, string Program, int Width, int Height, bool Minimized);
+
+/// <summary>The windows open on the 电脑端, front to back, answering <see cref="RequestWindows"/>.</summary>
+public sealed record WindowList(IReadOnlyList<WindowInfo> Windows) : Message
+{
+    public bool Equals(WindowList? other) => other is not null && Windows.SequenceEqual(other.Windows);
+
+    public override int GetHashCode() => Windows.Aggregate(0, HashCode.Combine);
+}
+
+/// <summary>
+/// 单独控制窗口: 投屏 of just this window, with all further input of this 手机端 going to it alone, until the cast stops or
+/// another begins. The settings are those of <see cref="StartCast"/>. A minimized window is brought back behind the others.
+/// </summary>
+public sealed record StartWindowCast(uint WindowId, int MaxHeight, int BitrateKbps, int Fps) : Message;
+
+/// <summary>The window's 投屏 is set up, like <see cref="CastStarted"/>.</summary>
+public sealed record WindowCastStarted(uint WindowId, int Width, int Height, string Title) : Message;
+
+/// <summary>Something about the controlled window that its user should know; sent whenever it changes.</summary>
+public sealed record WindowState(WindowCondition State) : Message;
+
+public enum WindowCondition : byte
+{
+    Normal = 0,
+
+    /// <summary>Minimized at the PC: its picture stands still until it is started again.</summary>
+    Minimized = 1,
+
+    /// <summary>The program did not take input in the background: it has to come to the front (<see cref="SetWindowInFront"/>).</summary>
+    IgnoresInput = 2,
+}
+
+/// <summary>Whether the controlled window should come to the front and get real mouse and keyboard input, for programs that need it.</summary>
+public sealed record SetWindowInFront(bool On) : Message;
+
 /// <summary>A type this version does not know, from a newer one: to be ignored.</summary>
 public sealed record UnknownMessage(byte Type) : Message;
 

@@ -121,6 +121,23 @@ class ProtocolGoldenSampleTest {
             "FileAccepted" -> FileAccepted
             "FileRefused" -> FileRefused(fields.getValue("reason"))
             "FileDone" -> FileDone
+            "RequestWindows" -> RequestWindows
+            "WindowList" -> WindowList(
+                fields.getValue("windows").takeIf { it.isNotEmpty() }?.split(";")?.map { w ->
+                    val p = w.split(":")
+                    val (width, height) = p[1].split("x")
+                    WindowInfo(p[0].toLong(), p[3], p[4], width.toInt(), height.toInt(), p[2] == "minimized")
+                } ?: emptyList(),
+            )
+            "StartWindowCast" -> StartWindowCast(
+                fields.getValue("windowId").toLong(), fields.getValue("maxHeight").toInt(),
+                fields.getValue("bitrateKbps").toInt(), fields.getValue("fps").toInt(),
+            )
+            "WindowCastStarted" -> WindowCastStarted(
+                fields.getValue("windowId").toLong(), fields.getValue("width").toInt(), fields.getValue("height").toInt(), fields.getValue("title"),
+            )
+            "WindowState" -> WindowState(WindowCondition.valueOf(fields.getValue("state")))
+            "SetWindowInFront" -> SetWindowInFront(fields.getValue("on").toBooleanStrict())
             else -> error("Unknown message in golden sample: $text")
         }
     }

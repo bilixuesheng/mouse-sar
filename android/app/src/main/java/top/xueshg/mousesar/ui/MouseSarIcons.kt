@@ -55,6 +55,9 @@ object MouseSarIcons {
     val Info = icon { circle(12f, 12f, 8.5f); moveTo(12f, 11.5f); lineTo(12f, 16f); moveTo(12f, 8f); lineTo(12.01f, 8f) }
     val Plus = icon { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val More = icon { for (y in listOf(5.5f, 12f, 18.5f)) circle(12f, y, 0.9f) }
+    val Check = icon { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
+    /** A window with its title bar. */
+    val Window = icon { roundRect(3.5f, 4.5f, 17f, 15f, 2.5f); moveTo(3.5f, 9f); lineTo(20.5f, 9f); moveTo(6.6f, 6.8f); lineTo(6.61f, 6.8f); moveTo(9.2f, 6.8f); lineTo(9.21f, 6.8f) }
     val Down = icon { moveTo(5.5f, 9f); lineTo(12f, 15.5f); lineTo(18.5f, 9f) }
     /** 触屏: a fingertip on rings. */
     val Touch = icon { circle(12f, 12f, 2.6f); circle(12f, 12f, 8f) }

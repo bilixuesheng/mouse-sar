@@ -129,6 +129,40 @@ data class FileRefused(val reason: String) : Message
 /** The file arrived whole and is stored. */
 data object FileDone : Message
 
+/** 单独控制窗口: asks for the [WindowList]. */
+data object RequestWindows : Message
+
+/** A program's window that can be controlled on its own. */
+data class WindowInfo(val id: Long, val title: String, val program: String, val width: Int, val height: Int, val minimized: Boolean)
+
+/** The windows open on the 电脑端, front to back. */
+data class WindowList(val windows: List<WindowInfo>) : Message
+
+/**
+ * 单独控制窗口: 投屏 of just this window; from then on all input goes to it alone, until the cast stops or another begins.
+ * The settings are those of [StartCast].
+ */
+data class StartWindowCast(val windowId: Long, val maxHeight: Int, val bitrateKbps: Int, val fps: Int) : Message
+
+/** The window's 投屏 is set up, like [CastStarted]. */
+data class WindowCastStarted(val windowId: Long, val width: Int, val height: Int, val title: String) : Message
+
+/** Something about the controlled window that its user should know; sent whenever it changes. */
+data class WindowState(val state: WindowCondition) : Message
+
+enum class WindowCondition(val code: Int) {
+    Normal(0),
+
+    /** Minimized at the PC: its picture stands still until the cast is started again. */
+    Minimized(1),
+
+    /** The program did not take input in the background: it has to come to the front ([SetWindowInFront]). */
+    IgnoresInput(2),
+}
+
+/** Whether the controlled window should come to the front and get real mouse and keyboard input. */
+data class SetWindowInFront(val on: Boolean) : Message
+
 /** A message of a type this version does not know: from a newer 电脑端, to be ignored. */
 data class UnknownMessage(val type: Int) : Message
 
