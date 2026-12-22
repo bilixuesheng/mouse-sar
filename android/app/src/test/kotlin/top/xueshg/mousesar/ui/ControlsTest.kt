@@ -8,8 +8,10 @@ import android.os.Vibrator
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
@@ -33,6 +36,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -41,6 +45,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.test.core.app.ApplicationProvider
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -219,5 +224,36 @@ class ControlsTest {
         compose.setContent { MouseSarTheme { AppRoot({}, openTab = AppTab.Settings, onTabOpened = { opened = true }) } }
         compose.onNodeWithText("触控板与键盘").assertIsDisplayed()
         assertTrue(opened)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a page lies over the one it was opened from, both opening and going back`() {
+        var page by mutableStateOf<SubPage?>(null)
+        lateinit var screen: View
+        compose.setContent {
+            screen = LocalView.current
+            Pages(page, Modifier.fillMaxSize().background(Color.White)) {
+                Box(Modifier.fillMaxSize().testTag("${it ?: "tabs"}").background(if (it == SubPage.Touchpad) Color.Red else Color.Green))
+            }
+        }
+        for (to in listOf(SubPage.Touchpad, null)) {
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            page = to
+            var between = 0
+            repeat(40) {
+                compose.mainClock.advanceTimeByFrame()
+                val left = compose.onAllNodesWithTag("Touchpad").fetchSemanticsNodes().firstOrNull()?.positionInRoot?.x?.roundToInt() ?: return@repeat
+                if (left !in 1..<screen.width - 1) return@repeat
+                compose.runOnUiThread {
+                    val picture = createBitmap(screen.width, screen.height).also { screen.draw(Canvas(it)) }
+                    assertEquals("at its edge, on the way to ${to ?: "the tabs"}", Color.Red, Color(picture.getPixel(left + 1, screen.height / 2)))
+                }
+                between++
+            }
+            assertTrue("it was seen on the way ($between times)", between > 3)
+            compose.mainClock.autoAdvance = true
+        }
     }
 }

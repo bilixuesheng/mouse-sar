@@ -8,8 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -32,7 +30,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -90,7 +87,6 @@ private val BarMargin = 8.dp
  * Connecting jumps to the tab chosen in 连接与后台, disconnecting back to 主页. A [SubPage] covers all of it, bar included.
  * [openTab] asks for one of the pages (the 悬浮窗 handing over), [openSend] for 互传, for something another app shared.
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppRoot(
     openFloating: () -> Unit,
@@ -154,7 +150,6 @@ fun AppRoot(
     val sideways = configuration.screenWidthDp > configuration.screenHeightDp
     val pageBehind = rememberLayerBackdrop()
     val blackBehind = rememberCanvasBackdrop { drawRect(Color.Black) }
-    val pages = rememberSaveableStateHolder()
     HideSystemBars(casting && (full || sideways))
     val back = {
         subPage = under
@@ -166,35 +161,29 @@ fun AppRoot(
         // What the bar's glass shows. The background belongs to it: a layer with gaps lets the page through a second time.
         // The video stays out of it (a TextureView recorded into another layer may not update); 投屏 is black there anyway.
         val behindBar = if (tab == AppTab.Cast) Modifier else Modifier.layerBackdrop(pageBehind)
-        SharedTransitionLayout(Modifier.fillMaxSize().then(behindBar).background(MaterialTheme.colorScheme.surface)) {
-            AnimatedContent(subPage, Modifier.fillMaxSize(), transitionSpec = { pageTransition() }, label = "page") { page ->
-                CompositionLocalProvider(LocalSharedTransition provides this@SharedTransitionLayout, LocalPageVisibility provides this) {
-                    pages.SaveableStateProvider(page?.name ?: "tabs") {
-                        when (page) {
-                            null -> Tabs(
-                                tab, sideways, full, onFull = { full = it },
-                                open = { subPage = it },
-                                openPairing = { pairTarget = it; subPage = SubPage.Pair },
-                                openFloating = openFloating,
-                            )
-                            SubPage.Touchpad -> TouchpadSettings(back)
-                            SubPage.Cursor -> CursorSettings(back)
-                            SubPage.Cast -> CastSettings(back)
-                            SubPage.Floating -> FloatingSettings(back, openFloating)
-                            SubPage.Connection -> ConnectionSettings(back)
-                            SubPage.Appearance -> AppearanceSettings(back)
-                            SubPage.About -> AboutPage(back)
-                            SubPage.Send -> SendPage(
-                                onPopup = { under = SubPage.Send; subPage = SubPage.Popup },
-                                onBrowse = { under = SubPage.Send; subPage = SubPage.Browse },
-                                back,
-                            )
-                            SubPage.Browse -> BrowsePage(back)
-                            SubPage.Popup -> PopupComposePage(onSend = { ConnectionManager.send(listOf(it)) }, back)
-                            SubPage.Pair -> PairPage(pairTarget, back)
-                        }
-                    }
-                }
+        Pages(subPage, Modifier.fillMaxSize().then(behindBar).background(MaterialTheme.colorScheme.surface)) { page ->
+            when (page) {
+                null -> Tabs(
+                    tab, sideways, full, onFull = { full = it },
+                    open = { subPage = it },
+                    openPairing = { pairTarget = it; subPage = SubPage.Pair },
+                    openFloating = openFloating,
+                )
+                SubPage.Touchpad -> TouchpadSettings(back)
+                SubPage.Cursor -> CursorSettings(back)
+                SubPage.Cast -> CastSettings(back)
+                SubPage.Floating -> FloatingSettings(back, openFloating)
+                SubPage.Connection -> ConnectionSettings(back)
+                SubPage.Appearance -> AppearanceSettings(back)
+                SubPage.About -> AboutPage(back)
+                SubPage.Send -> SendPage(
+                    onPopup = { under = SubPage.Send; subPage = SubPage.Popup },
+                    onBrowse = { under = SubPage.Send; subPage = SubPage.Browse },
+                    back,
+                )
+                SubPage.Browse -> BrowsePage(back)
+                SubPage.Popup -> PopupComposePage(onSend = { ConnectionManager.send(listOf(it)) }, back)
+                SubPage.Pair -> PairPage(pairTarget, back)
             }
         }
 

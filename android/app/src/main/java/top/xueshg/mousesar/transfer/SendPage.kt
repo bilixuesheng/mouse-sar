@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.POPUP_CONTAINER
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.protocol.SetClipboardSync
 import top.xueshg.mousesar.settings.AppSettings
@@ -72,7 +73,7 @@ fun SendPage(onPopup: () -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
     val storage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) { if (PhoneFiles.needsPermission(context)) storage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
 
-    SubPageFrame("互传", onBack, Modifier.sharedContainer(SEND_CONTAINER)) {
+    SubPageFrame("互传", onBack, Modifier.sharedContainer(SEND_CONTAINER, page = true)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Tile("发照片和视频", MouseSarIcons.Photo, Modifier.weight(1f)) {
@@ -92,7 +93,7 @@ fun SendPage(onPopup: () -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
                 ConnectionManager.send(listOf(SetClipboardSync(it)))
                 if (it) Transfers.syncClipboard(context)
             }
-            PageRow("弹窗消息", "在电脑上弹出一段文字", MouseSarIcons.Message, onPopup)
+            PageRow("弹窗消息", "在电脑上弹出一段文字", MouseSarIcons.Message, Modifier.sharedContainer(POPUP_CONTAINER), onPopup)
         }
         SettingGroup(
             "文件",

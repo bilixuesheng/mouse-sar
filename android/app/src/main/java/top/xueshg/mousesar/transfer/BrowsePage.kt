@@ -111,7 +111,7 @@ fun BrowsePage(onBack: () -> Unit) {
         onDownload = { Transfers.download(context, it) },
         onUpload = { uris, folder -> Transfers.sendFiles(context, uris, folder) },
         onBack,
-        Modifier.sharedContainer(BROWSE_CONTAINER),
+        Modifier.sharedContainer(BROWSE_CONTAINER, page = true),
     )
 }
 
