@@ -37,8 +37,8 @@ public partial class App : Application
         try
         {
             _background = new Background(ShowMainWindow, ExitApp);
-            // 开机自启 starts quietly in the tray; a manual launch shows the window.
-            if (!Environment.GetCommandLineArgs().Contains(Autostart.LaunchArgument)) ShowMainWindow();
+            // 开机自启 starts quietly in the tray; a manual launch shows the window, unless the user does not want that either.
+            if (!Environment.GetCommandLineArgs().Contains(Autostart.LaunchArgument) && !_background.Settings.StartInTray) ShowMainWindow();
         }
         catch (Exception e)
         {

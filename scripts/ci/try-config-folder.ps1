@@ -1,0 +1,138 @@
+# Tries 配置目录 and "启动时只待在托盘" in the finished 电脑端 the way a user does, through its buttons, and leaves screenshots.
+# For CI: it takes this computer's own Mouse SAR configuration apart.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Shots)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+if (-not $env:CI) { throw 'Only for CI: this replaces the configuration of the Mouse SAR on this computer.' }
+
+$Exe = (Resolve-Path $Exe).Path
+$program = Split-Path $Exe
+$note = Join-Path $program 'config-folder.txt'
+$usual = Join-Path $env:LOCALAPPDATA 'MouseSar'
+$beside = Join-Path $program 'MouseSarData'
+$place = Join-Path $env:SystemDrive '\mousesar-picked'
+$picked = Join-Path $place 'MouseSarData'
+$desktop = [System.Windows.Automation.AutomationElement]::RootElement
+$automation = [System.Windows.Automation.AutomationElement]
+$script:app = $null
+
+function Wait-Until([string]$what, [scriptblock]$done) {
+    for ($i = 0; $i -lt 100; $i++) {
+        $found = & $done
+        if ($found) { return $found }
+        if ($script:app.HasExited) { throw "MouseSar.exe ended ($($script:app.ExitCode)) before: $what" }
+        Start-Sleep -Milliseconds 200
+    }
+    Save-Shot 'failed'
+    throw "Never happened: $what"
+}
+
+function Is($property, $value) { New-Object System.Windows.Automation.PropertyCondition $property, $value }
+function Both($a, $b) { New-Object System.Windows.Automation.AndCondition $a, $b }
+
+function Get-Window {
+    $desktop.FindFirst('Children', (Both (Is $automation::ProcessIdProperty $script:app.Id) (Is $automation::NameProperty 'Mouse SAR')))
+}
+
+function Find([string]$id) {
+    Wait-Until "$id is in the window" { $w = Get-Window; if ($w) { $w.FindFirst('Descendants', (Is $automation::AutomationIdProperty $id)) } }
+}
+
+function Press([string]$id) {
+    Wait-Until "$id can be pressed" { (Find $id).Current.IsEnabled } | Out-Null
+    (Find $id).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Save-Shot([string]$name) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $shot = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+    $shot.Save((Join-Path (Resolve-Path $Shots).Path "config-$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+}
+
+function Start-App { $script:app = Start-Process $Exe -PassThru }
+function Stop-App { Stop-Process -Id $script:app.Id -Force; $script:app.WaitForExit(); Start-Sleep -Milliseconds 500 }
+function Get-Identity([string]$folder) {
+    $file = Join-Path $folder 'identity.pfx'
+    if (Test-Path $file) { (Get-FileHash $file).Hash }
+}
+function Assert([bool]$ok, [string]$what) {
+    if (-not $ok) { Save-Shot 'failed'; throw "WRONG: $what" }
+    Write-Host "ok   $what"
+}
+
+Start-App
+Find 'ConfigBesideButton' | Out-Null
+$mine = Get-Identity $usual
+Assert ($null -ne $mine) 'the identity is in the usual folder at first'
+(Find 'ConfigPickButton').SetFocus() # scrolls there
+Start-Sleep -Seconds 1
+Save-Shot 'usual'
+
+Press 'ConfigBesideButton'
+Wait-Until 'the configuration is beside the program' { (Get-Identity $beside) -eq $mine -and -not (Get-Identity $usual) } | Out-Null
+Assert ((Get-Content $note -Raw) -eq 'MouseSarData') 'it moved beside the program'
+$access = Get-Acl (Join-Path $beside 'identity.pfx')
+$access.Access | ForEach-Object { Write-Host "       $($_.IdentityReference) $($_.FileSystemRights)" }
+Assert (-not ($access.Access.IdentityReference.Value -match 'Users|Everyone')) 'nobody else may read the identity there'
+
+(Find 'StartInTraySwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+Wait-Until 'the settings are saved beside the program' { (Get-Content (Join-Path $beside 'settings.json') -Raw -ErrorAction SilentlyContinue) -match '"StartInTray": true' } | Out-Null
+(Find 'ConfigPickButton').SetFocus()
+Start-Sleep -Seconds 1
+Save-Shot 'beside'
+
+Stop-App
+Start-App
+Wait-Until 'it answers' { Get-NetTCPConnection -LocalPort 47800 -State Listen -ErrorAction SilentlyContinue } | Out-Null
+Start-Sleep -Seconds 3
+Assert ($null -eq (Get-Window)) 'started only in the tray'
+Assert ((Get-Identity $beside) -eq $mine -and -not (Get-Identity $usual)) 'with the identity beside the program'
+Start-Process $Exe
+Wait-Until 'the window comes when it is started once more' { Get-Window } | Out-Null
+
+New-Item -ItemType Directory -Force $place | Out-Null
+Wait-Until 'the button for another folder has the focus' { (Find 'ConfigPickButton').SetFocus(); (Find 'ConfigPickButton').Current.HasKeyboardFocus } | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait(' ') # not Invoke: that only returns once the dialog is closed
+$dialog = Wait-Until 'the dialog for a folder opens' {
+    $desktop.FindFirst('Descendants', (Both (Is $automation::ProcessIdProperty $script:app.Id) (Is $automation::ClassNameProperty '#32770')))
+}
+Start-Sleep -Seconds 1
+Save-Shot 'pick'
+$dialog.FindFirst('Descendants', (Is $automation::AutomationIdProperty '1152')).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($place)
+$dialog.FindFirst('Descendants', (Both (Is $automation::AutomationIdProperty '1') (Is $automation::ControlTypeProperty ([System.Windows.Automation.ControlType]::Button)))).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+Wait-Until 'the configuration is in the folder that was picked' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) } | Out-Null
+Assert ((Get-Content $note -Raw) -eq $picked) 'it moved to the folder that was picked'
+
+# As after the drive with the program was put back: the place is forgotten, and there is a new identity.
+Stop-App
+Remove-Item $note
+Start-App
+Start-Sleep -Seconds 3
+Start-Process $Exe
+Find 'ConfigBesideButton' | Out-Null
+$new = Get-Identity $usual
+Assert ($new -and $new -ne $mine) 'without the note it starts anew'
+New-Item -ItemType Directory -Force $beside | Out-Null
+Copy-Item "$picked\*" $beside
+Press 'ConfigBesideButton'
+Find 'PrimaryButton' | Out-Null
+Start-Sleep -Seconds 1
+Save-Shot 'conflict'
+Press 'PrimaryButton'
+Wait-Until 'it takes the configuration that is there' { Test-Path $note } | Out-Null
+Assert ((Get-Identity $beside) -eq $mine) 'the configuration that was there already is kept'
+Stop-App
+Start-App
+Start-Sleep -Seconds 3
+Start-Process $Exe
+Find 'ConfigUsualButton' | Out-Null
+
+# Over the one that is there.
+Press 'ConfigUsualButton'
+Find 'SecondaryButton' | Out-Null
+Press 'SecondaryButton'
+Wait-Until 'it is back in the usual folder' { (Get-Identity $usual) -eq $mine -and -not (Test-Path $beside) } | Out-Null
+Assert (-not (Test-Path $note)) 'back to the usual folder without a trace'
+Stop-App
+Remove-Item -Recurse $usual, $place

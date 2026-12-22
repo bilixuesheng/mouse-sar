@@ -274,6 +274,7 @@ public sealed class TransferTests : IDisposable
         var hidden = Path.Combine(Disk, ".hidden");
         File.WriteAllText(hidden, "");
         if (OperatingSystem.IsWindows()) File.SetAttributes(hidden, FileAttributes.Hidden);
+        Directory.CreateDirectory(Path.Combine(Disk, "MouseSarData")); // the 配置目录, which holds this computer's identity
 
         var entries = List(Disk);
 

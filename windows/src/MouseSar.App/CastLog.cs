@@ -1,12 +1,12 @@
 namespace MouseSar.App;
 
-/// <summary>What 投屏 did, in %LocalAppData%\MouseSar\cast.log: which encoder and graphics card, and what went wrong.</summary>
+/// <summary>What 投屏 did, in cast.log in the 配置目录: which encoder and graphics card, and what went wrong.</summary>
 internal static class CastLog
 {
     private const int MaxBytes = 256 * 1024;
     private static readonly Lock Gate = new();
 
-    public static readonly string Path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(CrashReport.LogPath)!, "cast.log");
+    public static string Path => Config.Folder.File("cast.log");
 
     public static void Write(string message, Exception? exception)
     {

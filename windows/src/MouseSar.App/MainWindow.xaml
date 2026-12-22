@@ -115,6 +115,10 @@
                                 <TextBlock Text="已配对的手机连着时，可以翻看所有磁盘、把文件拿到手机、把手机里的文件放进任意文件夹。不能删除、改名或覆盖；隐藏的文件不显示。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                             <ToggleSwitch x:Name="AutostartSwitch" Header="开机自启（最高权限，不弹 UAC）" IsEnabled="False" Toggled="OnAutostartToggled" />
+                            <StackPanel Spacing="4">
+                                <ToggleSwitch x:Name="StartInTraySwitch" Header="启动时不弹出窗口，只待在托盘" Toggled="OnStartInTrayToggled" />
+                                <TextBlock Text="点一下托盘图标，或再打开一次程序，就会出来。开机自启时一直是这样。" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <NumberBox x:Name="PortBox" Header="监听端口" Minimum="1" Maximum="65535" SpinButtonPlacementMode="Hidden" Width="160" />
                                 <Button Content="保存" VerticalAlignment="Bottom" Click="OnSavePortClicked" />
@@ -123,6 +127,22 @@
                                 <TextBox x:Name="HotkeyBox" Header="一键断开所有手机端（点这里，再按下新的组合键）" Width="300" IsReadOnly="True"
                                          PreviewKeyDown="OnHotkeyKeyDown" />
                                 <Button Content="保存" VerticalAlignment="Bottom" Click="OnSaveHotkeyClicked" />
+                            </StackPanel>
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="配置目录" />
+                                    <TextBlock x:Name="ConfigPathText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ConfigBesideButton" Content="放到软件目录" Click="OnConfigBesideClicked" />
+                                    <Button x:Name="ConfigPickButton" Content="选文件夹…" Click="OnConfigPickClicked" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ConfigUsualButton" Content="恢复默认位置" Click="OnConfigUsualClicked" />
+                                    <Button Content="打开" Click="OnConfigOpenClicked" />
+                                </StackPanel>
+                                <TextBlock x:Name="ConfigHint" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <TextBlock x:Name="SettingsHint" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

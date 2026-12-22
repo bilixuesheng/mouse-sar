@@ -1,10 +1,11 @@
 using MouseSar.Core.Protocol;
+using MouseSar.Core.Settings;
 
 namespace MouseSar.Core.Transfer;
 
 /// <summary>
-/// 浏览磁盘: what a 手机端 sees of this 电脑端's folders. Hidden and system files are left out, and a path is only ever one
-/// on a drive: no network shares, devices or alternate data streams.
+/// 浏览磁盘: what a 手机端 sees of this 电脑端's folders. Hidden and system files are left out, as is the 配置目录, and a path is
+/// only ever one on a drive: no network shares, devices or alternate data streams.
 /// </summary>
 /// <param name="places">Usual folders such as 桌面, by name; those that are not there are left out.</param>
 public sealed class PcFolders(IReadOnlyList<(string Name, string Path)> places)
@@ -18,7 +19,8 @@ public sealed class PcFolders(IReadOnlyList<(string Name, string Path)> places)
     /// <summary>What is in the folder, or for an empty path the usual folders and the drives.</summary>
     public IEnumerable<PcEntry> List(string path)
     {
-        if (path.Length > 0) return new DirectoryInfo(Full(path)).EnumerateFileSystemInfos("*", Visible).Select(Describe);
+        if (path.Length > 0) return new DirectoryInfo(Full(path)).EnumerateFileSystemInfos("*", Visible)
+            .Where(info => !info.Name.Equals(ConfigFolder.Name, StringComparison.OrdinalIgnoreCase)).Select(Describe);
         return places.Where(p => Directory.Exists(p.Path)).Select(p => new PcEntry(PcEntryKind.Place, p.Name, Path: p.Path)).Concat(Drives());
     }
 

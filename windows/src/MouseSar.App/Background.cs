@@ -23,12 +23,8 @@ namespace MouseSar.App;
 /// </summary>
 internal sealed class Background : IDisposable
 {
-    private static readonly string DataDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouseSar");
-    private static readonly string SettingsPath = Path.Combine(DataDir, "settings.json");
-
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
-    private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Path.Combine(DataDir, "identity.pfx"));
+    private readonly X509Certificate2 _identity = PcIdentity.LoadOrCreate(Config.Folder.File(ConfigFolder.Identity));
     private readonly ControlServer _server;
     private readonly DiscoveryBroadcaster _broadcaster;
     private readonly CastManager _cast;
@@ -44,7 +40,7 @@ internal sealed class Background : IDisposable
     /// <param name="open">Shows the main window. Runs on this thread, as does <paramref name="exit"/>.</param>
     public Background(Action open, Action exit)
     {
-        Settings = PcSettings.Load(SettingsPath);
+        Settings = PcSettings.Load(Config.Folder.File(ConfigFolder.Settings));
         Port = Settings.Port;
         _cast = new CastManager(new ScreenCastSource(() => Session!.CursorFrame()));
         _windows = new WindowPort(_clipboard);
@@ -58,11 +54,13 @@ internal sealed class Background : IDisposable
                 ("视频", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
                 ("音乐", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)),
             ]));
+        var paired = new JsonPairedDeviceStore(() => Config.Folder.File(ConfigFolder.PairedDevices));
+        paired.SaveFailed += e => Say($"已配对的手机没存下来，重启后要重新配对：{e.Message}");
         Session = new SessionCore(new Win32DesktopPort(_ui), new SessionOptions
         {
             PcName = Environment.MachineName,
             ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
-            PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(DataDir, "paired-devices.json")),
+            PairedDeviceStore = paired,
             ScreenCast = _cast,
             Windows = _windows,
             Transfers = Transfers,
@@ -89,6 +87,9 @@ internal sealed class Background : IDisposable
             _tray.Notify($"收到“{file.Name}”", $"来自“{file.DeviceName}”，点按打开所在文件夹", () => ShowInExplorer(file.Path!)));
         Hotkey = new GlobalHotkey(_window.Handle, Session.DisconnectAll);
         if (!Hotkey.Register(Settings.DisconnectHotkey())) Say($"快捷键 {Settings.DisconnectHotkey()} 被其他程序占用，请换一个。");
+
+        if (Config.Folder.Missing is { } missing)
+            Say($"找不到配置目录 {missing}，这次先用默认的。它所在的盘接好后，重启 Mouse SAR 就会再用它。");
 
         _ = Task.Run(() => FirewallRule.Ensure(Environment.ProcessPath!));
         _ = Task.Run(() =>
@@ -128,7 +129,8 @@ internal sealed class Background : IDisposable
     public void Change(PcSettings settings)
     {
         Settings = settings;
-        settings.Save(SettingsPath);
+        try { settings.Save(Config.Folder.File(ConfigFolder.Settings)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say($"设置没存下来，重启后会变回去：{e.Message}"); }
         ApplySettings();
     }
 
