@@ -46,6 +46,12 @@ jobs:
           $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $app.Id -Force
           Write-Host "MouseSar.exe ran for 20 s without crashing"
+      - name: Probe (what the portable app takes: in the tray, with a phone, casting; and whether it gives that back)
+        working-directory: windows
+        run: >
+          dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
+          DOTNET_gcConcurrent=0 DOTNET_GCgen0size=0x200000 DOTNET_GCConserveMemory=5 DOTNET_TieredPGO=0
+          DOTNET_TieredPGO=0,DOTNET_gcConcurrent=0,DOTNET_GCgen0size=0x200000,DOTNET_GCConserveMemory=5
       - name: Cursor sheet (what the 独立光标 looks like)
         working-directory: windows
         run: dotnet run --project tools/MouseSar.CursorSheet -c Release -- ../dist/cursors.png 2
