@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -20,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +42,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.ui.SettingGroup
+import top.xueshg.mousesar.ui.SliderRow
+import top.xueshg.mousesar.ui.SubPageFrame
 import top.xueshg.mousesar.ui.SwitchRow
 import android.graphics.Color as AndroidColor
 import kotlin.math.roundToInt
@@ -57,37 +60,36 @@ private const val SIZE_STEP = 10
  * label. The fill is always black, so there is deliberately no setting for it. Every change reaches the 电脑端 at once.
  */
 @Composable
-fun CursorSettingsSection() {
+fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack) {
     val settings = AppSettings.get(LocalContext.current)
     var picking by remember { mutableStateOf<String?>(null) }
 
     fun sync() = ConnectionManager.send(listOf(settings.cursorAppearance))
 
-    CursorPreview(
-        settings.cursorAppearance,
-        if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
-    )
-    Text("拖动试试，轻点是点击。光标填充固定为黑色。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text("光标大小：${settings.cursorSizePercent}%", style = MaterialTheme.typography.bodyLarge)
-    Slider(
-        value = settings.cursorSizePercent.toFloat(),
-        onValueChange = {
+    SettingGroup(note = "拖动试试，轻点是点击。光标填充固定为黑色。") {
+        CursorPreview(
+            settings.cursorAppearance,
+            if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
+        )
+    }
+    SettingGroup {
+        SliderRow(
+            "光标大小", "${settings.cursorSizePercent}%", settings.cursorSizePercent.toFloat(),
+            CursorAppearance.MIN_SIZE_PERCENT.toFloat()..CursorAppearance.MAX_SIZE_PERCENT.toFloat(),
+        ) {
             val percent = (it / SIZE_STEP).roundToInt() * SIZE_STEP
             if (percent != settings.cursorSizePercent) { settings.cursorSizePercent = percent; sync() }
-        },
-        valueRange = CursorAppearance.MIN_SIZE_PERCENT.toFloat()..CursorAppearance.MAX_SIZE_PERCENT.toFloat(),
-    )
-    ColorRow("边缘颜色", settings.cursorEdgeRgb, onPreset = { settings.cursorEdgeRgb = it; sync() }, onCustom = { picking = "edge" })
-    ColorRow("发光颜色", settings.cursorGlowRgb, onPreset = { settings.cursorGlowRgb = it; sync() }, onCustom = { picking = "glow" })
-    Text("发光强度：${settings.cursorGlowStrength}%", style = MaterialTheme.typography.bodyLarge)
-    Slider(
-        value = settings.cursorGlowStrength.toFloat(),
-        onValueChange = { settings.cursorGlowStrength = it.toInt(); sync() },
-        valueRange = 0f..100f,
-    )
-    SwitchRow("显示设备名标签", "在光标旁显示这台手机的名字，方便区分是谁的光标", settings.cursorShowLabel) {
-        settings.cursorShowLabel = it
-        sync()
+        }
+        ColorRow("边缘颜色", settings.cursorEdgeRgb, onPreset = { settings.cursorEdgeRgb = it; sync() }, onCustom = { picking = "edge" })
+        ColorRow("发光颜色", settings.cursorGlowRgb, onPreset = { settings.cursorGlowRgb = it; sync() }, onCustom = { picking = "glow" })
+        SliderRow("发光强度", "${settings.cursorGlowStrength}%", settings.cursorGlowStrength.toFloat(), 0f..100f) {
+            settings.cursorGlowStrength = it.toInt()
+            sync()
+        }
+        SwitchRow("显示设备名标签", "在光标旁显示这台手机的名字，方便区分是谁的光标", settings.cursorShowLabel) {
+            settings.cursorShowLabel = it
+            sync()
+        }
     }
 
     when (picking) {
@@ -106,16 +108,18 @@ fun CursorSettingsSection() {
 
 @Composable
 private fun ColorRow(title: String, selected: Int, onPreset: (Int) -> Unit, onCustom: () -> Unit) {
-    Text(title, style = MaterialTheme.typography.bodyLarge)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Presets.forEach { rgb -> Swatch(rgb, selected == rgb) { onPreset(rgb) } }
-        // 自由取色: a rainbow swatch, ringed when the current colour is not a preset.
-        Box(
-            Modifier.size(36.dp).clip(CircleShape)
-                .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
-                .border(if (selected !in Presets) 3.dp else 1.dp, MaterialTheme.colorScheme.primary.takeIf { selected !in Presets } ?: MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                .clickable(onClick = onCustom),
-        )
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Presets.forEach { rgb -> Swatch(rgb, selected == rgb) { onPreset(rgb) } }
+            // 自由取色: a rainbow swatch, ringed when the current colour is not a preset.
+            Box(
+                Modifier.size(36.dp).clip(CircleShape)
+                    .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
+                    .border(if (selected !in Presets) 3.dp else 1.dp, MaterialTheme.colorScheme.primary.takeIf { selected !in Presets } ?: MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                    .clickable(onClick = onCustom),
+            )
+        }
     }
 }
 

@@ -3,10 +3,12 @@ package top.xueshg.mousesar.connection
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,6 +111,19 @@ object ConnectionManager {
         val current = _state.value
         _state.value = State.Idle
         (current as? State.Connected)?.connection?.close()
+    }
+
+    /** Tries at once instead of at the end of the current pause: the phone was just taken in hand. */
+    fun retryNow(context: Context) {
+        (_state.value as? State.Reconnecting)?.let { reconnect(context.applicationContext, it.pc) }
+    }
+
+    /** Restores the connection to [pc] after the system had killed the app. */
+    fun resume(context: Context, pc: PairedPc) {
+        if (_state.compareAndSet(State.Idle, State.Reconnecting(pc))) {
+            autoConnectTried = true
+            reconnect(context.applicationContext, pc)
+        }
     }
 
     private suspend fun pairAndAttach(
@@ -219,8 +234,22 @@ object ConnectionManager {
         if (_state.compareAndSet(State.Reconnecting(pc), State.Idle)) _notices.tryEmit(notice)
     }
 
-    /** Runs one connect or pair attempt, keeping [state] right and turning failures into text for the user. */
+    /**
+     * One connect or pair attempt. It goes on when the page that asked for it is left, so [state] never gets stuck
+     * halfway; how it failed is then told as a notice.
+     */
     private suspend fun attempt(label: String, block: suspend () -> String?): String? {
+        val work = scope.async { run(label, block) }
+        return try {
+            work.await()
+        } catch (e: CancellationException) {
+            scope.launch { work.await()?.let(_notices::tryEmit) }
+            throw e
+        }
+    }
+
+    /** Does the work of [attempt], keeping [state] right and turning failures into text for the user. */
+    private suspend fun run(label: String, block: suspend () -> String?): String? {
         autoConnectTried = true
         disconnect()
         _state.value = State.Connecting(label)

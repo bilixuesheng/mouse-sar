@@ -2,6 +2,7 @@ package top.xueshg.mousesar.overlay
 
 import android.content.Intent
 import android.view.MotionEvent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.layout
@@ -52,14 +57,16 @@ import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.ui.CursorShape
 import top.xueshg.mousesar.ui.MouseSarIcons
+import top.xueshg.mousesar.ui.drawCursorArrow
+import top.xueshg.mousesar.ui.drawCursorGlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val TitleBarHeight = 40.dp
 private val MinWidth = 220.dp
 private val MinHeight = 200.dp
-private val BallSize = 52.dp
 private val EdgeGrip = 14.dp
 private val CornerGrip = 28.dp
 
@@ -86,7 +93,7 @@ fun FloatingWindow(
         val (width, height) = screen()
         with(density) { FloatingGeometry(width, height, MinWidth.roundToPx(), MinHeight.roundToPx()) }
     }
-    val ballPx = with(density) { BallSize.roundToPx() }
+    val ballPx = with(density) { settings.floatingBallSize.dp.roundToPx() }
     val collapsed = settings.floatingCollapsed
     val keyboard = settings.floatingKeyboard
 
@@ -102,7 +109,7 @@ fun FloatingWindow(
     }
 
     // Lay the window out whenever it collapses or expands, and when the screen rotates.
-    LaunchedEffect(collapsed, geometry) {
+    LaunchedEffect(collapsed, geometry, ballPx, settings.floatingWidth < 0) {
         if (collapsed) {
             val start = expandedRect()
             val centerX = if (settings.floatingBallX >= 0) settings.floatingBallX + ballPx / 2 else start.x + start.width / 2
@@ -114,6 +121,7 @@ fun FloatingWindow(
         }
     }
     LaunchedEffect(collapsed, keyboard) { onFocusable(keyboard && !collapsed) }
+    LaunchedEffect(settings.floatingAlpha) { onAlpha(settings.floatingAlpha) }
 
     if (collapsed) {
         Ball(
@@ -174,7 +182,7 @@ fun FloatingWindow(
                     Text("透明度", style = MaterialTheme.typography.labelMedium)
                     Slider(
                         value = settings.floatingAlpha,
-                        onValueChange = { settings.floatingAlpha = it; onAlpha(it) },
+                        onValueChange = { settings.floatingAlpha = it },
                         valueRange = AppSettings.MIN_FLOATING_ALPHA..1f,
                         modifier = Modifier.weight(1f).padding(start = 8.dp),
                     )
@@ -303,19 +311,37 @@ private fun BoxScope.ResizeGrips(onResize: (ResizeEdge, Float, Float) -> Unit, o
     )
 }
 
+/** The collapsed 悬浮窗: the user's own 独立光标 on a ball, faded while there is no connection. */
 @Composable
-private fun Ball(onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit, onTap: () -> Unit) {
+internal fun Ball(onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit, onTap: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val settings = AppSettings.get(LocalContext.current)
+    val connected = ConnectionManager.state.collectAsState().value is ConnectionManager.State.Connected
     Box(
         Modifier
             .fillMaxSize()
+            .alpha(if (connected) 1f else 0.6f)
             .clip(CircleShape)
-            .background(colors.primaryContainer)
+            .background(Brush.radialGradient(listOf(colors.surfaceContainerHighest, colors.surfaceContainer)))
             .border(1.dp, colors.outlineVariant, CircleShape)
             .windowDrag(onDrag = onDrag, onEnd = { moved -> if (moved) onDragEnd() else onTap() }, slopPx = 12f),
         contentAlignment = Alignment.Center,
     ) {
-        Text("SAR", color = colors.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
+        // The user's own 独立光标, its glow filling the ball.
+        val look = settings.cursorAppearance
+        Canvas(Modifier.fillMaxSize().semantics { contentDescription = "展开悬浮窗" }) {
+            val arrow = size.minDimension * 0.4f
+            val shape = CursorShape.path(arrow)
+            drawIntoCanvas { canvas ->
+                with(canvas.nativeCanvas) {
+                    save()
+                    translate(center.x - CursorShape.CENTRE_X * arrow, center.y - CursorShape.CENTRE_Y * arrow)
+                    drawCursorGlow(shape, arrow, 1.dp.toPx(), look)
+                    drawCursorArrow(shape, arrow, look)
+                    restore()
+                }
+            }
+        }
     }
 }
 

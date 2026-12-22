@@ -43,6 +43,16 @@ object MouseSarIcons {
     val Opacity = icon { moveTo(12f, 3.5f); quadTo(5.5f, 10.5f, 5.5f, 14f); quadTo(5.5f, 20.5f, 12f, 20.5f); quadTo(18.5f, 20.5f, 18.5f, 14f); quadTo(18.5f, 10.5f, 12f, 3.5f); close(); moveTo(6.5f, 14f); lineTo(17.5f, 14f) }
     val Minimize = icon { moveTo(6f, 12f); lineTo(18f, 12f) }
     val Close = icon { moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); moveTo(17.5f, 6.5f); lineTo(6.5f, 17.5f) }
+    val Back = icon { moveTo(19f, 12f); lineTo(5f, 12f); moveTo(11.5f, 5.5f); lineTo(5f, 12f); lineTo(11.5f, 18.5f) }
+    val Forward = icon { moveTo(9f, 5.5f); lineTo(15.5f, 12f); lineTo(9f, 18.5f) }
+    /** 连接与后台: Wi-Fi arcs over a dot. */
+    val Link = icon {
+        moveTo(3.5f, 9.5f); quadTo(12f, 2.5f, 20.5f, 9.5f); moveTo(6.8f, 13.2f); quadTo(12f, 9f, 17.2f, 13.2f)
+        circle(12f, 17.8f, 1.3f)
+    }
+    /** 外观: half light, half dark. */
+    val Contrast = icon { circle(12f, 12f, 8.5f); moveTo(12f, 3.5f); lineTo(12f, 20.5f); moveTo(12f, 8f); lineTo(18f, 8f); moveTo(12f, 12f); lineTo(20f, 12f); moveTo(12f, 16f); lineTo(18f, 16f) }
+    val Info = icon { circle(12f, 12f, 8.5f); moveTo(12f, 11.5f); lineTo(12f, 16f); moveTo(12f, 8f); lineTo(12.01f, 8f) }
     val Phone = icon { roundRect(6.5f, 2.5f, 11f, 19f, 2.5f); moveTo(10.5f, 18f); lineTo(13.5f, 18f) }
 
     /** The 独立光标 dart, filled. */

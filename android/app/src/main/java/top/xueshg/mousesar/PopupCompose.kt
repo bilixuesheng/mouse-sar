@@ -1,39 +1,32 @@
 package top.xueshg.mousesar
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import top.xueshg.mousesar.core.protocol.PopupMessage
 import top.xueshg.mousesar.settings.AppSettings
-import kotlin.math.roundToInt
+import top.xueshg.mousesar.ui.SectionCard
+import top.xueshg.mousesar.ui.SettingGroup
+import top.xueshg.mousesar.ui.SliderRow
+import top.xueshg.mousesar.ui.SubPageFrame
+import top.xueshg.mousesar.ui.SwitchRow
+import top.xueshg.mousesar.ui.sharedContainer
 
 private const val MAX_TITLE_LENGTH = 50
 private const val MAX_CONTENT_LENGTH = 2000
@@ -41,23 +34,12 @@ private const val MIN_FONT_SIZE = 12f
 private const val MAX_FONT_SIZE = 240f
 private const val MAX_AUTO_CLOSE_SECONDS = 3600
 
-/** Full-screen dialog around [PopupComposeScreen]; open it from the control page's 弹窗消息 entry. */
-@Composable
-fun PopupComposeDialog(onSend: (PopupMessage) -> Unit, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        PopupComposeScreen(
-            onSend = {
-                onSend(it)
-                onDismiss()
-            },
-            onCancel = onDismiss,
-        )
-    }
-}
+/** Ties the page to the button that opens it. */
+const val POPUP_CONTAINER = "popup"
 
 /** Writes one 弹窗消息: title, content, font size, optional auto-close seconds and full screen (all but the text remembered). */
 @Composable
-fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+fun PopupComposePage(onSend: (PopupMessage) -> Unit, onBack: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     var content by rememberSaveable { mutableStateOf("") }
     val settings = AppSettings.get(LocalContext.current)
@@ -70,12 +52,8 @@ fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, mod
     val autoCloseSeconds = autoCloseText.toIntOrNull()?.takeIf { it in 1..MAX_AUTO_CLOSE_SECONDS }
     val canSend = content.isNotBlank() && (!autoClose || autoCloseSeconds != null)
 
-    Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("弹窗消息", style = MaterialTheme.typography.headlineSmall)
+    SubPageFrame("弹窗消息", onBack, Modifier.sharedContainer(POPUP_CONTAINER)) {
+        SectionCard {
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it.take(MAX_TITLE_LENGTH) },
@@ -87,18 +65,13 @@ fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, mod
                 value = content,
                 onValueChange = { content = it.take(MAX_CONTENT_LENGTH) },
                 label = { Text("内容") },
-                minLines = 3,
+                minLines = 4,
                 modifier = Modifier.fillMaxWidth(),
             )
-
-            Text("字号：$fontSize", style = MaterialTheme.typography.titleSmall)
-            Slider(
-                value = fontSize.toFloat(),
-                onValueChange = { settings.popupFontSize = it.roundToInt() },
-                valueRange = MIN_FONT_SIZE..MAX_FONT_SIZE,
-            )
-
-            SwitchRow("自动关闭", autoClose) { settings.popupAutoClose = it }
+        }
+        SettingGroup("显示方式", note = "这些选择会记住，下次不用再调。") {
+            SliderRow("字号", "$fontSize", fontSize.toFloat(), MIN_FONT_SIZE..MAX_FONT_SIZE) { settings.popupFontSize = it.roundToInt() }
+            SwitchRow("自动关闭", if (autoClose) null else "不自动关闭时，对方点“知道了”才会关闭", autoClose) { settings.popupAutoClose = it }
             if (autoClose) {
                 OutlinedTextField(
                     value = autoCloseText,
@@ -111,42 +84,26 @@ fun PopupComposeScreen(onSend: (PopupMessage) -> Unit, onCancel: () -> Unit, mod
                     isError = autoCloseSeconds == null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                Text(
-                    "不自动关闭时，需要对方点“知道了”才会关闭。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(16.dp),
                 )
             }
-            SwitchRow("全屏显示", fullScreen) { settings.popupFullScreen = it }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(onClick = onCancel) { Text("取消") }
-                Button(
-                    enabled = canSend,
-                    onClick = {
-                        onSend(
-                            PopupMessage(
-                                title = title.trim(),
-                                content = content,
-                                fontSize = fontSize,
-                                autoCloseSeconds = if (autoClose) autoCloseSeconds else null,
-                                fullScreen = fullScreen,
-                            ),
-                        )
-                    },
-                ) { Text("发送") }
-            }
+            SwitchRow("全屏显示", null, fullScreen) { settings.popupFullScreen = it }
         }
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Button(
+            enabled = canSend,
+            onClick = {
+                onSend(
+                    PopupMessage(
+                        title = title.trim(),
+                        content = content,
+                        fontSize = fontSize,
+                        autoCloseSeconds = if (autoClose) autoCloseSeconds else null,
+                        fullScreen = fullScreen,
+                    ),
+                )
+                onBack()
+            },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) { Text("发送") }
     }
 }

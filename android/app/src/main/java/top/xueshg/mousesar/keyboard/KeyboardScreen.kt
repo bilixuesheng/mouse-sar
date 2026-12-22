@@ -1,5 +1,6 @@
 package top.xueshg.mousesar.keyboard
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -33,12 +34,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.xueshg.mousesar.core.keyboard.KeyboardTranslator
 import top.xueshg.mousesar.core.keyboard.ModifierState
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.TextInput
+import top.xueshg.mousesar.ui.buzz
 
 /**
  * 键盘模式: text typed with the phone's input method is sent as Unicode text; key buttons send Windows virtual keys.
@@ -125,6 +128,7 @@ private fun KeyRows(rows: List<List<KeyCap>>, keys: KeyActions, modifier: Modifi
 @Composable
 private fun RowScope.KeyButton(cap: KeyCap, keys: KeyActions) {
     var pressed by remember { mutableStateOf(false) }
+    val view = LocalView.current
     val state = keys.stateOf(cap.key)
     val colors = MaterialTheme.colorScheme
     val (container, content) = when {
@@ -145,6 +149,7 @@ private fun RowScope.KeyButton(cap: KeyCap, keys: KeyActions) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
                     pressed = true
+                    view.buzz(HapticFeedbackConstants.KEYBOARD_TAP)
                     keys.press(cap.key)
                     try {
                         waitForUpOrCancellation()?.consume()

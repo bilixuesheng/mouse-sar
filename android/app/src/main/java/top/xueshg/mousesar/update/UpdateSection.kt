@@ -4,13 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,8 +28,9 @@ import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.core.update.AppVersion
 import top.xueshg.mousesar.core.update.Updater
 import java.io.File
+import top.xueshg.mousesar.ui.ListRow
 
-/** 应用内更新 on the home page: checks on open, 下载并安装 the APK from the fastest source, 镜像 editor. */
+/** 应用内更新, rows of a SettingGroup: checks on open, 下载并安装 the APK from the fastest source, 镜像 editor. */
 @Composable
 fun UpdateSection() {
     val context = LocalContext.current
@@ -84,21 +81,16 @@ fun UpdateSection() {
 
     LaunchedEffect(Unit) { check(quiet = true) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(status, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val version = available
-            val apk = downloaded
-            when {
-                apk != null -> OutlinedButton(onClick = { install(context, apk)?.let { status = it } }) { Text("安装") }
-                version != null -> OutlinedButton(onClick = { downloadAndInstall(version) }, enabled = !busy) {
-                    Text("下载并安装 $version")
-                }
-                else -> OutlinedButton(onClick = { check(quiet = false) }, enabled = !busy) { Text("检查更新") }
-            }
-            TextButton(onClick = { editingMirrors = true }) { Text("更新镜像") }
+    val version = available
+    val apk = downloaded
+    ListRow("Mouse SAR", status) {
+        when {
+            apk != null -> FilledTonalButton(onClick = { install(context, apk)?.let { status = it } }) { Text("安装") }
+            version != null -> FilledTonalButton(onClick = { downloadAndInstall(version) }, enabled = !busy) { Text("下载并安装") }
+            else -> FilledTonalButton(onClick = { check(quiet = false) }, enabled = !busy) { Text("检查更新") }
         }
     }
+    ListRow("更新镜像", "连不上 GitHub 时从这些地址下载", onClick = { editingMirrors = true })
 
     if (editingMirrors) {
         MirrorsDialog(

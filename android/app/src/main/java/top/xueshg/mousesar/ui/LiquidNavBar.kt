@@ -16,14 +16,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
+import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.shell.hasLiquidGlass
 import top.xueshg.mousesar.ui.liquid.LiquidTabs
@@ -59,7 +59,7 @@ fun LiquidNavBar(
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val currentTabs by rememberUpdatedState(tabs)
     val currentSelected by rememberUpdatedState(selected)
     // A different number of tabs, or the other direction, is a different bar: start its animations afresh.
@@ -68,11 +68,11 @@ fun LiquidNavBar(
             selectedTabIndex = { currentTabs.indexOf(currentSelected).coerceAtLeast(0) },
             onTabSelected = { index ->
                 currentTabs.getOrNull(index)?.let { tab ->
-                    if (tab != currentSelected) haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    if (tab != currentSelected) view.buzz()
                     onSelect(tab)
                 }
             },
-            backdrop = backdrop.takeIf { LocalLiquidGlass.current },
+            backdrop = backdrop.takeIf { LocalLiquidGlass.current && AppSettings.get(view.context).liquidGlass },
             tabLabels = tabs.map { it.label },
             vertical = vertical,
             modifier = if (vertical) {

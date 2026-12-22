@@ -31,6 +31,38 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 双击按住拖动: tap, touch again and slide drags. A single click then waits a moment for the second touch. */
     var tapDrag by prefs.boolean("tap_drag", true)
 
+    /** 滚动速度: how far the content moves per finger travel. */
+    var scrollSpeed by prefs.float("scroll_speed", 1f)
+
+    /** 振动反馈: a short vibration on clicks, keys and switches. */
+    var haptics by prefs.boolean("haptics", true)
+
+    /** 控制时屏幕常亮: the phone stays on while a 模式 page is showing and connected. */
+    var keepScreenOn by prefs.boolean("keep_screen_on", true)
+
+    // 外观.
+    var themeMode by prefs.int("theme_mode", THEME_SYSTEM)
+    var dynamicColor by prefs.boolean("dynamic_color", true)
+    var liquidGlass by prefs.boolean("liquid_glass", true)
+    var openingAnimation by prefs.boolean("opening_animation", true)
+
+    // 连接与后台.
+    /** 自动连接: once per app start, to a 已配对 电脑端 that is on the network. */
+    var autoConnect by prefs.boolean("auto_connect", true)
+
+    /** The page (an AppTab's name) a new connection opens. */
+    var startTab by prefs.string("start_tab", "Touchpad")
+
+    /** 后台保持连接: a foreground service keeps the app, and so the connection, alive. */
+    var keepAlive by prefs.boolean("keep_alive", true)
+
+    /** How long the connection is kept up with the screen off, in minutes: 0 not at all, [ALWAYS] without end. */
+    var lockedMinutes by prefs.int("locked_minutes", 10)
+
+    /** The 电脑端 (fingerprint) the background service holds on to, for when the system restarts it; blank for none. */
+    var heldPc by prefs.string("held_pc", "")
+    var askedForNotifications by prefs.boolean("asked_for_notifications", false)
+
     /** 光标模式: true for 独立光标, false for 接管光标. Each 手机端 chooses its own. */
     var independentCursor by prefs.boolean("independent_cursor", false)
 
@@ -60,6 +92,8 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var floatingHeight by prefs.int("floating_height", -1)
     var floatingAlpha by prefs.float("floating_alpha", 0.92f)
     var floatingCollapsed by prefs.boolean("floating_collapsed", false)
+    /** Diameter of the collapsed ball, in dp. */
+    var floatingBallSize by prefs.int("floating_ball_size", 56)
     var floatingBallX by prefs.int("floating_ball_x", -1)
     var floatingBallY by prefs.int("floating_ball_y", -1)
 
@@ -67,6 +101,8 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var castDisplayId by prefs.int("cast_display", -1)
     var castMaxHeight by prefs.int("cast_max_height", 0)
     var castBitrateKbps by prefs.int("cast_bitrate", 0)
+
+    var castFps by prefs.int("cast_fps", 60)
 
     /** 兼容方式: the 电脑端 leaves its graphics driver out of it. */
     var castCompatible by prefs.boolean("cast_compatible", false)
@@ -80,10 +116,25 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 悬浮窗 mode: true for 键盘模式, false for 触控板模式. */
     var floatingKeyboard by prefs.boolean("floating_keyboard", false)
 
+    /** Forgets where the 悬浮窗 and its ball were and how big: they open as the first time. */
+    fun resetFloatingPlace() {
+        floatingX = -1; floatingY = -1; floatingWidth = -1; floatingHeight = -1
+        floatingBallX = -1; floatingBallY = -1
+        floatingCollapsed = false
+    }
+
     companion object {
         const val MIN_SENSITIVITY = 0.3f
         const val MAX_SENSITIVITY = 3f
         const val MIN_FLOATING_ALPHA = 0.3f
+        const val MIN_SCROLL_SPEED = 0.3f
+        const val MAX_SCROLL_SPEED = 3f
+        const val MIN_BALL_SIZE = 40
+        const val MAX_BALL_SIZE = 88
+        const val THEME_SYSTEM = 0
+        const val THEME_LIGHT = 1
+        const val THEME_DARK = 2
+        const val ALWAYS = -1
 
         @Volatile
         private var instance: AppSettings? = null

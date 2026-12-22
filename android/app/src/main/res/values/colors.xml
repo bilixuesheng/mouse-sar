@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 开屏, and the window until the app has drawn itself. -->
+    <color name="splash_background">#FFEFF2FF</color>
+    <!-- Whether the clock and the other status bar icons are dark. -->
+    <bool name="light_bars">true</bool>
+</resources>
