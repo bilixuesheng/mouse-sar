@@ -161,6 +161,4 @@ public sealed class WindowPort : IWindowPort, IDisposable
         });
         _work.CompleteAdding();
     }
-
-    [DllImport("user32.dll")] private static extern nint WindowFromPoint(POINT point);
 }

@@ -129,6 +129,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
     {
         if (!Find(x, y, out var top, out var control, out _)) return;
         if (IsDrawn(control) && !ctrl && WindowElements.Wheel(elements.At(top, x, y), dx, dy)) return;
+        CoveredWindows.LetWheelThrough(top, x, y);
         var keys = ModifierFlags() | (ctrl ? 0x8 : 0);
         if (ctrl) SetModifiers(VkControl, down: true);
         if (dy != 0) Post(control, WmMouseWheel, (nint)(dy << 16) | keys, WindowFinder.Point(x, y));

@@ -11,7 +11,8 @@ internal static class WindowNative
     public const uint GaRoot = 2, GaRootOwner = 3;
     public const long WsCaption = 0x00C00000, WsPopup = 0x80000000, WsDisabled = 0x08000000;
     public const long WsExTransparent = 0x20, WsExToolWindow = 0x80, WsExAppWindow = 0x40000, WsExTopmost = 0x8, WsExNoActivate = 0x08000000;
-    public const uint SwpNoSize = 0x1, SwpNoMove = 0x2, SwpNoActivate = 0x10, SwpAsyncWindowPos = 0x4000;
+    public const uint SwpNoSize = 0x1, SwpNoMove = 0x2, SwpNoActivate = 0x10, SwpShowWindow = 0x40, SwpAsyncWindowPos = 0x4000;
+    public static readonly nint HwndTopmost = -1;
     private const int DwmwaExtendedFrameBounds = 9, DwmwaCloaked = 14;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -98,6 +99,7 @@ internal static class WindowNative
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, [Out] char[] text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, [Out] char[] text, int size);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
+    [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT point);
     [DllImport("user32.dll")] public static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] public static extern bool IsIconic(nint hwnd);

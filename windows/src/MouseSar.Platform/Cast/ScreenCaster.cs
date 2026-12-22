@@ -70,6 +70,7 @@ public sealed class ScreenCaster : ICaster
     private readonly nint _window;
     private readonly WindowExtras? _extras;
     private Thread? _extrasThread;
+    private IDisposable? _drawing;
     private ID3D11Texture2D? _clean;
     private (int Width, int Height) _contentOfClean;
     private ID3D11Texture2D? _patch;
@@ -158,6 +159,7 @@ public sealed class ScreenCaster : ICaster
             Priority = ThreadPriority.AboveNormal,
         };
         _encoderThread.Start();
+        if (_window != 0) _drawing = CoveredWindows.KeepDrawing();
         _session.StartCapture();
         if (_extras is null) return;
         _extrasThread = new Thread(WatchExtras) { IsBackground = true, Name = "Mouse SAR window extras" };
@@ -603,6 +605,7 @@ public sealed class ScreenCaster : ICaster
     {
         _stop.Cancel();
         lock (_frameLock) System.Threading.Monitor.PulseAll(_frameLock);
+        _drawing?.Dispose();
         _session.Dispose();
         _framePool.Dispose();
         _encoderThread?.Join(TimeSpan.FromSeconds(2));
