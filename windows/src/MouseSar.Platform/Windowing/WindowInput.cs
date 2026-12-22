@@ -72,11 +72,11 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (!IsMenu(top) && !IsDrawn(control)) Post(control, WmMouseMove, ModifierFlags(), At(control, x, y));
     }
 
-    public void Press(MouseButton button, int x, int y)
+    /// <param name="now">When the button went down (<see cref="Environment.TickCount64"/>): carrying out the click before may have taken long.</param>
+    public void Press(MouseButton button, int x, int y, long now)
     {
         if (!Find(x, y, out var top, out var control, out var hit)) return;
         if (Deaf.Any(ClassName(window).StartsWith)) Ignored?.Invoke();
-        var now = Environment.TickCount64;
         var twice = _lastClick.Control == control && _lastClick.Button == button && now - _lastClick.At <= GetDoubleClickTime()
             && Math.Abs(_lastClick.X - x) <= ClickSlop && Math.Abs(_lastClick.Y - y) <= ClickSlop;
         // A third click in a row begins anew, as with a real mouse.
