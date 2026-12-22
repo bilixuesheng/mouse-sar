@@ -368,7 +368,6 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         var alt = AltHeld && Generic(key) != VkMenu;
         var lParam = 1u | scan << 16 | (extended ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) | (down ? 0 : 3u << 30);
         var message = alt || Generic(key) == VkMenu ? down ? WmSysKeyDown : WmSysKeyUp : down ? WmKeyDown : WmKeyUp;
-        Trace($"post {key:x} {(down ? "down" : "up")} to {target:x} of thread {ThreadId(target)}, page {PageKeys(target)}");
         PostMessageW(target, message, Generic(key), unchecked((nint)(int)lParam));
     }
 
@@ -404,12 +403,9 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         var waits = 0;
         for (var i = 0; i < 5 || waits < 3 && Environment.TickCount64 < until; i++)
         {
-            var clock = Stopwatch.StartNew();
-            var answered = SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _);
-            var took = clock.Elapsed.TotalMilliseconds;
+            SendMessageTimeoutW(hwnd, 0 /* WM_NULL */, 0, 0, 2 /* SMTO_ABORTIFHUNG */, 200, out _);
             Thread.Sleep(10);
             waits = WaitsForMessages(hwnd) ? waits + 1 : 0;
-            Trace($"settle {i}: answered={answered} in {took:0.0} ms, waits={waits}, thread {ThreadId(hwnd)}, page {PageKeys(hwnd)}");
         }
     }
 
@@ -430,9 +426,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (_attachedTo != thread)
         {
             Detach();
-            var attached = AttachThreadInput(GetCurrentThreadId(), thread, true);
-            Trace($"attach to {thread}: {attached} {Marshal.GetLastPInvokeError()}");
-            if (attached) _attachedTo = thread;
+            if (AttachThreadInput(GetCurrentThreadId(), thread, true)) _attachedTo = thread;
         }
         var state = new byte[256];
         GetKeyboardState(state);
@@ -447,30 +441,8 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         state[1] = _dragging && _pressed?.Button == MouseButton.Left ? (byte)0x80 : (byte)0;
         state[2] = _dragging && _pressed?.Button == MouseButton.Right ? (byte)0x80 : (byte)0;
         state[4] = _dragging && _pressed?.Button == MouseButton.Middle ? (byte)0x80 : (byte)0;
-        var was = new byte[256];
-        GetKeyboardState(was);
-        var set = SetKeyboardState(state);
-        Trace($"share: attached={_attachedTo} to {thread}, held={string.Join(',', _modifiers)}, set={set}, ctrl before={was[VkControl]:x}");
+        SetKeyboardState(state);
         if (_modifiers.Count == 0 && !_dragging) Detach();
-    }
-
-    private static string PageKeys(nint hwnd)
-    {
-        var text = new char[1024];
-        var title = new string(text, 0, GetWindowTextW(GetAncestor(hwnd, GaRoot), text, text.Length));
-        return title.IndexOf("keys=") is var at and >= 0 ? title[at..].Replace(" — Mozilla Firefox", "") : title;
-    }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, [Out] char[] text, int size);
-
-    private static bool Traces => Environment.GetEnvironmentVariable("MOUSESAR_TRACE") is not null;
-
-    private static void Trace(string what)
-    {
-        if (!Traces) return;
-        var state = new byte[256];
-        GetKeyboardState(state);
-        Console.WriteLine($"       {Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency % 100000,6} ctrl={state[VkControl]:x} {what}");
     }
 
     private void Detach()

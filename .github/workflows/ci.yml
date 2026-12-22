@@ -65,10 +65,6 @@ jobs:
 
   # Beside the build instead of after it: these take their time.
   windows-probes:
-    strategy:
-      fail-fast: false
-      matrix:
-        copy: [1, 2, 3, 4, 5, 6, 7, 8] # only while looking for the Firefox problem
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -88,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: MouseSar-windows-probes-${{ matrix.copy }}
+          name: MouseSar-windows-probes
           path: |
             dist/cast-probe*.h264
             dist/cursors.png

@@ -35,6 +35,8 @@ internal static class Fixtures
         var button = new Forms.Button { Text = "点我", Left = 20, Top = 40, Width = 120, Height = 40 };
         var check = new Forms.CheckBox { Text = "选我", Left = 160, Top = 45, Width = 100, Height = 30 };
         var text = new Forms.TextBox { Left = 20, Top = 100, Width = 300 };
+        // Browsers stop now and then for a second or more; this does when asked to.
+        text.KeyDown += (_, e) => { if (e.KeyCode == Forms.Keys.F9) Thread.Sleep(1500); };
         var list = new Forms.ListBox { Left = 20, Top = 140, Width = 300, Height = 180 };
         for (var i = 0; i < 200; i++) list.Items.Add($"第 {i} 行");
         var panel = new Forms.Panel { Left = 340, Top = 100, Width = 140, Height = 220, BackColor = System.Drawing.Color.SteelBlue };

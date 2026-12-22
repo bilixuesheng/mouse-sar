@@ -92,8 +92,6 @@ try
     foreach (var (name, page) in pages) CastPage(name, page.Id);
     Preview(forms.Id);
 
-    if (pages.Any(p => p.Name == "firefox")) TryFirstKeys();
-
     typist.Change(Timeout.Infinite, Timeout.Infinite);
     front = 0;
     port.BringToFront(forms.Id);
@@ -138,6 +136,10 @@ void Try(string name, uint window)
 
 void TryFormsOnly(uint window)
 {
+    foreach (var key in new[] { 0x78 /* F9 */, 0x11, 'A' }) port.PressKey(window, key);
+    foreach (var key in new[] { 'A', 0x11 }) port.ReleaseKey(window, key);
+    port.TypeText(window, "z");
+    Check("forms: Ctrl counts for the A even when the program stops for a while first", Is("forms", "text", "z"));
     var (x, y) = At("forms", "textBox");
     x = int.Parse(Fixtures.State("forms")["textLeft"]) + 8; // on the one letter in it
     for (var i = 0; i < 2; i++)
@@ -192,7 +194,6 @@ void TryPage(string name, uint window)
     port.TypeText(window, "你好 abc");
     Check($"{name}: text is typed", Until(() => Title(window).Contains("text=你好 abc end")), Title(window));
     // Many times: a browser that is drawing comes to its keys late, and must still find Ctrl held for the right ones.
-    if (name == "firefox") Environment.SetEnvironmentVariable("MOUSESAR_TRACE", "1");
     var wrong = new List<string>();
     var clock = Stopwatch.StartNew();
     for (var letter = 'A'; letter <= 'T'; letter++)
@@ -206,46 +207,9 @@ void TryPage(string name, uint window)
         var text = $"text={char.ToLowerInvariant(letter)} end";
         if (!Until(() => Title(window).Contains(text))) wrong.Add(Title(window));
     }
-    Environment.SetEnvironmentVariable("MOUSESAR_TRACE", null);
     Check($"{name}: Ctrl+A and a key replace it, 20 times", wrong.Count == 0, $"{wrong.Count} wrong, first {wrong.FirstOrDefault()}");
     Console.WriteLine($"     {name}: {clock.ElapsedMilliseconds / 20} ms each, most of it waiting for the browser before Ctrl is let go");
     ScrollPage(name, window);
-}
-
-// Firefox does things at its first keys that it never does again: several of them, each of which has not had one yet.
-void TryFirstKeys()
-{
-    const int starts = 6;
-    for (var i = 0; i < starts; i++) StartBrowser("firefox");
-    List<WindowInfo> windows = [];
-    for (var i = 0; i < 300 && windows.Count < starts; i++)
-    {
-        Thread.Sleep(200);
-        windows = port.GetWindows().Where(w => w.Title.StartsWith("probe page clicks=0") && w.Program.Contains("firefox", StringComparison.OrdinalIgnoreCase)).ToList();
-    }
-    Thread.Sleep(10000);
-    Environment.SetEnvironmentVariable("MOUSESAR_TRACE", "1");
-    var wrong = new List<string>();
-    foreach (var window in windows.Select(w => w.Id))
-    {
-        using var cast = Casting(window);
-        ClickPage(window, 0.25);
-        Until(() => Title(window).Contains("clicks=1"));
-        ClickPage(window, 0.86);
-        port.TypeText(window, "abc");
-        Until(() => Title(window).Contains("text=abc end"));
-        Console.WriteLine($"     before: {Title(window)}");
-        port.PressKey(window, 0x11);
-        port.PressKey(window, 'A');
-        port.ReleaseKey(window, 'A');
-        port.ReleaseKey(window, 0x11);
-        port.PressKey(window, 'X');
-        port.ReleaseKey(window, 'X');
-        if (!Until(() => Title(window).Contains("text=x end"))) wrong.Add(Title(window));
-        Console.WriteLine($"     after: {Title(window)}");
-    }
-    Environment.SetEnvironmentVariable("MOUSESAR_TRACE", null);
-    Check($"firefox: Ctrl+A as the first keys, {windows.Count} times", windows.Count == starts && wrong.Count == 0, $"{wrong.Count} wrong: {string.Join(" / ", wrong)}");
 }
 
 // As on the phone, where a window controlled on its own is always cast. Browsers need that: they scroll with the next picture they draw.
@@ -434,38 +398,30 @@ string Title(uint window)
 
 List<string> StartBrowsers()
 {
-    File.WriteAllText(PagePath(), Fixtures.Page);
+    var html = Path.Combine(Path.GetTempPath(), "mousesar-probe.html");
+    File.WriteAllText(html, Fixtures.Page);
+    var (x64, x86) = (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
     var started = new List<string>();
-    foreach (var name in new[] { "edge", "chrome", "firefox" })
+    foreach (var (name, path) in new[]
     {
-        if (StartBrowser(name)) started.Add(name);
+        ("edge", Path.Combine(x86, @"Microsoft\Edge\Application\msedge.exe")),
+        ("chrome", Path.Combine(x64, @"Google\Chrome\Application\chrome.exe")),
+        ("firefox", Path.Combine(x64, @"Mozilla Firefox\firefox.exe")),
+    })
+    {
+        if (!File.Exists(path)) continue;
+        var profile = Directory.CreateTempSubdirectory($"mousesar-{name}").FullName;
+        // No welcome in front of the page.
+        if (name == "firefox")
+            File.WriteAllLines(Path.Combine(profile, "user.js"), new[] { "browser.preonboarding.enabled", "browser.aboutwelcome.enabled" }.Select(p => $"user_pref(\"{p}\", false);")
+                .Concat(new[] { "termsofuse.bypassNotification", "datareporting.policy.dataSubmissionPolicyBypassNotification" }.Select(p => $"user_pref(\"{p}\", true);")));
+        string[] options = name == "firefox"
+            ? ["-no-remote", "-profile", profile, "-width", "560", "-height", "520", new Uri(html).ToString()]
+            : [$"--app={new Uri(html)}", $"--user-data-dir={profile}", "--no-first-run", "--window-position=120,120", "--window-size=560,440"];
+        programs.Add(Process.Start(new ProcessStartInfo(path, options))!);
+        started.Add(name);
     }
     return started;
-}
-
-static string PagePath() => Path.Combine(Path.GetTempPath(), "mousesar-probe.html");
-
-bool StartBrowser(string name)
-{
-    var html = PagePath();
-    var (x64, x86) = (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
-    var path = name switch
-    {
-        "edge" => Path.Combine(x86, @"Microsoft\Edge\Application\msedge.exe"),
-        "chrome" => Path.Combine(x64, @"Google\Chrome\Application\chrome.exe"),
-        _ => Path.Combine(x64, @"Mozilla Firefox\firefox.exe"),
-    };
-    if (!File.Exists(path)) return false;
-    var profile = Directory.CreateTempSubdirectory($"mousesar-{name}").FullName;
-    // No welcome in front of the page.
-    if (name == "firefox")
-        File.WriteAllLines(Path.Combine(profile, "user.js"), new[] { "browser.preonboarding.enabled", "browser.aboutwelcome.enabled" }.Select(p => $"user_pref(\"{p}\", false);")
-            .Concat(new[] { "termsofuse.bypassNotification", "datareporting.policy.dataSubmissionPolicyBypassNotification" }.Select(p => $"user_pref(\"{p}\", true);")));
-    string[] options = name == "firefox"
-        ? ["-no-remote", "-profile", profile, "-width", "560", "-height", "520", new Uri(html).ToString()]
-        : [$"--app={new Uri(html)}", $"--user-data-dir={profile}", "--no-first-run", "--window-position=120,120", "--window-size=560,440"];
-    programs.Add(Process.Start(new ProcessStartInfo(path, options))!);
-    return true;
 }
 
 WindowInfo WaitForPage(string name)
