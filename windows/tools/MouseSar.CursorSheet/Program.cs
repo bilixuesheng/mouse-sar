@@ -50,3 +50,13 @@ using (var g = Graphics.FromImage(sheet))
 }
 sheet.Save(output, ImageFormat.Png);
 Console.WriteLine($"Wrote {output}");
+
+// How long one frame takes to draw while the cursor sweeps back and forth: this has to stay far below a display refresh
+// (16.7 ms at 60 Hz, 6.9 ms at 144 Hz).
+foreach (var scale in new[] { 1f, 1.5f, 2f, 3f })
+{
+    var times = CursorOverlay.MeasureFrames(Enumerable.Range(0, 260).Select(i => V(bx: 60 * Math.Sin(i / 9.0), by: 20 * Math.Cos(i / 9.0),
+        angle: 30 * Math.Sin(i / 9.0), label: "Pixel 8") with { X = 400 + i, Y = 300 }), scale)[60..];
+    Array.Sort(times);
+    Console.WriteLine($"Frame time at {scale:P0}: median {times[times.Length / 2]:F2} ms, 95th percentile {times[times.Length * 95 / 100]:F2} ms");
+}

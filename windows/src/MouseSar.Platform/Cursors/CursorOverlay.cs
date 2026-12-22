@@ -111,9 +111,9 @@ public sealed class CursorOverlay : IDisposable
             ShowWindow(_hwnd, SwShowNoActivate);
         }
 
-        public void Show(CursorVisual v, double seconds, bool reassertTopmost)
+        public void Show(CursorVisual v, double seconds, bool reassertTopmost, float? dpiScale = null)
         {
-            var scale = DpiScale((int)Math.Round(v.X), (int)Math.Round(v.Y));
+            var scale = dpiScale ?? DpiScale((int)Math.Round(v.X), (int)Math.Round(v.Y));
             var unit = CursorArt.Unit * scale;
             var pad = (int)Math.Max(4 * unit, 150 * scale); // room for the longest motion streak and the glow
             var size = CanvasSize(unit, scale, pad);
@@ -200,6 +200,20 @@ public sealed class CursorOverlay : IDisposable
         try { new CursorPainter().Paint(visual, handle.AddrOfPinnedObject(), size.Width, size.Height, pad, unit, dpiScale, seconds); }
         finally { handle.Free(); }
         return (pixels, size.Width, size.Height, pad);
+    }
+
+    /// <summary>How long drawing each of these frames in a real cursor window takes, in milliseconds (for checks).</summary>
+    public static double[] MeasureFrames(IEnumerable<CursorVisual> frames, float dpiScale)
+    {
+        RegisterWindowClass();
+        using var window = new CursorWindow();
+        var watch = new System.Diagnostics.Stopwatch();
+        return [.. frames.Select(frame =>
+        {
+            watch.Restart();
+            window.Show(frame, 0, false, dpiScale);
+            return watch.Elapsed.TotalMilliseconds;
+        })];
     }
 
     /// <summary>Effective DPI of the display at a point, as a factor of 96.</summary>
