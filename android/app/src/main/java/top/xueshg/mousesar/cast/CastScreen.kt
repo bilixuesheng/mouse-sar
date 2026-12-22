@@ -4,7 +4,6 @@ import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -67,10 +66,10 @@ private const val CAST_FPS = 60
 /**
  * 投屏模式: the 电脑端 display, live, filling the screen. The chosen 输入方式 sits on top of it; with 缩放画面 on,
  * two fingers zoom and move the picture instead (that never reaches the 电脑端). 画面设置 picks the display,
- * resolution and bitrate. [onLeave] adds a way out to the toolbar, for when the tab bar is hidden.
+ * resolution and bitrate.
  */
 @Composable
-fun CastScreen(contentPadding: PaddingValues, onLeave: (() -> Unit)? = null) {
+fun CastScreen(contentPadding: PaddingValues) {
     val context = LocalContext.current
     val settings = AppSettings.get(context)
     val scope = rememberCoroutineScope()
@@ -167,10 +166,6 @@ fun CastScreen(contentPadding: PaddingValues, onLeave: (() -> Unit)? = null) {
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (onLeave != null) {
-                BackHandler(onBack = onLeave)
-                FilterChip(selected = false, onClick = onLeave, label = { Text("退出投屏") })
-            }
             CastInput.entries.forEach { method ->
                 FilterChip(selected = input == method && !zoomMode, onClick = { input = method; zoomMode = false }, label = { Text(method.label) })
             }

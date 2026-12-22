@@ -129,11 +129,13 @@ public enum CursorMode : byte
 }
 
 /// <summary>
-/// How the sending 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, and whether its
-/// device name label shows. The fill is always black.
+/// How the sending 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, whether its
+/// device name label shows, and the 光标大小 in percent of the normal size. The fill is always black.
 /// </summary>
-public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength, bool ShowLabel) : Message
+public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength, bool ShowLabel, int SizePercent = 100) : Message
 {
+    public const int MinSizePercent = 50, MaxSizePercent = 250;
+
     /// <summary>Codex-like: white edge, blue glow, name label on.</summary>
     public static readonly CursorAppearance Default = new(0xFFFFFF, 0x1C94FF, 70, true);
 }

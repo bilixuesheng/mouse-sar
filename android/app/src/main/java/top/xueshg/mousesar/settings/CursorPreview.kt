@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import top.xueshg.mousesar.core.protocol.CursorAppearance
 import top.xueshg.mousesar.ui.CursorShape
 import kotlin.math.PI
 import kotlin.math.abs
@@ -38,7 +39,7 @@ import kotlin.math.sin
  * clicks now and then; drag it to try it yourself, tap to click. Half light, half dark, like real desktops.
  */
 @Composable
-fun CursorPreview(edgeRgb: Int, glowRgb: Int, glowStrength: Int, label: String?, modifier: Modifier = Modifier) {
+fun CursorPreview(look: CursorAppearance, label: String?, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val sim = remember { PreviewMotion() }
     val tick = remember { mutableFloatStateOf(0f) }
@@ -72,18 +73,17 @@ fun CursorPreview(edgeRgb: Int, glowRgb: Int, glowStrength: Int, label: String?,
         sim.bounds(size.width, size.height)
         drawRect(Brush.horizontalGradient(0f to Color(0xFFECEFF4), 0.5f to Color(0xFFECEFF4), 0.5f to Color(0xFF202228), 1f to Color(0xFF202228)))
         drawIntoCanvas { canvas ->
-            with(density) { drawCursor(canvas.nativeCanvas, sim, 26.dp.toPx(), 1.dp.toPx(), edgeRgb, glowRgb, glowStrength, label) }
+            with(density) { drawCursor(canvas.nativeCanvas, sim, 26.dp.toPx() * look.sizePercent / 100f, 1.dp.toPx(), look, label) }
         }
     }
 }
 
 private fun drawCursor(
-    canvas: android.graphics.Canvas, sim: PreviewMotion, size: Float, dp: Float,
-    edgeRgb: Int, glowRgb: Int, glowStrength: Int, label: String?,
+    canvas: android.graphics.Canvas, sim: PreviewMotion, size: Float, dp: Float, look: CursorAppearance, label: String?,
 ) {
     val shape = CursorShape.path(size)
-    val strength = glowStrength.coerceIn(0, 100) / 100f
-    val glowColor = 0xFF000000.toInt() or glowRgb
+    val strength = look.glowStrength.coerceIn(0, 100) / 100f
+    val glowColor = 0xFF000000.toInt() or look.glowRgb
     val scale = sim.clickScale()
 
     fun drawAt(dx: Float, dy: Float, alpha: Float, full: Boolean) {
@@ -106,7 +106,7 @@ private fun drawCursor(
                 val reach = CursorShape.GLOW_REACH * size
                 val peak = CursorShape.GLOW_PEAK * strength * 255
                 val stops = FloatArray(9) { it / 8f }
-                val colors = stops.map { t -> ((CursorShape.glowFalloff(t * CursorShape.GLOW_REACH) * peak).toInt() shl 24) or glowRgb }.toIntArray()
+                val colors = stops.map { t -> ((CursorShape.glowFalloff(t * CursorShape.GLOW_REACH) * peak).toInt() shl 24) or look.glowRgb }.toIntArray()
                 canvas.drawCircle(cx, cy, reach, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(cx, cy, reach, colors, stops, Shader.TileMode.CLAMP)
                 })
@@ -115,17 +115,17 @@ private fun drawCursor(
         canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0C0C10.toInt(); this.alpha = (255 * alpha).toInt() })
         canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = CursorShape.EDGE_WIDTH * size; strokeJoin = Paint.Join.ROUND
-            color = 0xFF000000.toInt() or edgeRgb; this.alpha = (255 * alpha).toInt()
+            color = 0xFF000000.toInt() or look.edgeRgb; this.alpha = (255 * alpha).toInt()
         })
         canvas.restore()
     }
 
-    // Motion blur: fading copies along the last 28 ms of travel, then the cursor itself.
+    // Motion blur: fading copies along the last 14 ms of travel, then the cursor itself.
     val (bx, by) = sim.blur()
     val samples = if (abs(bx) + abs(by) > 2f) 9 else 0
     for (k in samples downTo 1) {
         val t = k / samples.toFloat()
-        drawAt(-bx * t, -by * t, 0.16f * (1 - t * 0.7f), full = false)
+        drawAt(-bx * t, -by * t, 0.1f * (1 - t * 0.8f), full = false)
     }
     drawAt(0f, 0f, 1f, full = true)
 
@@ -146,7 +146,7 @@ private fun drawCursor(
 
 /**
  * The preview cursor's motion: wanders on a figure-eight by itself, follows the finger while dragged. Tilt and blur
- * follow the same rules as on the PC: lean into horizontal speed on a damped spring, blur over a 28 ms exposure.
+ * follow the same rules as on the PC: lean into horizontal speed on a damped spring, blur over a 14 ms exposure.
  */
 private class PreviewMotion {
     var x = 0f; var y = 0f
@@ -205,8 +205,8 @@ private class PreviewMotion {
     fun release() { dragging = false; lastTouch = now }
     fun click(px: Float, py: Float) { lastTouch = now; jumpTo(px, py); clickAt = now }
 
-    /** Blur vector in pixels: speed (px/s) over a 28 ms exposure, at most 140 px. */
-    fun blur(): Pair<Float, Float> = (vx * 0.028f).coerceIn(-140f, 140f) to (vy * 0.028f).coerceIn(-140f, 140f)
+    /** Blur vector in pixels: speed (px/s) over a 14 ms exposure, at most 56 px. */
+    fun blur(): Pair<Float, Float> = (vx * 0.014f).coerceIn(-56f, 56f) to (vy * 0.014f).coerceIn(-56f, 56f)
 
     private companion object {
         // Same as CursorField on the PC: degrees per px/ms, the limit, and the spring.

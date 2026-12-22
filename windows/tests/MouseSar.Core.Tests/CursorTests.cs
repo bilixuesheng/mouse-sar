@@ -182,16 +182,75 @@ public class CursorTests
     public void Fast_moves_blur_and_a_resting_cursor_is_sharp()
     {
         var a = Connect(PhoneA);
-        a.Receive(new RelativeMove(1, 0));
-        Wait(8);
-        a.Receive(new RelativeMove(40, 0));
-
-        var moving = Visual(a);
-        Wait(100);
+        var steady = Sweep(a, dx: 32).Last(); // 2 px/ms
+        var fast = Sweep(a, dx: 96).Last(); // 6 px/ms
+        Wait(150);
+        Visual(a);
+        Wait(16);
         var resting = Visual(a);
 
-        Assert.Equal(140, moving.BlurX, 3); // 5 px/ms over a 28 ms exposure, capped at 140 px
-        Assert.Equal(0, resting.BlurX);
+        Assert.InRange(steady.BlurX, 26, 28.1); // what it covers in a 14 ms exposure
+        Assert.Equal(CursorVisual.MaxBlur, fast.BlurX, 1); // the streak never gets longer than this
+        Assert.Equal((0, 0), (resting.BlurX, resting.BlurY));
+    }
+
+    /// <summary>Moves the device's cursor evenly for a while, one move and one drawn frame every 16 ms.</summary>
+    private List<CursorVisual> Sweep(DeviceConnection device, int dx, int frames = 12)
+    {
+        Visual(device);
+        return [.. Enumerable.Range(0, frames).Select(_ =>
+        {
+            Wait(16);
+            device.Receive(new RelativeMove(dx, 0));
+            return Visual(device);
+        })];
+    }
+
+    [Fact]
+    public void Moves_that_arrive_in_clumps_are_still_drawn_as_one_even_motion()
+    {
+        var a = Connect(PhoneA);
+        Visual(a);
+        var drawn = new List<CursorVisual>();
+        for (var i = 1; i <= 30; i++) // 16 px a frame, but Wi-Fi delivers three frames' worth at a time
+        {
+            Wait(16);
+            if (i % 3 == 0)
+                for (var n = 0; n < 3; n++) a.Receive(new RelativeMove(16, 0));
+            drawn.Add(Visual(a));
+        }
+
+        var steps = drawn.Zip(drawn.Skip(1), (from, to) => to.X - from.X).Skip(6).ToList();
+        Assert.All(steps, step => Assert.InRange(step, 4, 32)); // undamped it would stand still twice, then jump 48
+        Assert.All(drawn, v => Assert.InRange(v.BlurX, 0, 30)); // nor does the clump stretch the streak
+    }
+
+    [Fact]
+    public void The_drawn_cursor_ends_up_exactly_where_the_real_one_is_without_overshooting()
+    {
+        var a = Connect(PhoneA);
+        Visual(a);
+        a.Receive(new RelativeMove(300, -40));
+        var drawn = Enumerable.Range(0, 12).Select(_ => { Wait(16); return Visual(a); }).ToList();
+
+        Assert.True(drawn.All(v => v.X <= 400 && v.Y >= 60), "never past the target");
+        Assert.True(drawn.Zip(drawn.Skip(1)).All(p => p.Second.X >= p.First.X), "never backwards");
+        Assert.True(drawn[4].X > 390, "nearly there after 80 ms");
+        Assert.Equal((400.0, 60.0), (drawn[^1].X, drawn[^1].Y));
+    }
+
+    [Fact]
+    public void A_click_lands_on_the_real_position_even_while_the_drawn_cursor_is_catching_up()
+    {
+        var a = Connect(PhoneA);
+        Visual(a);
+        a.Receive(new RelativeMove(400, 200));
+        Wait(8);
+        Visual(a);
+
+        a.Receive(new ButtonDown(MouseButton.Left));
+
+        Assert.Equal<DesktopAction>([new CursorSetTo(500, 300), new ButtonPressed(MouseButton.Left)], _desktop.Actions);
     }
 
     [Fact]
@@ -350,6 +409,17 @@ public class CursorTests
         var v = Visual(a);
         Assert.Equal((0xFF0000, 0x00FF00, 30), (v.EdgeRgb, v.GlowRgb, v.GlowStrength));
         Assert.Null(v.Label);
+        Assert.Equal(1, v.Size);
+    }
+
+    [Fact]
+    public void The_phone_chooses_the_size_of_its_cursor()
+    {
+        var a = Connect(PhoneA);
+
+        a.Receive(CursorAppearance.Default with { SizePercent = 180 });
+
+        Assert.Equal(1.8, Visual(a).Size, 3);
     }
 
     [Fact]

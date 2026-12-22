@@ -1,7 +1,4 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using MouseSar.Core.Session;
 
@@ -32,7 +29,8 @@ public sealed class CursorOverlay : IDisposable
     public CursorOverlay(Func<IReadOnlyList<CursorVisual>> frame)
     {
         _frame = frame;
-        _thread = new Thread(Run) { IsBackground = true, Name = "Mouse SAR cursor overlay" };
+        // Above normal: one frame takes little time, but it has to come on time even while other programs are busy.
+        _thread = new Thread(Run) { IsBackground = true, Name = "Mouse SAR cursor overlay", Priority = ThreadPriority.Highest };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
     }
@@ -100,7 +98,6 @@ public sealed class CursorOverlay : IDisposable
         private nint _oldBitmap;
         private nint _bits;
         private Size _size;
-        private int _pad;
         private object? _drawnKey;
         private readonly CursorPainter _painter = new();
 
@@ -114,19 +111,17 @@ public sealed class CursorOverlay : IDisposable
         public void Show(CursorVisual v, double seconds, bool reassertTopmost, float? dpiScale = null)
         {
             var scale = dpiScale ?? DpiScale((int)Math.Round(v.X), (int)Math.Round(v.Y));
-            var unit = CursorArt.Unit * scale;
-            var pad = (int)Math.Max(4 * unit, 150 * scale); // room for the longest motion streak and the glow
-            var size = CanvasSize(unit, scale, pad);
+            var unit = CursorArt.Unit * scale * (float)v.Size;
+            var (size, origin) = _painter.Measure(v, unit, scale);
             var animated = v.Style is CursorStyle.Wait or CursorStyle.AppStarting;
             var key = (v.Style, Math.Round(v.Scale, 3), Math.Round(v.BlurX), Math.Round(v.BlurY), Math.Round(v.Angle, 1),
-                v.EdgeRgb, v.GlowRgb, v.GlowStrength, v.Label, scale);
-            var position = new POINT { X = (int)Math.Round(v.X) - pad, Y = (int)Math.Round(v.Y) - pad };
+                v.EdgeRgb, v.GlowRgb, v.GlowStrength, v.Label, unit, scale);
+            var position = new POINT { X = (int)Math.Round(v.X) - origin, Y = (int)Math.Round(v.Y) - origin };
 
             if (size != _size || animated || !Equals(key, _drawnKey))
             {
                 EnsureSurface(size);
-                _pad = pad;
-                Draw(v, unit, scale, seconds);
+                _painter.Paint(v, _bits, size.Width, size.Height, origin, unit, scale, seconds);
                 _drawnKey = key;
                 var screen = GetDC(0);
                 var source = new POINT();
@@ -164,11 +159,6 @@ public sealed class CursorOverlay : IDisposable
             _oldBitmap = SelectObject(_dc, _bitmap);
         }
 
-        private void Draw(CursorVisual v, float unit, float dpiScale, double seconds) =>
-            _painter.Paint(v, _bits, _size.Width, _size.Height, _pad, unit, dpiScale, seconds);
-
-        private static Color Rgb(int rgb) => Color.FromArgb(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
-
         private void FreeSurface()
         {
             if (_dc == 0) return;
@@ -181,25 +171,22 @@ public sealed class CursorOverlay : IDisposable
         public void Dispose()
         {
             FreeSurface();
+            _painter.Dispose();
             DestroyWindow(_hwnd);
         }
     }
 
-    /// <summary>Canvas around a cursor with its hotspot at (pad, pad): room for the label, glow and a streak either way.</summary>
-    internal static Size CanvasSize(float unit, float scale, int pad) =>
-        new(pad + (int)Math.Max(10 * unit, 150 * scale) + (int)(40 * scale), pad + (int)Math.Max(2.2 * unit, 150 * scale) + (int)(40 * scale));
-
     /// <summary>Renders one cursor frame to a straight BGRA image (for previews and checks), hotspot at (pad, pad).</summary>
     public static (byte[] Bgra, int Width, int Height, int Pad) RenderSample(CursorVisual visual, float dpiScale, double seconds = 0)
     {
-        var unit = CursorArt.Unit * dpiScale;
-        var pad = (int)Math.Max(4 * unit, 150 * dpiScale);
-        var size = CanvasSize(unit, dpiScale, pad);
+        using var painter = new CursorPainter();
+        var unit = CursorArt.Unit * dpiScale * (float)visual.Size;
+        var (size, origin) = painter.Measure(visual, unit, dpiScale);
         var pixels = new byte[size.Width * size.Height * 4];
         var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try { new CursorPainter().Paint(visual, handle.AddrOfPinnedObject(), size.Width, size.Height, pad, unit, dpiScale, seconds); }
+        try { painter.Paint(visual, handle.AddrOfPinnedObject(), size.Width, size.Height, origin, unit, dpiScale, seconds); }
         finally { handle.Free(); }
-        return (pixels, size.Width, size.Height, pad);
+        return (pixels, size.Width, size.Height, origin);
     }
 
     /// <summary>How long drawing each of these frames in a real cursor window takes, in milliseconds (for checks).</summary>

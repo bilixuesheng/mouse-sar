@@ -8,18 +8,21 @@ using MouseSar.Platform.Cursors;
 var output = args.Length > 0 ? args[0] : "cursors.png";
 var dpi = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2f;
 CursorVisual V(CursorStyle style = CursorStyle.Arrow, double scale = 1, double bx = 0, double by = 0, double angle = 0,
-    int edge = 0xFFFFFF, int glow = 0x1C94FF, int strength = 70, string? label = null) =>
-    new(1, 0, 0, style, scale, bx, by, edge, glow, strength, label, angle);
+    int edge = 0xFFFFFF, int glow = 0x1C94FF, int strength = 70, string? label = null, double size = 1) =>
+    new(1, 0, 0, style, scale, bx, by, edge, glow, strength, label, angle, size);
 
 var samples = new List<(string Name, CursorVisual Visual)>
 {
     ("静止", V()),
     ("带名字", V(label: "Pixel 8")),
     ("点击中", V(scale: 0.78)),
-    ("向右移动", V(bx: 70, angle: 18)),
-    ("快速向右", V(bx: 140, angle: 32)),
-    ("向左移动", V(bx: -90, angle: -22)),
-    ("向下移动", V(by: 80)),
+    ("向右移动", V(bx: 24, angle: 18)),
+    ("快速向右", V(bx: 56, angle: 32)),
+    ("向左移动", V(bx: -36, angle: -22)),
+    ("向下移动", V(by: 36)),
+    ("斜着快速移动", V(bx: 40, by: 39, angle: 28)),
+    ("大小 50%", V(size: 0.5, label: "Pixel 8")),
+    ("大小 200%", V(size: 2, label: "Pixel 8")),
     ("红边绿光", V(edge: 0xEF4444, glow: 0x22C55E, strength: 100)),
     ("无发光", V(strength: 0)),
 };
@@ -55,7 +58,7 @@ Console.WriteLine($"Wrote {output}");
 // (16.7 ms at 60 Hz, 6.9 ms at 144 Hz).
 foreach (var scale in new[] { 1f, 1.5f, 2f, 3f })
 {
-    var times = CursorOverlay.MeasureFrames(Enumerable.Range(0, 260).Select(i => V(bx: 60 * Math.Sin(i / 9.0), by: 20 * Math.Cos(i / 9.0),
+    var times = CursorOverlay.MeasureFrames(Enumerable.Range(0, 260).Select(i => V(bx: 50 * Math.Sin(i / 9.0), by: 20 * Math.Cos(i / 9.0),
         angle: 30 * Math.Sin(i / 9.0), label: "Pixel 8") with { X = 400 + i, Y = 300 }), scale)[60..];
     Array.Sort(times);
     Console.WriteLine($"Frame time at {scale:P0}: median {times[times.Length / 2]:F2} ms, 95th percentile {times[times.Length * 95 / 100]:F2} ms");

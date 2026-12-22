@@ -91,6 +91,7 @@ class ProtocolGoldenSampleTest {
             "CursorAppearance" -> CursorAppearance(
                 fields.getValue("edge").toInt(16), fields.getValue("glow").toInt(16),
                 fields.getValue("glowStrength").toInt(), fields.getValue("showLabel").toBooleanStrict(),
+                (fields["size"] ?: "100").toInt(),
             )
             "TouchFrame" -> TouchFrame(
                 fields.getValue("displayId").toInt(),

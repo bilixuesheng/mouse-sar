@@ -9,14 +9,20 @@ namespace MouseSar.Core.Session;
 /// <param name="BlurY">Motion blur, Y.</param>
 /// <param name="Label">The device name to show beside the cursor, or null.</param>
 /// <param name="Angle">Tilt in degrees around the hotspot, clockwise: the cursor leans into its motion and sways back.</param>
+/// <param name="Size">光标大小 the user chose: 1 is the normal size.</param>
 public sealed record CursorVisual(
     int DeviceId, double X, double Y, CursorStyle Style, double Scale, double BlurX, double BlurY,
-    int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0);
+    int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0, double Size = 1)
+{
+    /// <summary>The longest motion blur there is, in pixels.</summary>
+    public const double MaxBlur = 56;
+}
 
 /// <summary>
 /// The 独立光标 of every 手机端 in that 光标模式, and the 瞬移点击 arbiter they share (ADR 0001).
 /// <list type="bullet">
-/// <item>Moving one only changes where it is drawn.</item>
+/// <item>Moving one only changes where it is drawn. What is drawn follows the real position on a short spring, so moves
+/// that arrive unevenly over Wi-Fi still look like one even motion; clicks always use the real position.</item>
 /// <item>A click moves the system cursor to it, presses, releases and moves the system cursor back. Only one device
 /// owns the system cursor at a time: while a button is held (a drag) it follows that cursor; other devices' clicks
 /// wait in a queue and run in order.</item>
@@ -31,12 +37,15 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public static readonly TimeSpan FlightDuration = TimeSpan.FromMilliseconds(300);
     public const double ClickScale = 0.78;
     private static readonly TimeSpan RestBeforeInference = TimeSpan.FromMilliseconds(80);
-    private static readonly TimeSpan BlurFade = TimeSpan.FromMilliseconds(70);
 
     /// <summary>How long the motion blur "shutter" is open: the streak covers this much of the recent travel.</summary>
-    private static readonly TimeSpan Exposure = TimeSpan.FromMilliseconds(28);
+    public static readonly TimeSpan Exposure = TimeSpan.FromMilliseconds(14);
 
-    private const double MaxBlur = 140;
+    /// <summary>
+    /// The spring (per ms, critically damped, so it never overshoots) that the drawn cursor follows the real one on. It
+    /// trails by about 15 ms; a stiffer one lets the unevenness of Wi-Fi through.
+    /// </summary>
+    private const double FollowOmega = 0.1;
 
     /// <summary>Tilt per unit of horizontal speed (degrees per pixel/ms), and its limit.</summary>
     public const double TiltPerSpeed = 14, MaxTilt = 35;
@@ -59,7 +68,13 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         public CursorStyle Style { get; set; } = CursorStyle.Arrow;
         public (double X, double Y)? StyleKnownAt { get; set; }
         public TimeSpan LastMove { get; set; } = TimeSpan.MinValue / 2;
-        public (double X, double Y) Velocity { get; set; }
+
+        /// <summary>Where the cursor is drawn, and how fast it moved there since the frame before (pixels/ms).</summary>
+        public (double X, double Y) Drawn { get; set; } = (x, y);
+        public (double X, double Y) Speed { get; set; }
+
+        /// <summary>The follow spring's own velocity (pixels/ms).</summary>
+        public (double X, double Y) Pull { get; set; }
         public TimeSpan? ClickStart { get; set; }
         public (double X0, double Y0, double X1, double Y1, TimeSpan Start)? Flight { get; set; }
         public List<MouseButton> Held { get; } = [];
@@ -105,14 +120,11 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public void MoveBy(int deviceId, int dx, int dy)
     {
         if (!_cursors.TryGetValue(deviceId, out var cursor)) return;
-        var now = clock();
         var (left, top, width, height) = desktop.VirtualScreen();
         var x = Math.Clamp(cursor.X + dx, left, left + width - 1);
         var y = Math.Clamp(cursor.Y + dy, top, top + height - 1);
-        var dt = Math.Max((now - cursor.LastMove).TotalMilliseconds, 8);
-        cursor.Velocity = dt > 200 ? (0, 0) : ((x - cursor.X) / dt, (y - cursor.Y) / dt);
         (cursor.X, cursor.Y) = (x, y);
-        cursor.LastMove = now;
+        cursor.LastMove = clock();
         cursor.Flight = null;
         if (_owner == cursor) desktop.SetCursorPosition(Round(x), Round(y));
     }
@@ -163,11 +175,10 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public void FlyTo(int deviceId, int x, int y)
     {
         if (!_cursors.TryGetValue(deviceId, out var cursor)) return;
-        var (fromX, fromY) = Position(cursor, clock());
+        var (fromX, fromY) = cursor.LastFrame is null ? (cursor.X, cursor.Y) : cursor.Drawn;
         cursor.Flight = (fromX, fromY, x, y, clock());
         cursor.ClickStart = clock() + FlightDuration;
         (cursor.X, cursor.Y) = (x, y);
-        cursor.Velocity = (0, 0);
     }
 
     /// <summary>Cursors that came to rest somewhere new, and where: their style should be inferred there.</summary>
@@ -191,7 +202,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     }
 
     /// <summary>
-    /// What to draw now. Also advances each cursor's tilt spring, so call it once per displayed frame (the renderer
+    /// What to draw now. Also advances each cursor's motion and tilt, so call it once per displayed frame (the renderer
     /// does).
     /// </summary>
     public IReadOnlyList<CursorVisual> Frame()
@@ -199,34 +210,58 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         var now = clock();
         return [.. _cursors.Values.Select(c =>
         {
-            var (x, y) = Position(c, now);
-            var velocity = VelocityAt(c, now);
-            var blurX = Math.Clamp(velocity.X * Exposure.TotalMilliseconds, -MaxBlur, MaxBlur);
-            var blurY = Math.Clamp(velocity.Y * Exposure.TotalMilliseconds, -MaxBlur, MaxBlur);
-            StepTilt(c, Math.Clamp(velocity.X * TiltPerSpeed, -MaxTilt, MaxTilt), now);
+            Advance(c, now);
+            var (blurX, blurY) = (c.Speed.X * Exposure.TotalMilliseconds, c.Speed.Y * Exposure.TotalMilliseconds);
+            // Past the limit the streak gets no longer, but keeps its direction.
+            var shorten = Math.Min(1, CursorVisual.MaxBlur / Math.Max(Math.Sqrt(blurX * blurX + blurY * blurY), 1e-9));
             var a = c.Appearance;
-            return new CursorVisual(c.DeviceId, x, y, c.Style, ClickScaleAt(c, now), blurX, blurY,
-                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle);
+            return new CursorVisual(c.DeviceId, c.Drawn.X, c.Drawn.Y, c.Style, ClickScaleAt(c, now), blurX * shorten, blurY * shorten,
+                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle, a.SizePercent / 100.0);
         })];
     }
 
-    /// <summary>Current speed (pixels/ms): from recent moves, or along the flight curve; zero at rest.</summary>
-    private static (double X, double Y) VelocityAt(Cursor c, TimeSpan now)
+    /// <summary>Moves the drawn cursor on to <paramref name="now"/>: along its flight, or after the real position.</summary>
+    private static void Advance(Cursor c, TimeSpan now)
     {
+        var ms = c.LastFrame is { } last ? (now - last).TotalMilliseconds : 0;
+        var before = c.Drawn;
         if (c.Flight is { } f && now - f.Start < FlightDuration)
         {
-            var ms = FlightDuration.TotalMilliseconds;
-            return ((f.X1 - f.X0) / ms * 1.5, (f.Y1 - f.Y0) / ms * 1.5);
+            c.Drawn = OnFlight(f, now);
         }
-        return now - c.LastMove < BlurFade ? c.Velocity : (0, 0);
+        else if (c.Flight is not null || c.LastFrame is null) // landed, or never drawn before
+        {
+            (c.Flight, c.Drawn, c.Pull) = (null, (c.X, c.Y), (0, 0));
+        }
+        else
+        {
+            var (x, pullX) = Follow(before.X, c.Pull.X, c.X, ms);
+            var (y, pullY) = Follow(before.Y, c.Pull.Y, c.Y, ms);
+            (c.Drawn, c.Pull) = ((x, y), (pullX, pullY));
+        }
+        // Tilt and streak come from what was really covered since the last frame.
+        if (c.LastFrame is null) c.Speed = (0, 0);
+        else if (ms > 0) c.Speed = ((c.Drawn.X - before.X) / ms, (c.Drawn.Y - before.Y) / ms);
+        c.LastFrame = now;
+        StepTilt(c, Math.Clamp(c.Speed.X * TiltPerSpeed, -MaxTilt, MaxTilt), ms / 1000);
+    }
+
+    /// <summary>A critically damped spring from (position, velocity) toward a target, solved exactly for any time step.</summary>
+    private static (double Position, double Velocity) Follow(double position, double velocity, double target, double ms)
+    {
+        var offset = position - target;
+        var slope = velocity + FollowOmega * offset;
+        var decay = Math.Exp(-FollowOmega * ms);
+        var left = (offset + slope * ms) * decay;
+        var speed = (slope - FollowOmega * (offset + slope * ms)) * decay;
+        // Close enough: stop, so a resting cursor needs no more drawing.
+        return Math.Abs(left) < 0.1 && Math.Abs(speed) < 0.005 ? (target, 0) : (target + left, speed);
     }
 
     /// <summary>Moves the tilt toward <paramref name="target"/> with a damped spring (small fixed steps for stability).</summary>
-    private static void StepTilt(Cursor c, double target, TimeSpan now)
+    private static void StepTilt(Cursor c, double target, double seconds)
     {
-        var elapsed = c.LastFrame is { } last ? Math.Min((now - last).TotalSeconds, 0.5) : 0;
-        c.LastFrame = now;
-        for (var left = elapsed; left > 0; left -= 0.004)
+        for (var left = Math.Min(seconds, 0.5); left > 0; left -= 0.004)
         {
             var dt = Math.Min(0.004, left);
             var acceleration = SpringOmega * SpringOmega * (target - c.Angle) - 2 * SpringDamping * SpringOmega * c.AngularVelocity;
@@ -245,10 +280,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         return 1 - (1 - ClickScale) * Math.Sin(Math.PI * p);
     }
 
-    /// <summary>Where the cursor is drawn: on its flight curve (ease-in-out, a gentle arc) or where it is.</summary>
-    private static (double X, double Y) Position(Cursor c, TimeSpan now)
+    /// <summary>A point on a flight curve: ease-in-out along a gentle arc.</summary>
+    private static (double X, double Y) OnFlight((double X0, double Y0, double X1, double Y1, TimeSpan Start) f, TimeSpan now)
     {
-        if (c.Flight is not { } f || now - f.Start >= FlightDuration) return (c.X, c.Y);
         var p = Math.Max(0, (now - f.Start) / FlightDuration);
         var e = p < 0.5 ? 4 * p * p * p : 1 - Math.Pow(-2 * p + 2, 3) / 2;
         // Control point: the midpoint pushed sideways by a fifth of the distance.

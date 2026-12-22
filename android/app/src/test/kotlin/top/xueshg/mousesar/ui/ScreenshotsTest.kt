@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import com.android.resources.ScreenOrientation
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import org.junit.Rule
 import org.junit.Test
@@ -38,7 +39,7 @@ class ScreenshotsTest {
     private val page = PaddingValues(top = 32.dp, bottom = 110.dp)
 
     @Composable
-    private fun Frame(tab: AppTab, tabs: List<AppTab>, content: @Composable () -> Unit) {
+    private fun Frame(tab: AppTab, tabs: List<AppTab>, sideways: Boolean = false, content: @Composable () -> Unit) {
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) = Unit
@@ -50,7 +51,9 @@ class ScreenshotsTest {
                     content()
                     LiquidNavBar(
                         rememberLayerBackdrop(), tabs, tab, {},
-                        Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = 28.dp),
+                        if (sideways) Modifier.align(Alignment.CenterStart).padding(start = 40.dp, top = 24.dp, bottom = 24.dp)
+                        else Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = 28.dp),
+                        vertical = sideways,
                     )
                 }
             }
@@ -62,6 +65,16 @@ class ScreenshotsTest {
 
     @Test
     fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true)) { SettingsPage(page) {} } }
+
+    @Test
+    fun touchpadSideways() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_6.copy(orientation = ScreenOrientation.LANDSCAPE))
+        paparazzi.snapshot {
+            Frame(AppTab.Keyboard, visibleTabs(connected = true), sideways = true) {
+                TouchpadScreen({}, Modifier.fillMaxSize().padding(start = 118.dp, top = 24.dp, bottom = 24.dp, end = 14.dp))
+            }
+        }
+    }
 
     @Test
     fun touchpad() = paparazzi.snapshot {

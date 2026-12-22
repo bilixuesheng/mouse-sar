@@ -44,12 +44,16 @@ import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.protocol.CursorAppearance
 import top.xueshg.mousesar.ui.SwitchRow
 import android.graphics.Color as AndroidColor
+import kotlin.math.roundToInt
 
 /** The 8 预设色 offered for both the edge and the glow. */
 private val Presets = listOf(0xFFFFFF, 0x1C94FF, 0x06B6D4, 0x22C55E, 0xEAB308, 0xF97316, 0xEF4444, 0xA855F7)
 
+/** 光标大小 changes in steps of this many percent. */
+private const val SIZE_STEP = 10
+
 /**
- * 独立光标 look: edge colour, glow colour (each a preset or any colour from the picker), glow strength and the name
+ * 独立光标 look: size, edge colour, glow colour (each a preset or any colour from the picker), glow strength and the name
  * label. The fill is always black, so there is deliberately no setting for it. Every change reaches the 电脑端 at once.
  */
 @Composable
@@ -57,15 +61,22 @@ fun CursorSettingsSection() {
     val settings = AppSettings.get(LocalContext.current)
     var picking by remember { mutableStateOf<String?>(null) }
 
-    fun sync() = ConnectionManager.send(
-        listOf(CursorAppearance(settings.cursorEdgeRgb, settings.cursorGlowRgb, settings.cursorGlowStrength, settings.cursorShowLabel)),
-    )
+    fun sync() = ConnectionManager.send(listOf(settings.cursorAppearance))
 
     CursorPreview(
-        settings.cursorEdgeRgb, settings.cursorGlowRgb, settings.cursorGlowStrength,
+        settings.cursorAppearance,
         if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
     )
     Text("拖动试试，轻点是点击。光标填充固定为黑色。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("光标大小：${settings.cursorSizePercent}%", style = MaterialTheme.typography.bodyLarge)
+    Slider(
+        value = settings.cursorSizePercent.toFloat(),
+        onValueChange = {
+            val percent = (it / SIZE_STEP).roundToInt() * SIZE_STEP
+            if (percent != settings.cursorSizePercent) { settings.cursorSizePercent = percent; sync() }
+        },
+        valueRange = CursorAppearance.MIN_SIZE_PERCENT.toFloat()..CursorAppearance.MAX_SIZE_PERCENT.toFloat(),
+    )
     ColorRow("边缘颜色", settings.cursorEdgeRgb, onPreset = { settings.cursorEdgeRgb = it; sync() }, onCustom = { picking = "edge" })
     ColorRow("发光颜色", settings.cursorGlowRgb, onPreset = { settings.cursorGlowRgb = it; sync() }, onCustom = { picking = "glow" })
     Text("发光强度：${settings.cursorGlowStrength}%", style = MaterialTheme.typography.bodyLarge)

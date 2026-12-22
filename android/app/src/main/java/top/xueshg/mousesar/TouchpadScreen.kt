@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import top.xueshg.mousesar.connection.ConnectionManager
+import top.xueshg.mousesar.connection.LowLatencyWifi
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.core.gesture.GestureRecognizer
@@ -120,6 +121,7 @@ private fun TouchpadHint() {
  */
 @Composable
 fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, content: @Composable () -> Unit = {}) {
+    LowLatencyWifi()
     val settings = AppSettings.get(LocalContext.current)
     // Each 光标模式 has its own 灵敏度; 独立光标 also gets Mouse SAR's acceleration (Windows adds its own to 接管光标).
     val independent = settings.independentCursor

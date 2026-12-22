@@ -83,7 +83,8 @@ public static class ProtocolCodec
             CastStopped c => [TypeCastStopped, .. StrictUtf8.GetBytes(c.Reason)],
             SetCursorMode m => [TypeSetCursorMode, (byte)m.Mode],
             CursorAppearance a => [TypeCursorAppearance, .. Rgb(a.EdgeRgb), .. Rgb(a.GlowRgb),
-                checked((byte)Math.Clamp(a.GlowStrength, 0, 100)), a.ShowLabel ? (byte)1 : (byte)0],
+                checked((byte)Math.Clamp(a.GlowStrength, 0, 100)), a.ShowLabel ? (byte)1 : (byte)0,
+                .. a.SizePercent == 100 ? (byte[])[] : [(byte)Math.Clamp(a.SizePercent, CursorAppearance.MinSizePercent, CursorAppearance.MaxSizePercent)]],
             TouchFrame t => [TypeTouchFrame, checked((byte)t.DisplayId), checked((byte)t.Contacts.Count),
                 .. t.Contacts.SelectMany(c => (byte[])[checked((byte)c.Id), (byte)c.Phase, .. UInt16(c.X), .. UInt16(c.Y)])],
             Announce a => [TypeAnnounce, .. UInt16(a.Port), .. Hash(a.Fingerprint), .. Utf8WithLength(a.PcName)],
@@ -155,8 +156,10 @@ public static class ProtocolCodec
             TypeCastStopped => new CastStopped(Utf8(payload)),
             TypeTouchFrame => DecodeTouchFrame(payload),
             TypeSetCursorMode when payload.Length == 1 && Enum.IsDefined((CursorMode)payload[0]) => new SetCursorMode((CursorMode)payload[0]),
-            TypeCursorAppearance when payload.Length == 8 && payload[6] <= 100 && (payload[7] & ~1) == 0 => new CursorAppearance(
-                payload[0] << 16 | payload[1] << 8 | payload[2], payload[3] << 16 | payload[4] << 8 | payload[5], payload[6], payload[7] == 1),
+            TypeCursorAppearance when payload.Length is 8 or 9 && payload[6] <= 100 && (payload[7] & ~1) == 0
+                && (payload.Length == 8 || payload[8] is >= CursorAppearance.MinSizePercent and <= CursorAppearance.MaxSizePercent) => new CursorAppearance(
+                payload[0] << 16 | payload[1] << 8 | payload[2], payload[3] << 16 | payload[4] << 8 | payload[5], payload[6], payload[7] == 1,
+                payload.Length == 9 ? payload[8] : 100),
             _ => throw new ProtocolException($"Malformed or unknown message type 0x{body[0]:X2}"),
         };
     }
