@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MouseSar.Core.Session;
@@ -7,7 +6,7 @@ using MouseSar.Platform.Transfer;
 
 namespace MouseSar.App;
 
-/// <summary>互传: sending files and the clipboard to a 手机端, and every file on its way.</summary>
+/// <summary>互传: sending files and the clipboard to a 手机端, every file on its way, and where those from 手机端 go.</summary>
 public sealed partial class MainWindow
 {
     /// <summary>How many of the last files the card shows.</summary>
@@ -47,7 +46,7 @@ public sealed partial class MainWindow
         SendFilesButton.IsEnabled = SendClipboardButton.IsEnabled = devices.Count > 0;
         TransferHint.Text = devices.Count == 0
             ? "连上手机后，可以互传文件和剪贴板。"
-            : "手机发来的文件在“下载\\Mouse SAR”。在手机的“互传”页能打开剪贴板自动同步。";
+            : $"手机发来的文件在 {_background.Transfers.ReceiveFolder}。在手机的“互传”页能打开剪贴板自动同步。";
     }
 
     private ConnectedDevice? SendTarget() => SendTo.SelectedIndex is >= 0 and var i && i < _sendTargets.Count ? _sendTargets[i] : _sendTargets.FirstOrDefault();
@@ -66,10 +65,44 @@ public sealed partial class MainWindow
         TransferHint.Text = sent ? $"已把剪贴板发给“{target.Name}”。" : "剪贴板里没有能发的内容。";
     }
 
-    private void OnOpenReceivedClicked(object sender, RoutedEventArgs e)
+    private void OnOpenReceivedClicked(object sender, RoutedEventArgs e) => Open(_background.Transfers.ReceiveFolder, TransferHint);
+
+    private void ShowReceiveFolder()
     {
-        Directory.CreateDirectory(_background.Transfers.ReceiveFolder);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_background.Transfers.ReceiveFolder}\"") { UseShellExecute = false });
+        var folder = _background.Transfers.ReceiveFolder;
+        ReceivePathText.Text = folder;
+        ReceiveUsualButton.IsEnabled = Settings.ReceiveFolder is not null;
+        ReceiveHint.Text = "手机发来的文件放在这里。" + (Config.IsOnSystemDrive(folder)
+            ? "它在系统盘上，装了还原软件时，里面的文件会跟着一起还原掉；可以换到别的盘。"
+            : "它不在系统盘上，不会跟着系统盘还原。");
+        ShowSendTargets(_sendTargets);
+    }
+
+    private void OnReceiveUsualClicked(object sender, RoutedEventArgs e) => ReceiveIn(null);
+
+    private void OnReceivePickClicked(object sender, RoutedEventArgs e)
+    {
+        if (FolderPicker.Pick(WinRT.Interop.WindowNative.GetWindowHandle(this), "手机发来的文件放到哪个文件夹") is not { } folder) return;
+        if (Config.Folder.IsOwn(folder))
+        {
+            SettingsHint.Text = "这个文件夹里是 Mouse SAR 自己的文件，请换一个，或者在里面新建一个。";
+            return;
+        }
+        try { File.Create(Path.Combine(folder, $"{Guid.NewGuid():N}.part"), 1, FileOptions.DeleteOnClose).Dispose(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SettingsHint.Text = $"这个文件夹存不了文件：{ex.Message}";
+            return;
+        }
+        ReceiveIn(folder);
+    }
+
+    /// <param name="folder">null for the usual one.</param>
+    private void ReceiveIn(string? folder)
+    {
+        _background.Change(Settings with { ReceiveFolder = folder });
+        ShowReceiveFolder();
+        SettingsHint.Text = $"以后手机发来的文件放到 {_background.Transfers.ReceiveFolder}。以前收到的还在原来的地方。";
     }
 
     private void ShowTransfers()

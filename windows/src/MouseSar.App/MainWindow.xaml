@@ -130,6 +130,18 @@
                             </StackPanel>
                             <StackPanel Spacing="8">
                                 <StackPanel Spacing="2">
+                                    <TextBlock Text="接收文件夹" />
+                                    <TextBlock x:Name="ReceivePathText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ReceivePickButton" Content="选文件夹…" Click="OnReceivePickClicked" />
+                                    <Button x:Name="ReceiveUsualButton" Content="恢复默认位置" Click="OnReceiveUsualClicked" />
+                                </StackPanel>
+                                <TextBlock x:Name="ReceiveHint" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="2">
                                     <TextBlock Text="配置目录" />
                                     <TextBlock x:Name="ConfigPathText" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                 </StackPanel>

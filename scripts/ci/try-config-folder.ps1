@@ -1,4 +1,4 @@
-# Tries 配置目录 and "启动时只待在托盘" in the finished 电脑端 the way a user does, through its buttons, and leaves screenshots.
+# Tries 配置目录, 接收文件夹 and "启动时只待在托盘" in the finished 电脑端 the way a user does, through its buttons, and leaves screenshots.
 # For CI: it takes this computer's own Mouse SAR configuration apart.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Shots)
 $ErrorActionPreference = 'Stop'
@@ -12,6 +12,7 @@ $usual = Join-Path $env:LOCALAPPDATA 'MouseSar'
 $beside = Join-Path $program 'MouseSarData'
 $place = Join-Path $env:SystemDrive '\mousesar-picked'
 $picked = Join-Path $place 'MouseSarData'
+$received = Join-Path $env:SystemDrive '\mousesar-received'
 $desktop = [System.Windows.Automation.AutomationElement]::RootElement
 $automation = [System.Windows.Automation.AutomationElement]
 $script:app = $null
@@ -41,6 +42,23 @@ function Find([string]$id) {
 function Press([string]$id) {
     Wait-Until "$id can be pressed" { (Find $id).Current.IsEnabled } | Out-Null
     (Find $id).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+# Presses the button, and in the dialog that it opens picks a folder; $done tells when that has been taken.
+function Pick-Folder([string]$button, [string]$folder, [string]$shot, [scriptblock]$done) {
+    Wait-Until "$button has the focus" { (Find $button).SetFocus(); (Find $button).Current.HasKeyboardFocus } | Out-Null
+    [System.Windows.Forms.SendKeys]::SendWait(' ') # not Invoke: that only returns once the dialog is closed
+    Wait-Until 'the dialog for a folder opens' {
+        $desktop.FindFirst('Descendants', (Both (Is $automation::ProcessIdProperty $script:app.Id) (Is $automation::ClassNameProperty '#32770')))
+    } | Out-Null
+    Start-Sleep -Seconds 1
+    [System.Windows.Forms.SendKeys]::SendWait($folder) # it starts out in the box for the folder's name
+    Start-Sleep -Milliseconds 500
+    if ($shot) { Save-Shot $shot }
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') # goes into it
+    Start-Sleep -Seconds 2
+    if (-not (& $done)) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } # and picks it
+    Wait-Until "$folder is taken" $done | Out-Null
 }
 
 # Scrolls the window so far that the buttons for the 配置目录 and what is said below them can be seen.
@@ -87,6 +105,18 @@ $access = Get-Acl (Join-Path $beside 'identity.pfx')
 $access.Access | ForEach-Object { Write-Host "       $($_.IdentityReference) $($_.FileSystemRights)" }
 Assert (-not ($access.Access.IdentityReference.Value -match 'Users|Everyone')) 'nobody else may read the identity there'
 
+# 接收文件夹: another one, but not the program's own.
+function Get-ReceiveFolder {
+    try { (Get-Content (Join-Path $beside 'settings.json') -Raw | ConvertFrom-Json).ReceiveFolder }
+    catch { 'being written' }
+}
+Assert ((Find 'ReceivePathText').Current.Name -like '*\Mouse SAR') 'received files go to the usual folder at first'
+New-Item -ItemType Directory -Force $received | Out-Null
+Pick-Folder 'ReceivePickButton' $received $null { (Get-ReceiveFolder) -eq $received }
+Assert ((Find 'ReceivePathText').Current.Name -eq $received -and -not (Get-ChildItem $received)) 'received files go to the folder that was picked'
+Pick-Folder 'ReceivePickButton' $program $null { (Find 'SettingsHint').Current.Name -like '*Mouse SAR 自己的文件*' }
+Assert ((Get-ReceiveFolder) -eq $received) 'but not among those of the program'
+
 (Find 'StartInTraySwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 Wait-Until 'the settings are saved beside the program' { (Get-Content (Join-Path $beside 'settings.json') -Raw -ErrorAction SilentlyContinue) -match '"StartInTray": true' } | Out-Null
 Show-Config
@@ -100,21 +130,12 @@ Assert ($null -eq (Get-Window)) 'started only in the tray'
 Assert ((Get-Identity $beside) -eq $mine -and -not (Get-Identity $usual)) 'with the identity beside the program'
 Start-Process $Exe
 Wait-Until 'the window comes when it is started once more' { Get-Window } | Out-Null
+Assert ((Find 'ReceivePathText').Current.Name -eq $received) 'the folder for received files is remembered'
+Press 'ReceiveUsualButton'
+Wait-Until 'the usual folder for received files is back' { (Find 'ReceivePathText').Current.Name -like '*\Mouse SAR' -and -not (Get-ReceiveFolder) } | Out-Null
 
 New-Item -ItemType Directory -Force $place | Out-Null
-Wait-Until 'the button for another folder has the focus' { (Find 'ConfigPickButton').SetFocus(); (Find 'ConfigPickButton').Current.HasKeyboardFocus } | Out-Null
-[System.Windows.Forms.SendKeys]::SendWait(' ') # not Invoke: that only returns once the dialog is closed
-Wait-Until 'the dialog for a folder opens' {
-    $desktop.FindFirst('Descendants', (Both (Is $automation::ProcessIdProperty $script:app.Id) (Is $automation::ClassNameProperty '#32770')))
-} | Out-Null
-Start-Sleep -Seconds 1
-[System.Windows.Forms.SendKeys]::SendWait($place) # it starts out in the box for the folder's name
-Start-Sleep -Milliseconds 500
-Save-Shot 'pick'
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}') # goes into it
-Start-Sleep -Seconds 2
-if (-not (Get-Identity $picked)) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } # and picks it
-Wait-Until 'the configuration is in the folder that was picked' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) } | Out-Null
+Pick-Folder 'ConfigPickButton' $place 'pick' { (Get-Identity $picked) -eq $mine -and -not (Get-Identity $beside) }
 Assert ((Get-Content $note -Raw) -eq $picked) 'it moved to the folder that was picked'
 
 # As after the drive with the program was put back: the place is forgotten, and there is a new identity.
@@ -149,4 +170,4 @@ Press 'SecondaryButton'
 Wait-Until 'it is back in the usual folder' { (Get-Identity $usual) -eq $mine -and -not (Test-Path $beside) } | Out-Null
 Assert (-not (Test-Path $note)) 'back to the usual folder without a trace'
 Stop-App
-Remove-Item -Recurse $usual, $place
+Remove-Item -Recurse $usual, $place, $received

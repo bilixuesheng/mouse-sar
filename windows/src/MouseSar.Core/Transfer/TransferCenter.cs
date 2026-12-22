@@ -21,7 +21,7 @@ public sealed record Transfer(
     int Id, string DeviceName, string Name, long Size, bool Incoming, TransferState State, long Moved, string? Path, string? Problem);
 
 /// <summary>剪贴板互传 and 文件互传 with every connected 手机端. Thread-safe.</summary>
-/// <param name="receiveFolder">Where files from 手机端 go; created when the first one arrives.</param>
+/// <param name="receiveFolder">The <see cref="ReceiveFolder"/> to begin with.</param>
 /// <param name="sentFolder">For clipboard pictures and long texts on their way out, which are no files yet.</param>
 /// <param name="folders">浏览磁盘; null when this 电脑端 has none to show.</param>
 public sealed class TransferCenter(
@@ -40,6 +40,7 @@ public sealed class TransferCenter(
     private int _nextId;
     private bool _listening;
     private volatile bool _browsingAllowed;
+    private volatile string _receiveFolder = receiveFolder;
 
     public event Action<int, Message>? Outgoing;
 
@@ -52,7 +53,12 @@ public sealed class TransferCenter(
     /// <summary>A 手机端 put this text on the clipboard. Raised on any thread.</summary>
     public event Action<ConnectedDevice, string>? TextReceived;
 
-    public string ReceiveFolder => receiveFolder;
+    /// <summary>接收文件夹: where files from 手机端 go; created when one arrives. Those already on their way go where they were to go.</summary>
+    public string ReceiveFolder
+    {
+        get => _receiveFolder;
+        set => _receiveFolder = value;
+    }
 
     /// <summary>Newest first.</summary>
     public IReadOnlyList<Transfer> Transfers
@@ -275,12 +281,12 @@ public sealed class TransferCenter(
     private void Receive(ConnectedDevice from, SendFile request, string? chosen, Stream stream, Action drop)
     {
         if (chosen is not null && !Directory.Exists(chosen)) throw new DirectoryNotFoundException();
-        var folder = chosen ?? receiveFolder;
+        var folder = chosen ?? ReceiveFolder;
         var item = Add(from, ReceivedFiles.SafeName(request.Name), request.Size, incoming: true, path: null, drop, browsed: chosen is not null);
         var part = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
         try
         {
-            if (chosen is null) Directory.CreateDirectory(folder);
+            if (chosen is null) CreateReceiveFolder(folder);
             if (request.Size > FreeSpace(folder)) throw new IOException("电脑磁盘空间不够");
             long size;
             using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.Write))
@@ -303,6 +309,15 @@ public sealed class TransferCenter(
         {
             try { File.Delete(part); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void CreateReceiveFolder(string folder)
+    {
+        try { Directory.CreateDirectory(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new IOException("电脑上的接收文件夹打不开，请在电脑的 Mouse SAR 设置里换一个", e); // its drive is gone, say
         }
     }
 

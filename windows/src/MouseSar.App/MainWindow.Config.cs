@@ -33,10 +33,18 @@ public sealed partial class MainWindow
         if (FolderPicker.Pick(WinRT.Interop.WindowNative.GetWindowHandle(this), "把配置放到哪个文件夹") is { } place) MoveConfig(Config.Folder.In(place));
     }
 
-    private void OnConfigOpenClicked(object sender, RoutedEventArgs e)
+    private void OnConfigOpenClicked(object sender, RoutedEventArgs e) => Open(Config.Folder.Path, SettingsHint);
+
+    /// <summary>Shows a folder in Explorer, or in <paramref name="hint"/> why that is not possible (its drive is gone, say).</summary>
+    private static void Open(string folder, TextBlock hint)
     {
-        Directory.CreateDirectory(Config.Folder.Path);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Config.Folder.Path}\"") { UseShellExecute = false });
+        try { Directory.CreateDirectory(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            hint.Text = $"打不开 {folder}：{e.Message}";
+            return;
+        }
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = false });
     }
 
     private async void MoveConfig(string to)

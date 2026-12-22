@@ -108,6 +108,18 @@ public sealed class ConfigFolderTests : IDisposable
     }
 
     [Fact]
+    public void Knows_the_folders_that_are_not_for_other_files()
+    {
+        var config = new ConfigFolder(ProgramFolder + Path.DirectorySeparatorChar, Usual); // as .NET names it
+
+        Assert.True(config.IsOwn(ProgramFolder));
+        Assert.True(config.IsOwn(Usual));
+        Assert.True(config.IsOwn(Elsewhere)); // another configuration
+        Assert.False(config.IsOwn(Path.Combine(ProgramFolder, "received")));
+        Assert.False(config.IsOwn(Path.Combine(_dir, "elsewhere")));
+    }
+
+    [Fact]
     public void Replaces_another_configuration_whole()
     {
         Write(Elsewhere, "settings.json", "theirs");
