@@ -7,10 +7,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -22,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -35,15 +39,15 @@ import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.shell.visibleTabs
-import top.xueshg.mousesar.ui.liquid.liquidBottomBarHeight
+import top.xueshg.mousesar.ui.liquid.liquidBarThickness
 
-/** Space between the bar and the window's bottom edge (above the system navigation). */
+/** Space between the bar and the edge of the window it sits at (clear of the system bars and any cutout). */
 private val BarMargin = 10.dp
 
 /**
- * The app frame: the current tab's page fills the window and the liquid glass tab bar floats over its bottom.
- * Connected, the bar offers 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置. Connecting
- * jumps to 触控板, disconnecting back to 主页. 投屏 in landscape has the screen to itself.
+ * The app frame: the current tab's page fills the window and the liquid glass tab bar floats over its bottom, or with
+ * the phone sideways over its left side. Connected, the bar offers 触控板 / 键盘 / 投屏 / 设置; otherwise 主页 / 设置.
+ * Connecting jumps to 触控板, disconnecting back to 主页.
  */
 @Composable
 fun AppRoot(openFloating: () -> Unit) {
@@ -59,16 +63,23 @@ fun AppRoot(openFloating: () -> Unit) {
         wasConnected = connected
     }
     val configuration = LocalConfiguration.current
-    // Sideways the PC's picture fills the screen and the bar would lie on its taskbar: the page has its own way out.
-    val fullScreen = tab == AppTab.Cast && configuration.screenWidthDp > configuration.screenHeightDp
+    val sideways = configuration.screenWidthDp > configuration.screenHeightDp
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        val padding = pagePadding(bar = !fullScreen)
+        val padding = pagePadding(sideways)
         val backdrop = rememberLayerBackdrop()
 
         if (tab == AppTab.Cast) {
             // The video stays out of the glass's backdrop: a TextureView recorded into another layer may not update.
-            CastScreen(padding, onLeave = if (fullScreen) ({ chosen = AppTab.Touchpad }) else null)
+            if (sideways) {
+                // The picture starts beside the bar, which would otherwise cover the PC's desktop.
+                val start = padding.calculateStartPadding(LocalLayoutDirection.current)
+                Box(Modifier.fillMaxSize().background(Color.Black).padding(start = start)) {
+                    CastScreen(PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()))
+                }
+            } else {
+                CastScreen(padding)
+            }
         } else {
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                 when (tab) {
@@ -87,29 +98,39 @@ fun AppRoot(openFloating: () -> Unit) {
             }
         }
 
-        if (!fullScreen) LiquidNavBar(
+        LiquidNavBar(
             backdrop = backdrop,
             tabs = tabs,
             selected = tab,
             onSelect = { chosen = it },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp)
-                .padding(bottom = BarMargin),
+            vertical = sideways,
+            modifier = if (sideways) {
+                // Not the keyboard's space: the bar stays put beside it.
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+                    .padding(start = BarMargin, top = 8.dp, bottom = 8.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = BarMargin)
+            },
         )
     }
 }
 
-/** Safe-drawing insets plus, with the [bar] showing, room for it (its height, its margin and a little air above it). */
+/** Safe-drawing insets plus room for the bar, at the bottom or [sideways] at the left: its size, its margin and a little air. */
 @Composable
-private fun pagePadding(bar: Boolean): PaddingValues {
+private fun pagePadding(sideways: Boolean): PaddingValues {
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
+    val bar = liquidBarThickness(vertical = sideways) + BarMargin
     return PaddingValues(
-        start = insets.calculateStartPadding(direction),
+        start = insets.calculateStartPadding(direction) + if (sideways) bar + 8.dp else 0.dp,
         top = insets.calculateTopPadding(),
         end = insets.calculateEndPadding(direction),
-        bottom = insets.calculateBottomPadding() + if (bar) liquidBottomBarHeight() + BarMargin + 14.dp else 0.dp,
+        bottom = insets.calculateBottomPadding() + if (sideways) 0.dp else bar + 14.dp,
     )
 }

@@ -83,11 +83,16 @@ data class SetCursorMode(val mode: CursorMode) : Message
 enum class CursorMode(val code: Int) { Takeover(0), Independent(1) }
 
 /**
- * How this 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, and whether the device
- * name label shows. The fill is always black.
+ * How this 手机端's 独立光标 looks: edge and glow colours as 0xRRGGBB, glow strength 0..100, whether the device name
+ * label shows, and the 光标大小 in percent of the normal size. The fill is always black.
  */
-data class CursorAppearance(val edgeRgb: Int, val glowRgb: Int, val glowStrength: Int, val showLabel: Boolean) : Message {
+data class CursorAppearance(
+    val edgeRgb: Int, val glowRgb: Int, val glowStrength: Int, val showLabel: Boolean, val sizePercent: Int = 100,
+) : Message {
     companion object {
+        const val MIN_SIZE_PERCENT = 50
+        const val MAX_SIZE_PERCENT = 250
+
         /** Codex-like: white edge, blue glow, name label on. */
         val Default = CursorAppearance(0xFFFFFF, 0x1C94FF, 70, true)
     }

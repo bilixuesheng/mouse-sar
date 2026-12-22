@@ -94,7 +94,9 @@ object ProtocolCodec {
             is CastStopped -> byteArrayOf(TYPE_CAST_STOPPED) + message.reason.toByteArray(Charsets.UTF_8)
             is SetCursorMode -> byteArrayOf(TYPE_SET_CURSOR_MODE, message.mode.code.toByte())
             is CursorAppearance -> byteArrayOf(TYPE_CURSOR_APPEARANCE) + rgb(message.edgeRgb) + rgb(message.glowRgb) +
-                byteArrayOf(message.glowStrength.coerceIn(0, 100).toByte(), if (message.showLabel) 1 else 0)
+                byteArrayOf(message.glowStrength.coerceIn(0, 100).toByte(), if (message.showLabel) 1 else 0) +
+                if (message.sizePercent == 100) byteArrayOf()
+                else byteArrayOf(message.sizePercent.coerceIn(CursorAppearance.MIN_SIZE_PERCENT, CursorAppearance.MAX_SIZE_PERCENT).toByte())
             is TouchFrame -> {
                 require(message.contacts.size <= MAX_TOUCH_CONTACTS) { "Too many touch contacts" }
                 val buffer = ByteBuffer.allocate(3 + message.contacts.size * 6).put(TYPE_TOUCH_FRAME)
@@ -176,8 +178,12 @@ object ProtocolCodec {
             body[0] == TYPE_TOUCH_FRAME -> decodeTouchFrame(payload, size)
             body[0] == TYPE_SET_CURSOR_MODE && size == 1 ->
                 SetCursorMode(CursorMode.entries.firstOrNull { it.code == body[1].toInt() } ?: throw ProtocolException("Unknown cursor mode"))
-            body[0] == TYPE_CURSOR_APPEARANCE && size == 8 && body[7] in 0..100 && (body[8].toInt() and 1.inv()) == 0 ->
-                CursorAppearance(rgbAt(body, 1), rgbAt(body, 4), body[7].toInt(), body[8].toInt() == 1)
+            body[0] == TYPE_CURSOR_APPEARANCE && size in 8..9 && body[7] in 0..100 && (body[8].toInt() and 1.inv()) == 0 &&
+                (size == 8 || (body[9].toInt() and 0xFF) in CursorAppearance.MIN_SIZE_PERCENT..CursorAppearance.MAX_SIZE_PERCENT) ->
+                CursorAppearance(
+                    rgbAt(body, 1), rgbAt(body, 4), body[7].toInt(), body[8].toInt() == 1,
+                    if (size == 9) body[9].toInt() and 0xFF else 100,
+                )
             else -> throw ProtocolException("Malformed or unknown message type 0x%02X".format(body[0]))
         }
     }

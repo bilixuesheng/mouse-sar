@@ -37,9 +37,16 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var cursorGlowStrength by prefs.int("cursor_glow_strength", CursorAppearance.Default.glowStrength)
     var cursorShowLabel by prefs.boolean("cursor_label", CursorAppearance.Default.showLabel)
 
+    /** 光标大小 in percent of the normal size. */
+    var cursorSizePercent by prefs.int("cursor_size", CursorAppearance.Default.sizePercent)
+
+    /** The 独立光标 look, as the 电脑端 is told it. */
+    val cursorAppearance: CursorAppearance
+        get() = CursorAppearance(cursorEdgeRgb, cursorGlowRgb, cursorGlowStrength, cursorShowLabel, cursorSizePercent)
+
     /** What to tell the 电脑端 about this phone's cursor, on every connection and after every change. */
     fun cursorMessages(): List<Message> = listOf(
-        CursorAppearance(cursorEdgeRgb, cursorGlowRgb, cursorGlowStrength, cursorShowLabel),
+        cursorAppearance,
         SetCursorMode(if (independentCursor) CursorMode.Independent else CursorMode.Takeover),
     )
 

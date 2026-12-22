@@ -41,7 +41,8 @@
 #                    + u16 x + u16 y。坐标是显示器上的比例，0~65535 从左／上边到右／下边。样例写法：编号:阶段:x:y，用分号隔开
 #   0x70 光标模式    手机端 → 电脑端。负载 = u8 模式（0 接管光标、1 独立光标）
 #   0x71 光标外观    手机端 → 电脑端，独立光标的样子，连接后和每次修改后发送。负载 = 3 字节边缘色 RGB + 3 字节发光色 RGB
-#                    + u8 发光强度（0~100）+ u8 标志（bit0 显示设备名标签）。填充色固定为黑色，协议里没有
+#                    + u8 发光强度（0~100）+ u8 标志（bit0 显示设备名标签）+ 可选的 u8 光标大小百分比（50~250，正好 100 时不发）。
+#                    填充色固定为黑色，协议里没有
 #
 # 视频连接：手机端为投屏另开一条 TLS 连接（同一端口），先发视频连接问候，之后只收电脑端的视频包，格式见 video-samples.txt。
 #
@@ -99,3 +100,5 @@ SetCursorMode mode=Independent | 00 02 70 01
 SetCursorMode mode=Takeover | 00 02 70 00
 CursorAppearance edge=FFFFFF glow=3B82F6 glowStrength=70 showLabel=true | 00 09 71 FF FF FF 3B 82 F6 46 01
 CursorAppearance edge=FF5722 glow=000000 glowStrength=0 showLabel=false | 00 09 71 FF 57 22 00 00 00 00 00
+CursorAppearance edge=FFFFFF glow=1C94FF glowStrength=70 showLabel=true size=150 | 00 0A 71 FF FF FF 1C 94 FF 46 01 96
+CursorAppearance edge=FFFFFF glow=1C94FF glowStrength=70 showLabel=true size=250 | 00 0A 71 FF FF FF 1C 94 FF 46 01 FA
