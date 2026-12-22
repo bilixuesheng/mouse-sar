@@ -61,6 +61,8 @@ public sealed partial class MainWindow : Window
         // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(_session.CursorFrame);
         _cursorStyles = new System.Threading.Timer(_ => _session.InferCursorStyles(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(120));
+        // Getting ready to hide the system cursor takes a moment the first time: not during the first click.
+        ThreadPool.QueueUserWorkItem(_ => SystemCursor.Show(true));
         _cast.Report += CastLog.Write;
         _cast.CastFailed += (_, reason) => DispatcherQueue.TryEnqueue(() => SettingsHint.Text = $"{reason}（详情见 {CastLog.Path}）");
         PopupsSwitch.IsOn = _settings.ReceivePopups;
