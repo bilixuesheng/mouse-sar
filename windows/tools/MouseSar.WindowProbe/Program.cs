@@ -189,13 +189,20 @@ void TryPage(string name, uint window)
     ClickPage(window, 0.86);
     port.TypeText(window, "你好 abc");
     Check($"{name}: text is typed", Until(() => Title(window).Contains("text=你好 abc end")), Title(window));
-    port.PressKey(window, 0x11);
-    port.PressKey(window, 'A');
-    port.ReleaseKey(window, 'A');
-    port.ReleaseKey(window, 0x11);
-    port.PressKey(window, 'Q');
-    port.ReleaseKey(window, 'Q');
-    Check($"{name}: Ctrl+A and a key replace it", Until(() => Title(window).Contains("text=q end")), Title(window));
+    // Many times: a browser that is drawing comes to its keys late, and must still find Ctrl held for the right ones.
+    var wrong = new List<string>();
+    for (var letter = 'A'; letter <= 'T'; letter++)
+    {
+        port.PressKey(window, 0x11);
+        port.PressKey(window, 'A');
+        port.ReleaseKey(window, 'A');
+        port.ReleaseKey(window, 0x11);
+        port.PressKey(window, letter);
+        port.ReleaseKey(window, letter);
+        var text = $"text={char.ToLowerInvariant(letter)} end";
+        if (!Until(() => Title(window).Contains(text))) wrong.Add(Title(window));
+    }
+    Check($"{name}: Ctrl+A and a key replace it, 20 times", wrong.Count == 0, $"{wrong.Count} wrong, first {wrong.FirstOrDefault()}");
     ScrollPage(name, window);
 }
 

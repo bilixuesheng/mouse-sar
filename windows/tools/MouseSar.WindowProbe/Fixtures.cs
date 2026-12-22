@@ -126,7 +126,7 @@ internal static class Fixtures
         <script>
         let n=0,f=0,k='';
         const show=()=>document.title=`probe page clicks=${n} text=${t.value} end top=${Math.round(s.scrollTop)} height=${innerHeight} frames=${f} keys=${k} `;
-        b.onclick=()=>{n++;show()};t.oninput=show;t.onkeydown=e=>{k+=(e.ctrlKey?'^':'')+e.key.replace(' ','_');show()};s.onscroll=show;setInterval(show,200);
+        b.onclick=()=>{n++;show()};t.oninput=show;t.onkeydown=e=>{k=k.slice(-30)+(e.ctrlKey?'^':'')+e.key.replace(' ','_');show()};s.onscroll=show;setInterval(show,200);
         const draw=()=>{f++;d.textContent=f;requestAnimationFrame(draw)};draw();show()
         </script>
         """;
