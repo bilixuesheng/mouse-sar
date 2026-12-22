@@ -23,6 +23,8 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
 zxing-android-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+robolectric = { module = "org.robolectric:robolectric", version = "4.16.1" }
 junit4 = { module = "junit:junit", version = "4.13.2" }
 junit-vintage = { module = "org.junit.vintage:junit-vintage-engine", version.ref = "junitJupiter" }
 

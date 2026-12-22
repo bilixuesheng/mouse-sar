@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- 触控板: keep the Wi-Fi radio awake (WifiLock) while it is on screen, so moves are not held back. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 振动反馈 of the keys and mouse buttons. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 扫码配对; phones without a camera can still pair by PIN. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 悬浮窗: an overlay window, kept alive by a foreground service with a notification. -->

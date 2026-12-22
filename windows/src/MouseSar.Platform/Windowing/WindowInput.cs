@@ -34,6 +34,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
     private Pressed? _pressed;
     private (nint Control, MouseButton Button, int X, int Y, long At) _lastClick;
     private nint _typeInto;
+    private nint? _focusBeforeClick;
     private ElementText? _typeIntoElement;
     private readonly HashSet<int> _keysForElement = [];
     private bool _dragging;
@@ -84,6 +85,7 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
         if (hit != WindowFinder.HtClient || IsMenu(top)) return;
         (_typeInto, _typeIntoElement) = (control, null);
         TakeFocus(top);
+        _focusBeforeClick = FocusIn(top);
         if (IsDrawn(control) || IsManagedButton(control)) return; // on release, when it is known to be a click
         var message = Down(button);
         if (twice && ((long)GetClassLongPtrW(control, GclStyle) & CsDblClks) != 0) message += 2; // WM_xBUTTONDBLCLK
@@ -319,6 +321,10 @@ internal sealed class WindowInput(nint window, WindowElements elements, IClipboa
     private nint TypingTarget()
     {
         var top = _typeInto != 0 && IsWindow(_typeInto) ? GetAncestor(_typeInto, GaRoot) : window;
+        // The program may not have come to the click before this yet, and the focus still be where it was.
+        for (var tries = 0; tries < 15 && _focusBeforeClick is { } before && FocusIn(top) is var now && now == before && now != _typeInto; tries++)
+            Thread.Sleep(10);
+        _focusBeforeClick = null;
         // A dialog that opened since then is where one types.
         var dialog = WindowFinder.InFrontOf(window).FirstOrDefault(w => FocusIn(w) != 0);
         if (dialog != 0) top = dialog;

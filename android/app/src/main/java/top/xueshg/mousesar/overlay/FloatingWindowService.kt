@@ -34,6 +34,7 @@ import top.xueshg.mousesar.MainActivity
 import top.xueshg.mousesar.ui.MouseSarTheme
 import top.xueshg.mousesar.R
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.shell.AppTab
 
 /**
  * 悬浮窗服务: a foreground service that shows the 悬浮窗 over other apps (TYPE_APPLICATION_OVERLAY) and keeps the
@@ -82,6 +83,7 @@ class FloatingWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner
                         onFocusable = ::setFocusable,
                         onAlpha = { params.alpha = it; windowManager.updateViewLayout(view, params) },
                         onClose = { stop(this@FloatingWindowService) },
+                        onBackToApp = ::backToApp,
                     )
                 }
             }
@@ -101,6 +103,15 @@ class FloatingWindowService : Service(), LifecycleOwner, SavedStateRegistryOwner
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         if (::view.isInitialized) runCatching { windowManager.removeView(view) }
         super.onDestroy()
+    }
+
+    /** Shows the app, on the page that does what the window did, in place of the window. */
+    private fun backToApp() {
+        val tab = if (AppSettings.get(this).floatingKeyboard) AppTab.Keyboard else AppTab.Touchpad
+        startActivity(
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, tab.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        stop(this)
     }
 
     /** Screen size in pixels, for the window maths. */

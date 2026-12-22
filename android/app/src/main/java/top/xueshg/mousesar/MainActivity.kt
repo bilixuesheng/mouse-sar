@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.connection.ConnectionManager
+import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.ui.AppRoot
 import top.xueshg.mousesar.ui.OpeningAnimation
 import top.xueshg.mousesar.ui.MouseSarTheme
@@ -30,6 +31,9 @@ import top.xueshg.mousesar.transfer.Transfers
 class MainActivity : ComponentActivity() {
     /** Set when the 悬浮窗 tile opened the app because the overlay permission is missing. */
     private var openFloatingRequested by mutableStateOf(false)
+
+    /** Set when the 悬浮窗 handed over to the app: the page to show. */
+    private var openTabRequested by mutableStateOf<AppTab?>(null)
 
     /** Set when another app shared something, so its progress shows. */
     private var openSendRequested by mutableStateOf(false)
@@ -50,7 +54,7 @@ class MainActivity : ComponentActivity() {
                         openFloating()
                     }
                 }
-                MouseSarApp(openFloating, openSendRequested, onSendOpened = { openSendRequested = false })
+                MouseSarApp(openFloating, openTabRequested, onTabOpened = { openTabRequested = null }, openSendRequested, onSendOpened = { openSendRequested = false })
                 OpeningAnimation()
             }
         }
@@ -70,6 +74,7 @@ class MainActivity : ComponentActivity() {
     private fun take(intent: Intent) {
         if (intent.getBooleanExtra(EXTRA_OPEN_FLOATING, false)) openFloatingRequested = true
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return // sent already, the first time
+        openTabRequested = AppTab.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_TAB) }
         val uris = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
@@ -81,12 +86,15 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_FLOATING = "top.xueshg.mousesar.OPEN_FLOATING"
+
+        /** The name of the [AppTab] to show. */
+        const val EXTRA_TAB = "top.xueshg.mousesar.TAB"
     }
 }
 
 
 @Composable
-private fun MouseSarApp(openFloating: () -> Unit, openSend: Boolean, onSendOpened: () -> Unit) {
+private fun MouseSarApp(openFloating: () -> Unit, openTab: AppTab?, onTabOpened: () -> Unit, openSend: Boolean, onSendOpened: () -> Unit) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         launch {
@@ -97,7 +105,7 @@ private fun MouseSarApp(openFloating: () -> Unit, openSend: Boolean, onSendOpene
         launch { Transfers.notices.collect { toast(context, it) } }
         ConnectionManager.notices.collect { toast(context, it) }
     }
-    AppRoot(openFloating, openSend, onSendOpened)
+    AppRoot(openFloating, openTab, onTabOpened, openSend, onSendOpened)
 }
 
 private suspend fun toast(context: Context, text: String) = withContext(Dispatchers.Main) {

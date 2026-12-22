@@ -45,6 +45,8 @@ import top.xueshg.mousesar.home.PairPage
 import top.xueshg.mousesar.home.PairTarget
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.overlay.Ball
+import top.xueshg.mousesar.overlay.FloatingWindow
+import top.xueshg.mousesar.overlay.WindowRect
 import top.xueshg.mousesar.settings.ConnectionSettings
 import top.xueshg.mousesar.settings.CursorSettings
 import top.xueshg.mousesar.settings.SettingsPage
@@ -117,6 +119,20 @@ class ScreenshotsTest {
 
     @Test
     fun popup() = paparazzi.snapshot { Page { PopupComposePage({}) {} } }
+
+    /** The 悬浮窗 as wide as usual, and as narrow as it gets. */
+    @Test
+    fun floating() = paparazzi.snapshot {
+        Page {
+            Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.spacedBy(16.dp)) {
+                for (width in listOf(320.dp, 240.dp)) {
+                    Box(Modifier.size(width, 260.dp)) {
+                        FloatingWindow({ WindowRect(0, 0, 0, 0) }, { 1080 to 2400 }, {}, {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+    }
 
     /** The collapsed 悬浮窗, smallest to largest, on light and dark. */
     @Test
@@ -206,7 +222,7 @@ class ScreenshotsTest {
     @Test
     fun castTargets() = paparazzi.snapshot {
         Page(dark = true) {
-            CastTargetList(
+            Surface(Modifier.fillMaxSize()) { CastTargetList(
                 listOf(DisplayInfo(0, "显示器 1", 2560, 1440, true), DisplayInfo(1, "显示器 2", 1920, 1080, false)),
                 listOf(
                     WindowInfo(1, "预算 2027.xlsx - Excel", "Microsoft Excel", 1600, 1000, false),
@@ -214,7 +230,7 @@ class ScreenshotsTest {
                     WindowInfo(3, "随便写写.txt - 记事本", "记事本", 800, 600, true),
                 ),
                 display = 0, window = 1, {}, {},
-            )
+            ) }
         }
     }
 

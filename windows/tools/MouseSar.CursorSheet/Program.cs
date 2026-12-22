@@ -35,6 +35,7 @@ var rows = (samples.Count + columns - 1) / columns;
 using var sheet = new Bitmap(columns * cell, rows * cell, PixelFormat.Format32bppArgb);
 using (var g = Graphics.FromImage(sheet))
 {
+    g.Clear(Color.White);
     for (var i = 0; i < samples.Count; i++)
     {
         var (name, visual) = samples[i];
