@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_background">#FF14151C</color>
+    <!-- Whether the clock and the other status bar icons are dark. -->
+    <bool name="light_bars">false</bool>
+</resources>

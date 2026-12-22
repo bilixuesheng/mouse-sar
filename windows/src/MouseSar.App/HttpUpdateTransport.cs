@@ -27,6 +27,10 @@ public sealed class HttpUpdateTransport : IUpdateTransport
             var body = await Http.GetStringAsync(url, timeout.Token);
             return new TimedText(body, watch.Elapsed);
         }
+        catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            throw new FileNotFoundException(e.Message, e);
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new TimeoutException($"{url} 超时");

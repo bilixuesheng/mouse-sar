@@ -48,6 +48,7 @@ import top.xueshg.mousesar.core.protocol.ButtonUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.ui.buzz
 
 /**
  * 触控板模式 screen: the touch area plus the 左键 / 中键 / 右键 buttons below it ([compact] makes them smaller,
@@ -59,7 +60,7 @@ fun TouchpadScreen(onMessages: (List<Message>) -> Unit, modifier: Modifier = Mod
     val currentOnMessages by rememberUpdatedState(onMessages)
     val press: (List<Message>) -> Unit = remember(view) {
         { messages ->
-            if (messages.any { it is ButtonDown }) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            if (messages.any { it is ButtonDown }) view.buzz(HapticFeedbackConstants.VIRTUAL_KEY)
             currentOnMessages(messages)
         }
     }
@@ -135,18 +136,18 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
     val density = LocalDensity.current.density
     val view = LocalView.current
     val send by rememberUpdatedState(onMessages)
-    val recognizer = remember(sensitivity, independent, settings.naturalScroll, settings.tapDrag, density, view) {
+    val recognizer = remember(sensitivity, independent, settings.naturalScroll, settings.scrollSpeed, settings.tapDrag, density, view) {
         // Distances in dp, so gestures take the same finger travel on every phone.
         GestureRecognizer(
             tapSlop = 9 * density,
             tapDrag = settings.tapDrag,
-            scrollUnitsPerPx = 4.2f / density,
+            scrollUnitsPerPx = 4.2f * settings.scrollSpeed / density,
             zoomStepPx = 22 * density,
             swipeStepPx = 28 * density,
             sensitivity = sensitivity,
             naturalScroll = settings.naturalScroll,
             acceleration = if (independent) 0.8f else 0f,
-            onFeel = { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) },
+            onFeel = { view.buzz(HapticFeedbackConstants.VIRTUAL_KEY) },
         )
     }
     Box(

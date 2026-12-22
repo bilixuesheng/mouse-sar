@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 开屏: the 独立光标 in its default look, exactly where and as big as OpeningAnimation draws it first (CursorShape, 76 of 288). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <path android:pathData="M54,144 a90,90 0 1 1 180,0 a90,90 0 1 1 -180,0 z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="144" android:centerY="144" android:gradientRadius="90">
+                <item android:offset="0" android:color="#801C94FF" />
+                <item android:offset="0.5" android:color="#381C94FF" />
+                <item android:offset="1" android:color="#001C94FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M111.96,122.87 A9.28,9.28 0 0 1 124.22,111.13 L181.72,134.86 A8.01,8.01 0 0 1 181.01,149.93 L164.43,154.99 A15.97,15.97 0 0 0 154.09,164.82 L148.16,181.14 A8.03,8.03 0 0 1 133.06,181.14 Z"
+        android:fillColor="#FF0C0C10"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6.61"
+        android:strokeLineJoin="round" />
+</vector>

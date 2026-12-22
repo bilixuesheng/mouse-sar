@@ -1,10 +1,7 @@
 package top.xueshg.mousesar.settings
 
-import android.graphics.BlurMaskFilter
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -28,6 +25,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.core.protocol.CursorAppearance
 import top.xueshg.mousesar.ui.CursorShape
+import top.xueshg.mousesar.ui.drawCursorArrow
+import top.xueshg.mousesar.ui.drawCursorGlow
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -96,32 +95,8 @@ private fun drawCursor(
         canvas.translate(sim.x + dx, sim.y + dy)
         canvas.rotate(sim.angle)
         canvas.scale(scale, scale)
-        if (full) {
-            // Soft drop shadow, then the glow, both blurred copies of the shape.
-            val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x6B000000; maskFilter = BlurMaskFilter(3.5f * dp, BlurMaskFilter.Blur.NORMAL)
-            }
-            canvas.translate(0f, 2f * dp)
-            canvas.drawPath(shape, shadow)
-            canvas.translate(0f, -2f * dp)
-            if (strength > 0f) {
-                // Like Codex: a wide, soft halo (a Gaussian, as measured on Codex's cursor) centred on the arrow.
-                val cx = CursorShape.GLOW_X * size
-                val cy = CursorShape.GLOW_Y * size
-                val reach = CursorShape.GLOW_REACH * size
-                val peak = CursorShape.GLOW_PEAK * strength * 255
-                val stops = FloatArray(9) { it / 8f }
-                val colors = stops.map { t -> ((CursorShape.glowFalloff(t * CursorShape.GLOW_REACH) * peak).toInt() shl 24) or look.glowRgb }.toIntArray()
-                canvas.drawCircle(cx, cy, reach, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(cx, cy, reach, colors, stops, Shader.TileMode.CLAMP)
-                })
-            }
-        }
-        canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0C0C10.toInt(); this.alpha = (255 * alpha).toInt() })
-        canvas.drawPath(shape, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = CursorShape.EDGE_WIDTH * size; strokeJoin = Paint.Join.ROUND
-            color = 0xFF000000.toInt() or look.edgeRgb; this.alpha = (255 * alpha).toInt()
-        })
+        if (full) canvas.drawCursorGlow(shape, size, dp, look)
+        canvas.drawCursorArrow(shape, size, look, alpha)
         canvas.restore()
     }
 

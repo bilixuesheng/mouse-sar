@@ -4,10 +4,12 @@ import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +25,7 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.connection.ConnectionManager
@@ -115,11 +118,13 @@ private fun TouchscreenInput(displayId: Int, transform: PictureTransform, viewSi
 
 /**
  * 键盘输入: the 键盘模式 input panel laid over the lower part of the picture, so the picture stays visible above it.
- * Portrait shows the text box and function keys; landscape the full PC keyboard.
+ * Portrait shows the text box and function keys; landscape the full PC keyboard. With the phone's input method open
+ * only the text box is left, and the panel shrinks to it.
  */
 @Composable
 private fun KeyboardInput(contentPadding: PaddingValues) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Box(Modifier.fillMaxSize().padding(contentPadding), contentAlignment = Alignment.BottomCenter) {
         KeyboardScreen(
             onMessages = ConnectionManager::send,
@@ -127,7 +132,7 @@ private fun KeyboardInput(contentPadding: PaddingValues) {
             fullKeyboard = landscape,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (landscape) Modifier.fillMaxHeight(0.62f) else Modifier.height(300.dp))
+                .then(if (typing) Modifier else if (landscape) Modifier.fillMaxHeight(0.62f) else Modifier.height(300.dp))
                 .padding(horizontal = 8.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f))

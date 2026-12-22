@@ -2,6 +2,7 @@ package top.xueshg.mousesar.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,35 +19,30 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import top.xueshg.mousesar.PopupComposeDialog
+import top.xueshg.mousesar.POPUP_CONTAINER
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.CursorMode
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.SectionCard
+import top.xueshg.mousesar.ui.sharedContainer
 
 /**
  * The 电脑端 this phone is connected to (or reconnecting to): its 光标模式, 弹窗消息, 悬浮窗 and 断开. Shows nothing
  * otherwise. Connected, the bar has no 主页, so this card heads the 设置 page.
  */
 @Composable
-fun CurrentPcCard(openFloating: () -> Unit) {
+fun CurrentPcCard(onPopup: () -> Unit, openFloating: () -> Unit) {
     val state by ConnectionManager.state.collectAsState()
-    var composingPopup by rememberSaveable { mutableStateOf(false) }
     when (val s = state) {
-        is ConnectionManager.State.Connected -> CurrentPc(s.pc.name, "已连接 · ${s.pc.host}", { composingPopup = true }, openFloating)
-        is ConnectionManager.State.Reconnecting -> CurrentPc(s.pc.name, "连接断开了，正在重连…", { composingPopup = true }, openFloating)
+        is ConnectionManager.State.Connected -> CurrentPc(s.pc.name, "已连接 · ${s.pc.host}", onPopup, openFloating)
+        is ConnectionManager.State.Reconnecting -> CurrentPc(s.pc.name, "连接断开了，正在重连…", onPopup, openFloating)
         else -> return
-    }
-    if (composingPopup) {
-        PopupComposeDialog(onSend = { ConnectionManager.send(listOf(it)) }, onDismiss = { composingPopup = false })
     }
 }
 
@@ -78,17 +74,17 @@ private fun CurrentPc(name: String, status: String, onPopup: () -> Unit, openFlo
                 ) { Text(item.label) }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuickAction("弹窗消息", MouseSarIcons.Message, onPopup)
-            QuickAction("悬浮窗", MouseSarIcons.Floating, openFloating)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickAction("弹窗消息", MouseSarIcons.Message, Modifier.sharedContainer(POPUP_CONTAINER), onPopup)
+            QuickAction("悬浮窗", MouseSarIcons.Floating, onClick = openFloating)
             QuickAction("断开", MouseSarIcons.Power) { ConnectionManager.disconnect() }
         }
     }
 }
 
 @Composable
-private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, modifier = Modifier.widthIn(min = 0.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+private fun QuickAction(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = modifier.widthIn(min = 0.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Icon(icon, null, Modifier.size(18.dp))
         Spacer(Modifier.size(6.dp))
         Text(label)

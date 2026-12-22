@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,7 +29,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -41,33 +38,31 @@ import top.xueshg.mousesar.connection.Discovery
 import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.connection.PairedPcs
 import top.xueshg.mousesar.core.pairing.PairingInvite
-import top.xueshg.mousesar.core.protocol.ProtocolCodec
+import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.ui.Hint
 import top.xueshg.mousesar.ui.ListRow
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.PageTitle
 import top.xueshg.mousesar.ui.SectionCard
-
-/** Where a PIN dialog connects: a discovered 电脑端, or an address the user types. */
-private data class PinTarget(val name: String?, val host: String, val port: Int)
+import top.xueshg.mousesar.ui.SettingGroup
+import top.xueshg.mousesar.ui.sharedContainer
 
 /**
  * 主页, shown while no 电脑端 is connected: pairing (扫码 / PIN), 已配对 and nearby 电脑端. Connects automatically, once per app start, to the most recent 已配对 电脑端 it can hear.
  */
 @Composable
-fun HomePage(padding: PaddingValues) {
+fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val paired by PairedPcs.get(context).all.collectAsState()
     val discovered by Discovery.pcs(context).collectAsState()
     val state by ConnectionManager.state.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
-    var pinTarget by remember { mutableStateOf<PinTarget?>(null) }
     var removing by remember { mutableStateOf<PairedPc?>(null) }
     val busy = state is ConnectionManager.State.Connecting
 
     LaunchedEffect(discovered, paired) {
-        if (ConnectionManager.autoConnectTried || state != ConnectionManager.State.Idle) return@LaunchedEffect
+        if (!AppSettings.get(context).autoConnect || ConnectionManager.autoConnectTried || state != ConnectionManager.State.Idle) return@LaunchedEffect
         val pc = paired.firstOrNull { p -> discovered.any { it.fingerprint == p.fingerprint } } ?: return@LaunchedEffect
         val host = discovered.first { it.fingerprint == pc.fingerprint }.host
         error = null
@@ -108,7 +103,7 @@ fun HomePage(padding: PaddingValues) {
                     Spacer(Modifier.size(8.dp))
                     Text("扫码配对")
                 }
-                FilledTonalButton(enabled = !busy, onClick = { pinTarget = PinTarget(null, "", ProtocolCodec.DEFAULT_PORT) }) {
+                FilledTonalButton(enabled = !busy, modifier = Modifier.sharedContainer(PairTarget().key), onClick = { openPairing(PairTarget()) }) {
                     Icon(MouseSarIcons.Dialpad, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("输入地址")
@@ -116,8 +111,7 @@ fun HomePage(padding: PaddingValues) {
             }
         }
 
-        SectionCard("已配对的电脑") {
-            if (paired.isEmpty()) Hint("还没有配对过电脑。")
+        SettingGroup("已配对的电脑", note = if (paired.isEmpty()) "还没有配对过电脑。" else null) {
             paired.forEach { pc ->
                 val online = discovered.firstOrNull { it.fingerprint == pc.fingerprint }
                 ListRow(
@@ -132,23 +126,18 @@ fun HomePage(padding: PaddingValues) {
         }
 
         val nearby = discovered.filter { d -> paired.none { it.fingerprint == d.fingerprint } }
-        SectionCard("附近的电脑") {
-            if (nearby.isEmpty()) Hint("正在查找同一 Wi‑Fi 下运行着 Mouse SAR 的电脑…")
+        SettingGroup("附近的电脑", note = if (nearby.isEmpty()) "正在查找同一 Wi‑Fi 下运行着 Mouse SAR 的电脑…" else null) {
             nearby.forEach { pc ->
-                ListRow(pc.pcName, "${pc.host} · 点按输入 PIN 配对", MouseSarIcons.Pc, enabled = !busy, onClick = {
-                    pinTarget = PinTarget(pc.pcName, pc.host, pc.port)
-                })
+                val target = PairTarget(pc.pcName, pc.host, pc.port)
+                ListRow(
+                    pc.pcName, "${pc.host} · 点按输入 PIN 配对", MouseSarIcons.Pc, enabled = !busy,
+                    onClick = { openPairing(target) }, modifier = Modifier.sharedContainer(target.key),
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
     }
 
-    pinTarget?.let { target ->
-        PinDialog(target, onDismiss = { pinTarget = null }) { host, port, pin ->
-            pinTarget = null
-            run { ConnectionManager.pairWithPin(context, host, port, pin) }
-        }
-    }
     removing?.let { pc ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -163,44 +152,4 @@ fun HomePage(padding: PaddingValues) {
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
-}
-
-@Composable
-private fun PinDialog(target: PinTarget, onDismiss: () -> Unit, onPair: (host: String, port: Int, pin: String) -> Unit) {
-    var host by remember { mutableStateOf(target.host) }
-    var port by remember { mutableStateOf(target.port.toString()) }
-    var pin by remember { mutableStateOf("") }
-    val manual = target.name == null
-    val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(MouseSarIcons.Dialpad, null) },
-        title = { Text(target.name?.let { "与“$it”配对" } ?: "输入电脑端地址") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (manual) {
-                    OutlinedTextField(
-                        host, { host = it.trim() }, label = { Text("电脑端 IP") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    )
-                    OutlinedTextField(
-                        port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("端口") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                }
-                OutlinedTextField(
-                    pin, { pin = it.filter(Char::isDigit).take(6) }, label = { Text("电脑端显示的 PIN") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                )
-                Text("配对后还要在电脑上点“允许”。", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = pin.length == 6 && host.isNotBlank() && portNumber != null,
-                onClick = { onPair(host, portNumber!!, pin) },
-            ) { Text("配对") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
 }

@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.protocol.SetDeviceName
-import top.xueshg.mousesar.ui.Hint
 import top.xueshg.mousesar.ui.ListRow
 import top.xueshg.mousesar.ui.MouseSarIcons
 
@@ -32,11 +31,10 @@ fun DeviceNameSetting() {
     var editing by rememberSaveable { mutableStateOf(false) }
     ListRow(
         title = "设备名称",
-        subtitle = settings.deviceName.ifBlank { "$systemName（系统名称）" },
+        subtitle = settings.deviceName.ifBlank { "$systemName（系统名称）" } + "，电脑上显示的名字",
         icon = MouseSarIcons.Phone,
         onClick = { editing = true },
     )
-    Hint("电脑上的设备列表和独立光标旁的标签都用这个名字。")
     if (editing) {
         DeviceNameDialog(
             current = settings.deviceName,

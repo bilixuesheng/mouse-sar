@@ -1,6 +1,7 @@
 package top.xueshg.mousesar.core.update
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -24,7 +25,7 @@ class TimedText(val body: String, val elapsedMs: Long)
 
 /** Network access for the [Updater]. The real one is HTTP; tests use a fake. Both methods block and throw on failure. */
 interface UpdateTransport {
-    /** GETs a small text resource and says how long it took (the 测速 result). */
+    /** GETs a small text resource and says how long it took (the 测速 result). [FileNotFoundException] when it is not there. */
     fun fetchText(url: String): TimedText
 
     /** Downloads [url] to [dest], overwriting it. */
@@ -45,7 +46,11 @@ class Updater(private val transport: UpdateTransport, mirrors: List<String>? = n
 
     /** The latest release version if it is newer than [current], else null. */
     fun checkForUpdate(current: AppVersion): AppVersion? {
-        val json = transport.fetchText(LATEST_RELEASE_API).body
+        val json = try {
+            transport.fetchText(LATEST_RELEASE_API).body
+        } catch (e: FileNotFoundException) {
+            throw UpdateFailedException("Mouse SAR 还没有发布过正式版本，暂时没有可更新的。")
+        }
         // tag_name occurs once in a release object, so a full JSON parser is not needed.
         val tag = Regex(""""tag_name"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
             ?: throw UpdateFailedException("GitHub 返回的版本信息无法识别。")

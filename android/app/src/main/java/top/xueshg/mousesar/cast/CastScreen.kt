@@ -63,11 +63,12 @@ import top.xueshg.mousesar.core.protocol.RequestDisplays
 import top.xueshg.mousesar.core.protocol.StartCast
 import top.xueshg.mousesar.core.protocol.StopCast
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.settings.CAST_BITRATES
+import top.xueshg.mousesar.settings.CAST_HEIGHTS
+import top.xueshg.mousesar.settings.CAST_RATES
 
 /** 输入方式 in 投屏模式. */
 enum class CastInput(val label: String) { Touchpad("触控板输入"), Touchscreen("触屏输入"), Keyboard("键盘输入") }
-
-private const val CAST_FPS = 60
 
 /**
  * 投屏模式: the 电脑端 display, live, filling the screen. The chosen 输入方式 sits on top of it; with 缩放画面 on,
@@ -97,7 +98,7 @@ fun CastScreen(contentPadding: PaddingValues) {
         refused = if (display == null) "电脑端没有可投屏的显示器" else null
         if (display == null) return
         player.compatible = settings.castCompatible
-        ConnectionManager.send(listOf(StartCast(display.id, settings.castMaxHeight, settings.castBitrateKbps, CAST_FPS)))
+        ConnectionManager.send(listOf(StartCast(display.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
     }
 
     // (Re)start whenever the control connection is (re)established.
@@ -300,6 +301,7 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
     var display by remember { mutableStateOf(settings.castDisplayId) }
     var height by remember { mutableStateOf(settings.castMaxHeight) }
     var bitrate by remember { mutableStateOf(settings.castBitrateKbps) }
+    var fps by remember { mutableStateOf(settings.castFps) }
     var compatible by remember { mutableStateOf(settings.castCompatible) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -318,9 +320,11 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
                     }
                 }
                 Text("分辨率", style = MaterialTheme.typography.titleSmall)
-                Options(listOf(0 to "原始", 1080 to "1080p", 720 to "720p", 480 to "480p"), height) { height = it }
+                Options(CAST_HEIGHTS, height) { height = it }
+                Text("帧率", style = MaterialTheme.typography.titleSmall)
+                Options(CAST_RATES, fps) { fps = it }
                 Text("码率", style = MaterialTheme.typography.titleSmall)
-                Options(listOf(0 to "自动", 2000 to "2M", 5000 to "5M", 10_000 to "10M", 20_000 to "20M"), bitrate) { bitrate = it }
+                Options(CAST_BITRATES, bitrate) { bitrate = it }
                 Text("自动：网络变差时降低码率和分辨率，画面不断流。", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -336,6 +340,7 @@ private fun CastSettingsDialog(displays: List<DisplayInfo>, settings: AppSetting
                 settings.castDisplayId = display
                 settings.castMaxHeight = height
                 settings.castBitrateKbps = bitrate
+                settings.castFps = fps
                 settings.castCompatible = compatible
                 onApply()
             }) { Text("应用") }
