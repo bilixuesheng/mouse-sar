@@ -37,6 +37,12 @@ public sealed class ScreenCaster : ICaster
     /// </summary>
     private const int QuickRepeats = 2;
 
+    /// <summary>
+    /// How many more come at once while each still makes the picture clearer: no single one may take long to arrive, so
+    /// when the whole screen changes the first is coarse (see <see cref="H264Encoder"/>).
+    /// </summary>
+    private const int SharpeningRepeats = 30;
+
     /// <summary>How often to look whether the 手机端 has caught up.</summary>
     private static readonly TimeSpan CatchUpCheck = TimeSpan.FromMilliseconds(2);
 
@@ -82,6 +88,12 @@ public sealed class ScreenCaster : ICaster
     private TimeSpan? _lastShown;
     private TimeSpan _lastSentAt;
     private int _repeats;
+
+    /// <summary>The last picture still had much to add, more than <see cref="_much"/> bytes.</summary>
+    private bool _sharpening;
+
+    /// <summary>Half of what a picture may take when every one takes the same.</summary>
+    private volatile int _much;
     private byte[]? _cpuFrame;
     private bool _conversionChecked;
 
@@ -146,6 +158,7 @@ public sealed class ScreenCaster : ICaster
         if (_videoDevice is null) for (var i = 0; i < RingSize; i++) _cpuRing[i] = new byte[_width * _height * 3 / 2];
 
         _encoder = new H264Encoder(_device, vendor, _width, _height, _pace.Rate, spec.BitrateKbps, allowHardware: _videoDevice is not null);
+        _much = MuchAt(spec.BitrateKbps);
         Description = $"{(_encoder.IsHardware ? "硬件编码" : "软件编码")}，{(_videoDevice is null ? "CPU" : "GPU")} 转换，{card}，最多 {_pace.Rate} fps";
 
         using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
@@ -174,7 +187,18 @@ public sealed class ScreenCaster : ICaster
         _timing = PreciseTiming.Hold();
         _encoderThread = new Thread(() =>
         {
-            try { _encoder.Run(NextFrame, (data, key, time) => output(data, key, time / 10), _stop.Token); }
+            try
+            {
+                _encoder.Run(NextFrame, (data, key, time) =>
+                {
+                    output(data, key, time / 10);
+                    lock (_frameLock)
+                    {
+                        _sharpening = data.Length > _much;
+                        if (_sharpening) System.Threading.Monitor.PulseAll(_frameLock);
+                    }
+                }, _stop.Token);
+            }
             catch (Exception e) when (!_stop.IsCancellationRequested) { Failed?.Invoke(e); }
             catch (Exception) { /* stopping */ }
         })
@@ -198,7 +222,13 @@ public sealed class ScreenCaster : ICaster
 
     public event Action<int, int>? Resized;
 
-    public void SetBitrate(int kbps) => _encoder.SetBitrate(kbps);
+    public void SetBitrate(int kbps)
+    {
+        _much = MuchAt(kbps);
+        _encoder.SetBitrate(kbps);
+    }
+
+    private int MuchAt(int kbps) => kbps * 1000 / 8 / _pace.Rate / 2;
 
     public void RequestKeyframe() => _encoder.RequestKeyframe();
 
@@ -618,7 +648,8 @@ public sealed class ScreenCaster : ICaster
             {
                 if (_stop.IsCancellationRequested) return null;
                 // Something new never has to wait because of a repeat.
-                var due = _pending is not null ? _pace.Due(_lastShown, _pendingShown) : _lastSentAt + (_repeats < QuickRepeats ? _quickRepeat : RepeatAfter);
+                var due = _pending is not null ? _pace.Due(_lastShown, _pendingShown)
+                    : _lastSentAt + (_repeats < (_sharpening ? SharpeningRepeats : QuickRepeats) ? _quickRepeat : RepeatAfter);
                 var wait = _lastSent is not null ? due - _clock.Elapsed : _pending is not null ? TimeSpan.Zero : RepeatAfter;
                 if (wait <= TimeSpan.Zero)
                 {

@@ -10,7 +10,6 @@ internal static class EncoderProbe
     private const int Width = 1024, Height = 768, Fps = 60, Kbps = 6000, Rest = 40;
     private static readonly Guid MinQp = new("0ee22c6a-a35c-4568-b5f1-9d4c2b3ab886");
     private static readonly Guid MaxQp = new("3daf6f66-a6a7-45e0-a8e5-f2743f46a3a2");
-    private static readonly Guid MaxBitRate = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465");
 
     public static void Run()
     {
@@ -19,16 +18,20 @@ internal static class EncoderProbe
         Try("as it is", pages, (_, _) => "");
         Try("no buffer size", pages, (codec, stage) => stage == "before" ? $"{codec.TrySet(CodecApi.BufferSize, (uint)(Kbps * 125))}" : "");
         Try("buffer after types", pages, (codec, stage) => stage == "after" ? $"{codec.TrySet(CodecApi.BufferSize, small)}" : "");
-        foreach (var qp in new uint[] { 20, 24, 28 })
-            Try($"min qp {qp}", pages, (codec, stage) => stage == "before" ? $"{codec.TrySet(MinQp, qp)}" : "");
-        foreach (var qp in new uint[] { 24 })
-            Try($"min qp {qp} after", pages, (codec, stage) => stage == "after" ? $"{codec.TrySet(MinQp, qp)}" : "");
-        Try("peak constrained", pages, (codec, stage) => stage == "before"
-            ? $"{codec.TrySet(CodecApi.RateControlMode, 1u)} {codec.TrySet(MaxBitRate, (uint)(Kbps * 1000))} {codec.TrySet(CodecApi.BufferSize, small)}" : "");
-        Try("low delay vbr", pages, (codec, stage) => stage == "before"
-            ? $"{codec.TrySet(CodecApi.RateControlMode, 4u)} {codec.TrySet(MaxBitRate, (uint)(Kbps * 1000))}" : "");
-        Try("unconstrained", pages, (codec, stage) => stage == "before" ? $"{codec.TrySet(CodecApi.RateControlMode, 2u)}" : "");
-        Try("not low latency", pages, (codec, stage) => stage == "before" ? $"{codec.TrySet(CodecApi.LowLatencyMode, false)}" : "");
+        foreach (var value in new object[] { 26u, 26, 26ul, 26ul << 16 | 26 })
+            Try($"min qp {value} {value.GetType().Name}", pages, (codec, stage) => stage == "before" ? Set(codec, MinQp, value) : "");
+        Try("max qp", pages, (codec, stage) => stage == "before" ? Set(codec, MaxQp, 40u) : "");
+        Try("quality, qp 34", pages, (codec, stage) => stage == "before"
+            ? $"{Set(codec, CodecApi.RateControlMode, 3u)} {Set(codec, EncodeQp, 34ul)}" : "");
+    }
+
+    private static readonly Guid EncodeQp = new("2cb5696b-23fb-4ce1-a0f9-ef5b90fd55ca");
+
+    private static string Set(ICodecAPI codec, Guid api, object value)
+    {
+        var supported = codec.IsSupported(ref api);
+        try { return $"supported {supported:X8}, set {codec.SetValue(ref api, ref value):X8}"; }
+        catch (Exception e) { return $"supported {supported:X8}, {e.Message}"; }
     }
 
     private static void Try(string name, List<byte[]> pages, Func<ICodecAPI, string, string> change)

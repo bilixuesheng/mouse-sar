@@ -138,6 +138,51 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+  # The app that was just built, on the oldest Android it runs on and a newer one: does 投屏 really show a picture?
+  android-cast:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 34]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v5
+        with:
+          name: MouseSar-android-debug
+          path: apk
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdk=$ANDROID_HOME/cmdline-tools/latest/bin
+          image="system-images;android-${{ matrix.api }};default;x86_64"
+          (yes || true) | $sdk/sdkmanager --install "$image" emulator platform-tools > /dev/null
+          echo no | $sdk/avdmanager create avd -n phone -k "$image" -d pixel_5
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null)
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+      - name: Cast to the app and look at the screen
+        run: |
+          dotnet build windows/tools/MouseSar.DevPc -c Release -o devpc
+          python3 -u scripts/ci/try-cast-on-android.py apk/app-debug.apk devpc/MouseSar.DevPc.dll shots
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: MouseSar-android-cast-${{ matrix.api }}
+          path: |
+            shots/*.png
+            shots/*.txt
+            shots/*.log
+            emulator.log
+
   release-scripts:
     runs-on: ubuntu-latest
     steps:
