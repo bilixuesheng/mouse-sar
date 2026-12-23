@@ -1,4 +1,5 @@
-# Push a tag like v1.2.3 to build and publish a GitHub Release with:
+# Push a tag like v1.2.3, or run this by hand on main (Actions, Release, Run workflow: the version is the one in VERSION,
+# and the tag is made with the release), to build and publish a GitHub Release with:
 #   MouseSar-<version>-win-x64-setup.exe, MouseSar-<version>-win-x64-portable.zip,
 #   MouseSar-<version>-android.apk and SHA256SUMS.txt.
 # Required secrets and the local equivalent of every step: docs/release.md.
@@ -7,6 +8,7 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,6 +17,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
+      tag: ${{ steps.version.outputs.tag }}
       name: ${{ steps.version.outputs.name }}
       code: ${{ steps.version.outputs.code }}
     steps:
@@ -22,8 +25,12 @@ jobs:
       - name: Test release scripts
         run: python3 -m unittest discover -s scripts/release
       - id: version
-        name: Version from tag
-        run: python3 scripts/release/release.py version "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+        name: Version from the tag, or from VERSION when run by hand
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then tag="v$(cat VERSION)"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          python3 scripts/release/release.py version "$tag" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: version
@@ -137,4 +144,5 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Mouse SAR ${{ needs.version.outputs.name }}" --notes-file notes.md
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Mouse SAR ${{ needs.version.outputs.name }}" --notes-file notes.md
