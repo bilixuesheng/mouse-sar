@@ -407,6 +407,121 @@ public class CursorTests
         Assert.Equal((1919.0, 0.0), (v.X, v.Y));
     }
 
+    /// <summary>A touch from a phone with an 独立光标. Windows takes the system cursor along, as it does for programs that only know a mouse.</summary>
+    private void Tap(DeviceConnection device, int x, int y)
+    {
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, x, y)]));
+        _desktop.SystemCursor = (x == 0 ? 0 : 1919, y == 0 ? 0 : 1079);
+        Wait(50);
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Up, x, y)]));
+    }
+
+    [Fact]
+    public void After_a_touch_the_system_cursor_is_back_where_it_was()
+    {
+        var (session, device) = ConnectForTouch();
+
+        Tap(device, 65535, 65535);
+        Wait(200);
+        session.ReportCursors();
+
+        Assert.Equal((100, 100), _desktop.SystemCursor);
+    }
+
+    [Fact]
+    public void A_program_that_is_slow_to_take_a_touch_does_not_keep_the_system_cursor()
+    {
+        var (session, device) = ConnectForTouch();
+        Tap(device, 65535, 65535);
+        Wait(200);
+        session.ReportCursors();
+
+        _desktop.SystemCursor = (1915, 1075); // near the finger: Windows aims at the control under it
+        Wait(500);
+        session.ReportCursors();
+
+        Assert.Equal((100, 100), _desktop.SystemCursor);
+    }
+
+    [Fact]
+    public void Several_quick_touches_bring_the_system_cursor_back_to_where_it_was_before_the_first()
+    {
+        var (session, device) = ConnectForTouch();
+        Tap(device, 65535, 65535);
+        Wait(50);
+        session.ReportCursors();
+        Tap(device, 0, 65535);
+        Wait(200);
+        session.ReportCursors();
+
+        Assert.Equal((100, 100), _desktop.SystemCursor);
+    }
+
+    [Fact]
+    public void The_system_cursor_stays_with_a_finger_that_is_still_down()
+    {
+        var (session, device) = ConnectForTouch();
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 65535, 0)]));
+        _desktop.SystemCursor = (1919, 0);
+        Wait(2000);
+        session.ReportCursors();
+
+        Assert.Equal((1919, 0), _desktop.SystemCursor); // a program may be dragging something with it
+    }
+
+    [Fact]
+    public void A_mouse_that_somebody_moves_after_a_touch_is_left_alone()
+    {
+        var (session, device) = ConnectForTouch();
+        Tap(device, 65535, 65535);
+        _desktop.SystemCursor = (700, 500);
+        Wait(200);
+        session.ReportCursors();
+        Wait(300);
+        session.ReportCursors();
+
+        Assert.Equal((700, 500), _desktop.SystemCursor);
+    }
+
+    [Fact]
+    public void A_click_right_after_a_touch_also_brings_the_system_cursor_back()
+    {
+        var (session, device) = ConnectForTouch();
+        Tap(device, 65535, 65535);
+
+        device.Receive(new ButtonDown(MouseButton.Left));
+        device.Receive(new ButtonUp(MouseButton.Left));
+
+        Assert.Equal((100, 100), _desktop.SystemCursor);
+        Wait(200);
+        session.ReportCursors();
+        Assert.Equal((100, 100), _desktop.SystemCursor);
+    }
+
+    [Fact]
+    public void A_phone_that_vanishes_mid_touch_gives_the_system_cursor_back()
+    {
+        var (session, device) = ConnectForTouch();
+        device.Receive(new TouchFrame(0, [new TouchContact(0, TouchPhase.Down, 65535, 0)]));
+        _desktop.SystemCursor = (1919, 0);
+
+        device.Close();
+
+        Assert.Equal((100, 100), _desktop.SystemCursor);
+    }
+
+    [Fact]
+    public void In_接管模式_a_touch_takes_the_system_cursor_along()
+    {
+        var (session, device) = ConnectForTouch();
+        device.Receive(new SetCursorMode(CursorMode.Takeover));
+        Tap(device, 65535, 65535);
+        Wait(200);
+        session.ReportCursors();
+
+        Assert.Equal((1919, 1079), _desktop.SystemCursor);
+    }
+
     [Fact]
     public void The_system_cursor_is_hidden_while_it_is_away_for_a_click()
     {

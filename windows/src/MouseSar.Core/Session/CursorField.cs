@@ -35,6 +35,8 @@ public sealed record CursorVisual(
 /// <item>A click moves the system cursor to it, presses, releases and moves the system cursor back. Only one device
 /// owns the system cursor at a time: while a button is held (a drag) it follows that cursor; other devices' clicks
 /// wait in a queue and run in order.</item>
+/// <item>触屏输入 takes the system cursor along as well: Windows clicks and drags with it for programs that only know a
+/// mouse, a moment after the touch. Once the last finger is up it goes back to where the person at the PC left it.</item>
 /// <item>Styles: when a cursor rests, the style under it is inferred through the port; anything unknown or
 /// program-specific shows as the arrow. During a 瞬移点击 the real cursor shape is read and replaces the guess.</item>
 /// </list>
@@ -71,10 +73,25 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     /// <summary>The tilt spring: natural frequency (rad/s) and damping ratio; well under 1 so it sways past upright.</summary>
     public const double SpringOmega = 14, SpringDamping = 0.36;
 
+    /// <summary>
+    /// After the last finger is up, how long the system cursor still stays (a program that takes the touch as a click may
+    /// ask where the mouse is), and until when a program that is slow to take the touch may move it.
+    /// </summary>
+    private static readonly TimeSpan TouchTaken = TimeSpan.FromMilliseconds(100), TouchOver = TimeSpan.FromSeconds(1);
+
+    /// <summary>How far (pixels) from the finger Windows may put the system cursor: it aims at the control under the finger.</summary>
+    private const int TouchAim = 40;
+
     private readonly Dictionary<int, Cursor> _cursors = [];
     private readonly Queue<(Cursor Cursor, Action Action)> _waiting = new();
     private Cursor? _owner;
     private (int X, int Y) _restoreTo;
+
+    /// <summary>Where the system cursor was before 触屏输入; null when no touch has it, or may still get it.</summary>
+    private (int X, int Y)? _beforeTouch;
+    private readonly HashSet<int> _fingers = [];
+    private readonly Queue<(int X, int Y)> _touched = [];
+    private TimeSpan _lifted;
 
     private sealed class Cursor(int deviceId, string name, double x, double y)
     {
@@ -119,7 +136,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public void Add(int deviceId, string name, CursorAppearance appearance)
     {
         if (_cursors.ContainsKey(deviceId)) return;
-        var (x, y) = desktop.GetCursorPosition();
+        var (x, y) = MousePosition();
         _cursors[deviceId] = new Cursor(deviceId, name, x, y) { Appearance = appearance };
     }
 
@@ -254,6 +271,48 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         cursor.LastMove = clock();
         if (cursor.Flight is { } f) cursor.Flight = f with { X1 = x, Y1 = y };
     }
+
+    /// <summary>触屏输入 of a device with a cursor, before it is injected: remembers where the system cursor was.</summary>
+    /// <param name="pointer">The finger; unique among all devices.</param>
+    public void Touching(int pointer, int x, int y)
+    {
+        if (_fingers.Add(pointer)) _beforeTouch = _owner is null ? MousePosition() : _restoreTo;
+        _touched.Enqueue((x, y));
+        if (_touched.Count > 256) _touched.Dequeue();
+    }
+
+    public void Lifted(int pointer)
+    {
+        if (_fingers.Remove(pointer)) _lifted = clock();
+    }
+
+    /// <summary>
+    /// Puts the system cursor back after 触屏输入. Call about 30 times a second: programs take a touch when they get to it.
+    /// If somebody has moved the mouse since, it stays there.
+    /// </summary>
+    /// <param name="now">Nobody will call this again: no waiting for programs.</param>
+    public void BringMouseBack(bool now = false)
+    {
+        if (_beforeTouch is not { } before || _fingers.Count > 0) return;
+        var since = clock() - _lifted;
+        if (since < TouchTaken && !now) return;
+        var to = _owner is { } owner ? (Round(owner.X), Round(owner.Y)) : before;
+        var at = desktop.GetCursorPosition();
+        var taken = IsTouched(at);
+        if (at != to && taken) desktop.SetCursorPosition(to.Item1, to.Item2);
+        if (since < TouchOver && (at == to || taken) && !now) return;
+        _beforeTouch = null;
+        _touched.Clear();
+    }
+
+    /// <summary>Where the person at the PC left the system cursor, also while a touch has it.</summary>
+    private (int X, int Y) MousePosition()
+    {
+        var at = desktop.GetCursorPosition();
+        return _beforeTouch is { } before && IsTouched(at) ? before : at;
+    }
+
+    private bool IsTouched((int X, int Y) at) => _touched.Any(t => Math.Abs(t.X - at.X) <= TouchAim && Math.Abs(t.Y - at.Y) <= TouchAim);
 
     /// <summary>Cursors that came to rest somewhere new, and where: their style should be inferred there.</summary>
     public IReadOnlyList<(int DeviceId, uint Window, double X, double Y)> StylesToInfer()
@@ -402,7 +461,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         if (_owner != cursor)
         {
             _owner = cursor;
-            _restoreTo = desktop.GetCursorPosition();
+            _restoreTo = MousePosition();
             desktop.ShowSystemCursor(false);
         }
         desktop.SetCursorPosition(Round(cursor.X), Round(cursor.Y));

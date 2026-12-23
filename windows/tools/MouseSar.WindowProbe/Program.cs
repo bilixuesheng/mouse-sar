@@ -10,7 +10,7 @@ using MouseSar.Platform.Transfer;
 using MouseSar.Platform.Windowing;
 using MouseSar.WindowProbe;
 
-// Usage: MouseSar.WindowProbe <out folder>
+// Usage: MouseSar.WindowProbe [touch] <out folder>; with "touch": see TouchProbe.
 // 单独控制窗口 on a real Windows: controls a Windows Forms, a WPF, a file and three browser windows while another window covers them
 // all and has the keyboard, and checks that the real mouse and the window in front stay as they are. Saves the 投屏 of a
 // covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png).
@@ -24,6 +24,8 @@ if (args is ["fixture", var kind])
     ui.Join();
     return 0;
 }
+
+if (args is ["touch", var pictures]) return TouchProbe.Run(Directory.CreateDirectory(pictures).FullName);
 
 var output = Directory.CreateDirectory(args.Length > 0 ? args[0] : ".").FullName;
 var failed = 0;
