@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Based on AndroidLiquidGlass 2.0.0 by Kyant0 (https://github.com/Kyant0/AndroidLiquidGlass), as adapted in
 // Ghost Downloader's Android app (Apache-2.0 files) — modified for Mouse SAR: the bar can also stand upright, and can
-// draw itself without the glass, with the same gestures and motion.
+// draw itself without the glass, with the same gestures and motion; and the glass adds no colours of its own.
 // Original: catalog/components/LiquidBottomTabs.kt, LiquidBottomTab.kt
 package top.xueshg.mousesar.ui.liquid
 
@@ -87,8 +87,14 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 /** How much the content of a tab is enlarged right now: the copy inside the bubble swells with it. */
 private val LocalLiquidTabScale = staticCompositionLocalOf { { 1f } }
 
-/** Whether the content is being drawn inside the bubble, so in the accent colour. */
-internal val LocalLiquidTabSelected = staticCompositionLocalOf { false }
+/** How much of the accent colour a tab has right now, 0 to 1. */
+internal val LocalLiquidTabAccent = staticCompositionLocalOf<(index: Int) -> Float> { { 0f } }
+
+/**
+ * The accent colour is for the tab in the middle of the bubble: none is left from half a tab away on. What the edge of the
+ * bubble refracts belongs to another tab, and keeps the colour that one has beside the bubble.
+ */
+internal fun accentShare(bubbleAt: Float, index: Int): Float = (1f - 2f * abs(bubbleAt - index)).coerceIn(0f, 1f)
 
 /** The bar's height lying down, or its width standing [vertical]; both grow with the user's text size. */
 @Composable
@@ -124,6 +130,7 @@ internal fun LiquidTabs(
 
     val l = ((if (isLightTheme) 0.58f else 0.42f) * 2f - 1f).let { sign(it) * it * it }
     val glassBrightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l)
+    // Not more saturated, as in the original: what the glass refracts keeps its own colours.
     val glassContrast = if (l > 0f) lerp(1f, 0f, l) else 1f
 
     val tabsBackdrop = rememberLayerBackdrop()
@@ -257,7 +264,6 @@ internal fun LiquidTabs(
                                     colorControls(
                                         brightness = glassBrightness,
                                         contrast = glassContrast,
-                                        saturation = 1.5f,
                                     )
                                     blur(6.dp.toPx())
                                     lens(
@@ -289,7 +295,7 @@ internal fun LiquidTabs(
 
         CompositionLocalProvider(
             LocalLiquidTabScale provides { lerp(1f, 1.2f, drag.pressProgress) },
-            LocalLiquidTabSelected provides true,
+            LocalLiquidTabAccent provides { index -> accentShare(drag.value, index) },
         ) {
             if (backdrop == null) {
                 // The bubble covers the tabs under it; the accent coloured copy on top shows only inside it.
@@ -343,7 +349,6 @@ internal fun LiquidTabs(
                                 colorControls(
                                     brightness = glassBrightness,
                                     contrast = glassContrast,
-                                    saturation = 1.5f,
                                 )
                                 blur(6.dp.toPx())
                                 lens(

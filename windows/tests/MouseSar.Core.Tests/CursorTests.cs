@@ -424,8 +424,11 @@ public class CursorTests
         Tap(device, 65535, 65535);
         Wait(200);
         session.ReportCursors();
+        session.ReportCursors();
 
         Assert.Equal((100, 100), _desktop.SystemCursor);
+        // Moved a little there and back, once: Windows keeps a mouse hidden after a touch until it moves.
+        Assert.Equal([new CursorSetTo(100, 100), new CursorMovedBy(1, 0), new CursorMovedBy(-1, 0)], _desktop.Actions.Where(a => a is not TouchInjected));
     }
 
     [Fact]

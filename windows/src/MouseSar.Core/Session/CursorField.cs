@@ -92,6 +92,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     private readonly HashSet<int> _fingers = [];
     private readonly Queue<(int X, int Y)> _touched = [];
     private TimeSpan _lifted;
+    private bool _shownAgain;
 
     private sealed class Cursor(int deviceId, string name, double x, double y)
     {
@@ -283,11 +284,11 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 
     public void Lifted(int pointer)
     {
-        if (_fingers.Remove(pointer)) _lifted = clock();
+        if (_fingers.Remove(pointer)) (_lifted, _shownAgain) = (clock(), false);
     }
 
     /// <summary>
-    /// Puts the system cursor back after 触屏输入. Call about 30 times a second: programs take a touch when they get to it.
+    /// Puts the system cursor back after 触屏输入, and shows it again. Call about 30 times a second: programs take a touch when they get to it.
     /// If somebody has moved the mouse since, it stays there.
     /// </summary>
     /// <param name="now">Nobody will call this again: no waiting for programs.</param>
@@ -299,7 +300,18 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         var to = _owner is { } owner ? (Round(owner.X), Round(owner.Y)) : before;
         var at = desktop.GetCursorPosition();
         var taken = IsTouched(at);
-        if (at != to && taken) desktop.SetCursorPosition(to.Item1, to.Item2);
+        if (at != to && taken)
+        {
+            desktop.SetCursorPosition(to.Item1, to.Item2);
+            _shownAgain = false;
+        }
+        if (!_shownAgain && (at == to || taken) && _owner is null)
+        {
+            // Windows hides the mouse because of the touch, until it moves for real.
+            desktop.MoveCursorBy(1, 0);
+            desktop.MoveCursorBy(-1, 0);
+            _shownAgain = true;
+        }
         if (since < TouchOver && (at == to || taken) && !now) return;
         _beforeTouch = null;
         _touched.Clear();

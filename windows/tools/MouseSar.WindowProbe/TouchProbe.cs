@@ -79,7 +79,7 @@ internal static class TouchProbe
                     Finger(phone, display.Info.Id, screen, at, to, hold, $"{name}-{what}");
                     Check($"{name}, {what}: does something", Until(() => Happened(name, id) != before), Happened(name, id));
                     Thread.Sleep(1200);
-                    Check($"{name}, {what}: the real mouse is back", Mouse().At == Home, Mouse().ToString());
+                    Check($"{name}, {what}: the real mouse is back, and showing", Mouse() is (var at2, 1) && at2 == Home, Mouse().ToString());
                     if (what == "held") PressEscape();
                 }
             }
@@ -128,7 +128,9 @@ internal static class TouchProbe
         }
         else (button, list) = (At(name, "button"), At(name, "list"));
         yield return ("tap", button, button, 60);
-        yield return ("scroll", list, new Point(list.X + 30, list.Y - 70), 60);
+        // Long enough for a whole notch of the wheel, which is the least that Windows' own lists take.
+        yield return name == "edge" ? ("scroll", list, new Point(list.X + 30, list.Y - 70), 60) : ("scroll", new Point(list.X, list.Y + 70), new Point(list.X + 30, list.Y - 70), 60);
+        yield return ("tap that slips", button, new Point(button.X + 3, button.Y + 2), 60);
         if (name == "forms") yield return ("held", At(name, "textBox"), At(name, "textBox"), 1200);
     }
 
@@ -161,9 +163,12 @@ internal static class TouchProbe
         SetCursorPos(Home.X, Home.Y);
         Look("set back");
         Rest(100);
-        mouse_event(1 /* MOVE */, 1, 0, 0, 0);
+        mouse_event(1 /* MOVE */, 0, 0, 0, 0);
+        Look("moved by nothing");
+        Rest(100);
+        mouse_event(1, 1, 0, 0, 0);
         mouse_event(1, -1, 0, 0, 0);
-        Look("nudged");
+        Look("moved there and back");
         Rest(100);
         Console.WriteLine($"{what}: finger {at} to {to}: {string.Join(" ", seen)}");
         if (hold > 1000) PressEscape();
@@ -176,10 +181,10 @@ internal static class TouchProbe
         void Send(TouchPhase phase, double x, double y) => phone.Receive(new TouchFrame(display, [new TouchContact(0, phase,
             (int)Math.Round((x - area.Left) / (area.Width - 1) * 65535), (int)Math.Round((y - area.Top) / (area.Height - 1) * 65535))]));
         Send(TouchPhase.Down, at.X, at.Y);
-        if (to == at)
+        if (Math.Abs(to.X - at.X) < 10)
         {
-            Thread.Sleep(hold);
-            Send(TouchPhase.Up, at.X, at.Y);
+            Thread.Sleep(hold); // the phone says nothing while a finger holds still
+            Send(TouchPhase.Up, to.X, to.Y);
             return;
         }
         // Moving at once, as a finger does; then it rests, so that the cursor is upright and without a streak.
