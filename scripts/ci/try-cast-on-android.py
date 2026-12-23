@@ -142,10 +142,17 @@ def run(devpc_log):
     shell(f"pm clear {APP}")
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     start()
-    tap_text("输入地址")
     # The address, the port and the PIN.
     fields = lambda: (lambda found: found if len(found) == 3 else None)([n for n in nodes() if "EditText" in n])
-    tap(*centre(until("配对页", fields, 30)[0]))
+
+    def open_pairing():
+        """The page is there before the opening animation over it is done, which takes the taps."""
+        button = next((n for n in nodes() if 'text="输入地址"' in n), None)
+        if button: tap(*centre(button))
+        time.sleep(PATIENCE)
+        return fields()
+
+    tap(*centre(until("配对页", open_pairing, 40)[0]))
     time.sleep(PATIENCE)
     shell("input text 10.0.2.2")
     close_keyboard()
