@@ -35,8 +35,6 @@ foreach (var when in new[] { "at once", "after a second" })
     Thread.Sleep(1000);
 }
 ok &= ClipboardProbe.Run();
-EncoderProbe.Run();
-H264Encoder.Experiment = null;
 foreach (var (fps, compatible) in new[] { (60, false), (30, false), (30, true) }) ok &= PaceProbe.Run(source, display, fps, compatible);
 ok &= SceneProbe.Run(source, display);
 // Whether this Windows can put the app's packets first (Windows Server comes without that).

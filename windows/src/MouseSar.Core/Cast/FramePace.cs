@@ -13,6 +13,9 @@ public sealed class FramePace
     /// <summary>When to stop waiting for that one and take an earlier one: the screen has stopped changing.</summary>
     private readonly TimeSpan _latest;
 
+    /// <summary>From one picture to the next, when the screen changes all the time.</summary>
+    private readonly TimeSpan _step;
+
     /// <param name="displayRate">Pictures per second the display shows; 0 when unknown.</param>
     /// <param name="fps">Pictures per second asked for.</param>
     public FramePace(double displayRate, int fps)
@@ -26,12 +29,20 @@ public sealed class FramePace
         // must not add up to more than the rate. And never much more than was asked for, whatever the display claims.
         _soonest = TimeSpan.FromSeconds(Math.Max(Math.Max(step - 0.5, step * 0.8) / displayRate, 1 / (1.8 * fps)));
         _latest = TimeSpan.FromSeconds((step + 0.5) / displayRate);
+        _step = TimeSpan.FromSeconds(step / displayRate);
     }
 
     /// <summary>Pictures per second there will be at most.</summary>
     public int Rate { get; }
 
-    /// <summary>When a picture that appeared at <paramref name="shown"/> goes out, the one before having appeared at <paramref name="before"/>.</summary>
+    /// <summary>When a picture that appeared at <paramref name="shown"/> goes out, the one before having counted as from <paramref name="before"/>.</summary>
     public TimeSpan Due(TimeSpan? before, TimeSpan shown) =>
         before is not { } last || shown - last >= _soonest ? shown : last + _latest;
+
+    /// <summary>
+    /// What the picture that went out counts as for the next: when it appeared, or, taken early for want of a right one,
+    /// when that would have. Else a screen that misses a refresh now and then would be taken almost every time.
+    /// </summary>
+    public TimeSpan CountsAs(TimeSpan? before, TimeSpan shown) =>
+        before is not { } last || shown - last >= _soonest ? shown : last + _step;
 }

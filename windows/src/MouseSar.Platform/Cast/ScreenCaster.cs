@@ -661,7 +661,7 @@ public sealed class ScreenCaster : ICaster
             var slot = _pending ?? _lastSent!.Value;
             _lastSentAt = _clock.Elapsed;
             if (_pending is null) _repeats++;
-            else (_repeats, _lastShown) = (0, _pendingShown);
+            else (_repeats, _lastShown) = (0, _pace.CountsAs(_lastShown, _pendingShown));
             _pending = null;
             _lastSent = slot;
             if (_videoDevice is not null) return new EncoderInput(_ring[slot], null, _lastSentAt.Ticks);

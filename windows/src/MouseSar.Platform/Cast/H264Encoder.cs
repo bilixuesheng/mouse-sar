@@ -23,14 +23,10 @@ internal sealed class H264Encoder : IDisposable
     /// <summary>
     /// How much of a second's bits a single picture may take at most. Encoders usually allow one about a second's worth, and
     /// when the screen changes as a whole (another window, a page scrolled) that one takes them: on a network just fast
-    /// enough, everything after it is then late. With this it is a little blurred for a moment instead.
+    /// enough, everything after it is then late. With this it is a little blurred for a moment instead. Microsoft's
+    /// software encoder takes the setting and does not keep to it.
     /// </summary>
     private const double LargestPictureSeconds = 0.05;
-
-    /// <summary>EXPERIMENT</summary>
-    internal static Action<ICodecAPI, string>? Experiment;
-    internal static int LastQp;
-    private static readonly Guid EncodeQp = new("b2efe478-f979-4c66-b95e-ee2b82c82f36");
 
     private readonly ID3D11Device _device;
     private readonly int _width;
@@ -76,7 +72,6 @@ internal sealed class H264Encoder : IDisposable
         _codec?.TrySet(CodecApi.GopSize, (uint)(fps * (_codec.Supports(CodecApi.ForceKeyFrame) ? 10 : 2)));
         _codec?.TrySet(CodecApi.BPictureCount, 0u);
 
-        if (_codec is not null) Experiment?.Invoke(_codec, "before");
         using (var outType = MediaFactory.MFCreateMediaType())
         {
             outType.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
@@ -100,7 +95,6 @@ internal sealed class H264Encoder : IDisposable
             _transform.SetInputType(0, inType, 0);
         }
 
-        if (_codec is not null) Experiment?.Invoke(_codec, "after");
         var info = _transform.GetOutputStreamInfo(0);
         _providesSamples = (info.Flags & (int)(OutputStreamInfoFlags.OutputStreamProvidesSamples | OutputStreamInfoFlags.OutputStreamCanProvideSamples)) != 0;
         _outputSize = Math.Max(info.Size, width * height * 3 / 2);
@@ -241,7 +235,6 @@ internal sealed class H264Encoder : IDisposable
                 contiguous.Unlock();
             }
             var keyframe = sample.GetUInt32(SampleAttributeKeys.CleanPoint, out var clean).Success && clean != 0;
-            LastQp = Experiment is null ? 0 : sample.GetUInt64(EncodeQp, out var qp).Success ? (int)(qp & 0xFFFF) : -1;
             output(bytes, keyframe, sample.SampleTime);
             if (IsHardware) return; // the next output comes with its own HaveOutput event
         }

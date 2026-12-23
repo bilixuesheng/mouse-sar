@@ -24,9 +24,4 @@
     <ProjectReference Include="..\MouseSar.Core\MouseSar.Core.csproj" />
   </ItemGroup>
 
-  <!-- The probe looks at the encoder on its own. -->
-  <ItemGroup>
-    <InternalsVisibleTo Include="MouseSar.CastProbe" />
-  </ItemGroup>
-
 </Project>

@@ -59,6 +59,18 @@ public class FramePaceTests
         Assert.InRange(Taken(new FramePace(claimed, 30), shown).Count, 60, 68); // in two seconds
     }
 
+    [Theory]
+    [InlineData(64, 30)]
+    [InlineData(144, 60)]
+    [InlineData(64, 60)]
+    public void Nor_does_one_that_misses_refreshes(int display, int asked)
+    {
+        var pace = new FramePace(display, asked);
+        var shown = Enumerable.Range(0, display * 2).Where(i => i % 3 != 2).Select(i => TimeSpan.FromSeconds(i / (double)display)).ToList();
+
+        Assert.InRange(Taken(pace, shown).Count, pace.Rate, pace.Rate * 2 * 1.05); // in two seconds
+    }
+
     [Fact]
     public void The_last_picture_before_the_screen_rests_is_not_left_out()
     {
@@ -81,7 +93,7 @@ public class FramePaceTests
             var due = pace.Due(before, shown[i]);
             if (i + 1 < shown.Count && due >= shown[i + 1]) continue; // a newer one takes its place first
             taken.Add((i, due));
-            before = shown[i];
+            before = pace.CountsAs(before, shown[i]);
         }
         return taken;
     }
