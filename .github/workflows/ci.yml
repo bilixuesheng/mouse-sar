@@ -82,6 +82,10 @@ jobs:
         if: success() || failure()
         working-directory: windows
         run: dotnet run --project tools/MouseSar.WindowProbe -c Release -- ../dist
+      - name: Probe (touches with an 独立光标, where the real mouse and the cursor on this screen go)
+        if: success() || failure()
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.WindowProbe -c Release -- touch ../dist
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -90,6 +94,7 @@ jobs:
             dist/cast-probe*.h264
             dist/cursors.png
             dist/window-*
+            dist/touch-*
           if-no-files-found: error
 
   android:

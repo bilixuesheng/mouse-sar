@@ -221,6 +221,8 @@ def run(devpc_log):
     check_touch("cast-touch", upright, (0.25, 0.25))
     shell(f"am force-stop {APP}")
     before = until("手机断开", lambda: re.search(r"(?s).*已连接：$", log(), re.M), 20).end()
+    # With the read-out, to look at in the pictures from here on.
+    shell(f"""run-as {APP} sed -i 's|</map>|<boolean name="cast_readout" value="true" /></map>|' shared_prefs/settings.xml""")
     start()
     tap_text("连接")  # by itself only when it hears the 电脑端 on the Wi-Fi, which an emulator does not
     until("手机又连上电脑端", lambda: re.search(r"已连接：\S", log()[before:]), 30)

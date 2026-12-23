@@ -7,7 +7,8 @@ namespace MouseSar.Platform.Input;
 /// <summary>
 /// 触屏输入 on Windows: a synthetic touch pointer device (CreateSyntheticPointerDevice, Windows 10 1809+) that up to
 /// ten fingers are injected through, so Windows' own touch handling (tap, press-and-hold, panning, pinch, edge swipes,
-/// the touch keyboard) applies.
+/// the touch keyboard) applies. Windows gives up a finger it hears nothing of for 100 ms, and a 手机端 has nothing to say
+/// about one that holds still: until it goes up, its last position is repeated.
 /// </summary>
 public sealed class TouchInjector : IDisposable
 {
@@ -19,8 +20,15 @@ public sealed class TouchInjector : IDisposable
     private const uint TouchMaskContactArea = 0x1, TouchMaskPressure = 0x4;
     private const int ContactRadius = 4;
 
+    private const int ErrorNotReady = 21;
+    private static readonly TimeSpan Repeat = TimeSpan.FromMilliseconds(40);
+
     private readonly Lock _lock = new();
+    private readonly Dictionary<int, TouchPoint> _down = [];
+    private readonly Timer _repeat;
     private nint _device;
+
+    public TouchInjector() => _repeat = new Timer(_ => HoldStill());
 
     /// <summary>Injects one frame; see <see cref="IDesktopPort.InjectTouch"/>. Fails silently on older Windows.</summary>
     public void Inject(IReadOnlyList<TouchPoint> points)
@@ -29,9 +37,39 @@ public sealed class TouchInjector : IDisposable
         {
             if (_device == 0) _device = CreateSyntheticPointerDevice(PointerTypeTouch, MaxContacts, PointerFeedbackDefault);
             if (_device == 0) return;
-            var primary = points.Where(p => p.Phase != TouchPhase.Up).Select(p => p.PointerId).DefaultIfEmpty(-1).Min();
-            var infos = points.Take(MaxContacts).Select(p => Info(p, p.PointerId == primary)).ToArray();
-            InjectSyntheticPointerInput(_device, infos, (uint)infos.Length);
+            // A finger may only go up where it was last, or Windows drops all of them: it moves there first.
+            if (points.Any(p => p.Phase == TouchPhase.Up && _down.TryGetValue(p.PointerId, out var was) && (was.X, was.Y) != (p.X, p.Y)))
+            {
+                Send([.. points.Select(p => p.Phase == TouchPhase.Up ? p with { Phase = TouchPhase.Move } : p)]);
+                points = [.. points.Select(p => p.Phase == TouchPhase.Up ? p : p with { Phase = TouchPhase.Move })];
+            }
+            Send(points);
+            _repeat.Change(_down.Count > 0 ? Repeat : Timeout.InfiniteTimeSpan, Repeat);
+        }
+    }
+
+    private void HoldStill()
+    {
+        lock (_lock)
+        {
+            if (_device != 0 && _down.Count > 0) Send([.. _down.Values]);
+        }
+    }
+
+    private void Send(IReadOnlyList<TouchPoint> points)
+    {
+        var primary = points.Where(p => p.Phase != TouchPhase.Up).Select(p => p.PointerId).DefaultIfEmpty(-1).Min();
+        var infos = points.Take(MaxContacts).Select(p => Info(p, p.PointerId == primary)).ToArray();
+        // Two frames within a tenth of a millisecond are one too many: the second has to come again.
+        for (var tries = 0; tries < 5; tries++)
+        {
+            if (InjectSyntheticPointerInput(_device, infos, (uint)infos.Length) || Marshal.GetLastPInvokeError() != ErrorNotReady) break;
+            Thread.Sleep(1);
+        }
+        foreach (var point in points)
+        {
+            if (point.Phase == TouchPhase.Up) _down.Remove(point.PointerId);
+            else _down[point.PointerId] = point with { Phase = TouchPhase.Move };
         }
     }
 
@@ -70,6 +108,8 @@ public sealed class TouchInjector : IDisposable
     {
         lock (_lock)
         {
+            _repeat.Dispose();
+            _down.Clear();
             if (_device != 0) DestroySyntheticPointerDevice(_device);
             _device = 0;
         }

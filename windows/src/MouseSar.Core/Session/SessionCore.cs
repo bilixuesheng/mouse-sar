@@ -418,7 +418,12 @@ public sealed partial class SessionCore
             {
                 _cursors.FollowTo(device.Id, x, y);
             }
-            if (phase == TouchPhase.Up) _touches.Remove(key);
+            if (_cursors.Has(device.Id)) _cursors.Touching(point.PointerId, x, y);
+            if (phase == TouchPhase.Up)
+            {
+                _touches.Remove(key);
+                _cursors.Lifted(point.PointerId);
+            }
             else _touches[key] = point with { Phase = TouchPhase.Move };
         }
         if (points.Count == 0) return;
@@ -433,7 +438,11 @@ public sealed partial class SessionCore
     {
         var mine = _touches.Where(t => t.Key.Device == device.Id).ToList();
         if (mine.Count == 0) return;
-        foreach (var t in mine) _touches.Remove(t.Key);
+        foreach (var t in mine)
+        {
+            _touches.Remove(t.Key);
+            _cursors.Lifted(t.Value.PointerId);
+        }
         _desktop.InjectTouch([.. mine.Select(t => t.Value with { Phase = TouchPhase.Up }), .. _touches.Values]);
     }
 
@@ -467,8 +476,8 @@ public sealed partial class SessionCore
     }
 
     /// <summary>
-    /// Tells every 手机端 that follows or draws its cursor where that is now, if it has moved. Call about 30 times a
-    /// second: the 手机端 smooths the way between.
+    /// Tells every 手机端 that follows or draws its cursor where that is now, if it has moved, and brings the system
+    /// cursor back from a touch. Call about 30 times a second: the 手机端 smooths the way between.
     /// </summary>
     public void ReportCursors()
     {
@@ -476,6 +485,7 @@ public sealed partial class SessionCore
         List<(DeviceConnection Device, Message News)>? news = null;
         lock (_lock)
         {
+            _cursors.BringMouseBack();
             foreach (var device in _ready)
             {
                 if (!device.Casting || device.CastArea is not { } area) continue;
@@ -649,6 +659,7 @@ public sealed partial class SessionCore
             LeaveWindow(device, ref events);
             LetGoOfPointed(device);
             _cursors.Remove(device.Id);
+            if (_ready.Count == 0) _cursors.BringMouseBack(now: true);
             // A dropped 手机端 must not leave keys (e.g. a locked Ctrl) or buttons (a drag) stuck down on the 电脑端.
             for (var i = device.HeldKeys.Count - 1; i >= 0; i--) _desktop.ReleaseKey(device.HeldKeys[i]);
             device.HeldKeys.Clear();
