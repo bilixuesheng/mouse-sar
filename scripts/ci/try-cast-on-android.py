@@ -183,25 +183,31 @@ def run(devpc_log):
     shell("settings put secure immersive_mode_confirmations confirmed")
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     start()
-    # The address, the port and the PIN.
-    fields = lambda: (lambda found: found if len(found) == 3 else None)([n for n in nodes() if "EditText" in n])
+    # Once a field blinks its cursor, Android 9 waits for the screen to come to rest in vain, and tells nothing about it any
+    # more: this has to know all places before.
+    def places():
+        """The address, the PIN and 配对."""
+        page = nodes()
+        fields, buttons = [n for n in page if "EditText" in n], [n for n in page if 'text="配对"' in n]
+        return (centre(fields[0]), centre(fields[2]), centre(buttons[0])) if len(fields) == 3 and buttons else None
 
     def open_pairing():
         """The page is there before the opening animation over it is done, which takes the taps."""
         button = next((n for n in nodes() if 'text="输入地址"' in n), None)
         if button: tap(*centre(button))
         time.sleep(PATIENCE)
-        return fields()
+        return places()
 
-    tap(*centre(until("配对页", open_pairing, 40)[0]))
+    address, code, pair = until("配对页", open_pairing, 40)
+    tap(*address)
     time.sleep(PATIENCE)
     shell("input text 10.0.2.2")
     close_keyboard()
-    tap(*centre(until("PIN 的输入框", fields, 30)[2]))
+    tap(*code)
     time.sleep(PATIENCE)
     shell(f"input text {pin}")
     close_keyboard()
-    tap_text("配对")
+    tap(*pair)
     until("手机连上电脑端", lambda: re.search(r"已连接：\S", log()), 30)
 
     # With a cursor of its own, which is drawn on the phone.
@@ -214,6 +220,10 @@ def run(devpc_log):
     tap_text("触屏")
     check_touch("cast-touch", upright, (0.25, 0.25))
     shell(f"am force-stop {APP}")
+    before = until("手机断开", lambda: re.search(r"(?s).*已连接：$", log(), re.M), 20).end()
+    start()
+    tap_text("连接")  # by itself only when it hears the 电脑端 on the Wi-Fi, which an emulator does not
+    until("手机又连上电脑端", lambda: re.search(r"已连接：\S", log()[before:]), 30)
     start("--es", f"{APP}.TAB", "Cast")
     upright = check_picture("cast-started-again")
     check_touch("cast-touch-again", upright, (0.7, 0.3))
