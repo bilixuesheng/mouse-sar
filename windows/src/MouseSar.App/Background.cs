@@ -10,6 +10,7 @@ using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Core.Settings;
 using MouseSar.Core.Transfer;
+using MouseSar.Platform;
 using MouseSar.Platform.Cast;
 using MouseSar.Platform.Cursors;
 using MouseSar.Platform.Transfer;
@@ -97,7 +98,7 @@ internal sealed class Background : IDisposable
             try { Autostart.RefreshOnStartup(); }
             catch (Exception e) { Say($"更新开机自启任务失败：{e.Message}"); }
         });
-        _server = new ControlServer(Session, _cast, _identity, Port, Transfers);
+        _server = new ControlServer(Session, _cast, _identity, Port, Transfers, socket => NetworkPriority.Raise(socket));
         try { _server.Start(); }
         catch (SocketException) { Say($"端口 {Port} 被占用，请换一个端口并重启 Mouse SAR。"); }
         _broadcaster = new DiscoveryBroadcaster(new Announce(Port, Session.ServerFingerprint, Session.PcName));
@@ -152,7 +153,10 @@ internal sealed class Background : IDisposable
     /// <summary>单独控制预览: with the switch off, only the 独立光标 on the window shows that someone controls it.</summary>
     private void ShowPreviews() => _previews.Show(Settings.WindowPreview ? Session.ControlledWindows : []);
 
-    /// <summary>Without a 手机端 there are no cursors to keep up with.</summary>
+    /// <summary>
+    /// Without a 手机端 there are no cursors to keep up with. With one, this program goes a little ahead of others: it needs
+    /// the processor for moments only, but then at once, also while a game or a build keeps it busy.
+    /// </summary>
     private void KeepUp()
     {
         lock (_cursorOverlay)
@@ -161,6 +165,9 @@ internal sealed class Background : IDisposable
             _cursorStyles.Change(needed ? 0 : Timeout.Infinite, 120);
             _cursorReports.Change(needed ? 0 : Timeout.Infinite, 33);
             _cursorOverlay.Resting = !needed;
+            using var self = Process.GetCurrentProcess();
+            try { self.PriorityClass = needed ? ProcessPriorityClass.AboveNormal : ProcessPriorityClass.Normal; }
+            catch (System.ComponentModel.Win32Exception) { /* then like the others */ }
         }
     }
 

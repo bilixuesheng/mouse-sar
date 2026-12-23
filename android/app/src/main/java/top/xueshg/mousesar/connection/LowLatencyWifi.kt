@@ -16,14 +16,19 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 @Composable
 fun LowLatencyWifi() {
     val context = LocalContext.current.applicationContext
-    val lock = remember {
+    val locks = remember {
         val wifi = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        @Suppress("DEPRECATION") // the only mode there is before Android 10
-        val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        wifi?.createWifiLock(mode, "Mouse SAR")?.apply { setReferenceCounted(false) }
+        @Suppress("DEPRECATION")
+        val modes = buildList {
+            if (Build.VERSION.SDK_INT >= 29) add(WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+            // The one above only counts while the app itself is in front, so not for the 悬浮窗. From Android 14 on this one
+            // is the same.
+            if (Build.VERSION.SDK_INT < 34) add(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        }
+        modes.mapNotNull { wifi?.createWifiLock(it, "Mouse SAR")?.apply { setReferenceCounted(false) } }
     }
-    LifecycleStartEffect(lock) {
-        lock?.acquire()
-        onStopOrDispose { lock?.release() }
+    LifecycleStartEffect(locks) {
+        locks.forEach { it.acquire() }
+        onStopOrDispose { locks.forEach { it.release() } }
     }
 }

@@ -15,8 +15,10 @@ namespace MouseSar.Core.Net;
 /// TLS control connection listener. Both sides present self-signed certificates; the 会话核心 decides what a
 /// 手机端 may do from its certificate fingerprint. Each socket becomes one DeviceConnection.
 /// </summary>
+/// <param name="hurry">Told about sockets whose data must not wait behind other traffic: control and video, not files.</param>
 public sealed class ControlServer(
-    SessionCore session, IScreenCastPort cast, X509Certificate2 certificate, int port, ITransferPort? transfers = null) : IDisposable
+    SessionCore session, IScreenCastPort cast, X509Certificate2 certificate, int port, ITransferPort? transfers = null,
+    Action<Socket>? hurry = null) : IDisposable
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
@@ -68,6 +70,19 @@ public sealed class ControlServer(
             return;
         }
 
+        // It mostly waits for the 手机端 from here on: on a thread of its own, as a few of them would use up those that
+        // everything else shares. Ahead of others, so the cursor moves on while this PC is busy.
+        var over = new TaskCompletionSource();
+        new Thread(() =>
+        {
+            try { Serve(client, tls); }
+            finally { over.SetResult(); }
+        }) { IsBackground = true, Name = "Mouse SAR connection", Priority = ThreadPriority.Highest }.Start();
+        await over.Task;
+    }
+
+    private void Serve(TcpClient client, SslStream tls)
+    {
         var fingerprint = tls.RemoteCertificate is { } remote ? PairingCrypto.Fingerprint(remote.GetRawCertData()) : null;
         tls.ReadTimeout = ReadTimeoutMillis;
 
@@ -78,17 +93,20 @@ public sealed class ControlServer(
         if (first is VideoHello)
         {
             tls.ReadTimeout = Timeout.Infinite;
+            hurry?.Invoke(client.Client);
             if (session.AuthorizeVideo(fingerprint) is { } deviceId) cast.ServeVideo(deviceId, tls);
             return;
         }
 
         if (first is SendFile or FetchFile or FetchPath or ListFolder)
         {
+            Thread.CurrentThread.Priority = ThreadPriority.Normal;
             tls.ReadTimeout = tls.WriteTimeout = FileTimeoutMillis;
             if (session.AuthorizeTransfer(fingerprint) is { } device) transfers?.Serve(device, first, tls, client.Dispose);
             return;
         }
 
+        hurry?.Invoke(client.Client);
         var writeLock = new Lock();
         var connection = session.Accept(
             fingerprint,

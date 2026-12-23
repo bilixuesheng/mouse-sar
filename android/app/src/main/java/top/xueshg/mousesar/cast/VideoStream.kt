@@ -42,6 +42,7 @@ sealed interface VideoState {
  */
 class VideoStream(
     surface: Surface,
+    fps: Int,
     private val compatible: Boolean,
     private val onFormat: (width: Int, height: Int) -> Unit,
     private val onState: (VideoState) -> Unit,
@@ -52,7 +53,7 @@ class VideoStream(
     @Volatile private var closed = false
     /** What the 电脑端 is told goes out here: never on the threads that decode or draw. */
     private val talk = Executors.newSingleThreadExecutor()
-    private val decoder = H264Decoder(surface, needKeyframe = { tell(WANT_KEYFRAME) }, taken = { tell(PICTURE_TAKEN) })
+    private val decoder = H264Decoder(surface, fps, needKeyframe = { tell(WANT_KEYFRAME) }, taken = { tell(PICTURE_TAKEN) })
 
     fun start(scope: CoroutineScope, host: String, port: Int, fingerprint: String) {
         onState(VideoState.Connecting)

@@ -296,7 +296,7 @@ object Transfers {
         if (_list.value.none { it.id == id && it.state == TransferState.Waiting }) return@withPermit // cancelled meanwhile
         change(id) { it.copy(state = TransferState.Running) }
         try {
-            val (socket, _) = PcConnection.openTls(pc.host, pc.port, pc.fingerprint)
+            val (socket, _) = PcConnection.openTls(pc.host, pc.port, pc.fingerprint, bulk = true)
             synchronized(sockets) { sockets[id] = socket }
             socket.use {
                 if (_list.value.none { t -> t.id == id && t.state == TransferState.Running }) return@withPermit

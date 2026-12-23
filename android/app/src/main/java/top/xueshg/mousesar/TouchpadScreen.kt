@@ -1,6 +1,7 @@
 package top.xueshg.mousesar
 
 import android.os.SystemClock
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,11 +22,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.runtime.collectAsState
@@ -150,6 +153,7 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
     }
     Box(
         modifier
+            .touchesAtOnce(view)
             .pointerInput(recognizer) {
                 try {
                     awaitPointerEventScope {
@@ -174,6 +178,13 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
         content()
     }
 }
+
+/**
+ * Fingers on this are told as soon as the touchscreen notices them. Android otherwise collects them for the next picture
+ * on the phone's own screen, up to 16 ms later; a cursor on another screen has no use for that wait.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+internal fun Modifier.touchesAtOnce(view: View): Modifier = motionEventSpy(view::requestUnbufferedDispatch)
 
 private fun GestureRecognizer.onChange(change: PointerInputChange): List<Message> {
     val action = when {

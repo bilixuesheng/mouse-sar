@@ -57,6 +57,12 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     /// </summary>
     private const double FollowOmega = 0.1;
 
+    /// <summary>
+    /// Between two moves the cursor carries on at the speed of the last <see cref="Recent"/>, for at most
+    /// <see cref="Bridge"/>. Without it the spring would chase a staircase, and need to be softer to look as even.
+    /// </summary>
+    private static readonly TimeSpan Recent = TimeSpan.FromMilliseconds(24), Bridge = TimeSpan.FromMilliseconds(12);
+
     /// <summary>Tilt per unit of horizontal speed (degrees per pixel/ms), and its limit.</summary>
     public const double TiltPerSpeed = 14, MaxTilt = 35;
 
@@ -85,6 +91,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 
         /// <summary>The follow spring's own velocity (pixels/ms).</summary>
         public (double X, double Y) Pull { get; set; }
+
+        /// <summary>How far it moved, and when, over the last <see cref="Recent"/>; oldest first.</summary>
+        public Queue<(TimeSpan At, double X, double Y)> Moves { get; } = [];
         public TimeSpan? ClickStart { get; set; }
         public (double X0, double Y0, double X1, double Y1, TimeSpan Start)? Flight { get; set; }
         public List<MouseButton> Held { get; } = [];
@@ -139,8 +148,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         var (left, top, width, height) = cursor.Window is { Place: var on } ? (on.Left, on.Top, on.Width, on.Height) : desktop.VirtualScreen();
         var x = Math.Clamp(cursor.X + dx, left, left + width - 1);
         var y = Math.Clamp(cursor.Y + dy, top, top + height - 1);
-        (cursor.X, cursor.Y) = (x, y);
         cursor.LastMove = clock();
+        cursor.Moves.Enqueue((cursor.LastMove, x - cursor.X, y - cursor.Y)); // at an edge, less than the finger moved
+        (cursor.X, cursor.Y) = (x, y);
         cursor.Flight = null;
         if (_owner == cursor) desktop.SetCursorPosition(Round(x), Round(y));
     }
@@ -295,8 +305,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         }
         else
         {
-            var (x, pullX) = Follow(before.X, c.Pull.X, c.X, ms);
-            var (y, pullY) = Follow(before.Y, c.Pull.Y, c.Y, ms);
+            var ahead = Ahead(c, now);
+            var (x, pullX) = Follow(before.X, c.Pull.X, c.X + ahead.X, ms);
+            var (y, pullY) = Follow(before.Y, c.Pull.Y, c.Y + ahead.Y, ms);
             (c.Drawn, c.Pull) = ((x, y), (pullX, pullY));
         }
         // Tilt and streak come from what was really covered since the last frame.
@@ -304,6 +315,26 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         else if (ms > 0) c.Speed = ((c.Drawn.X - before.X) / ms, (c.Drawn.Y - before.Y) / ms);
         c.LastFrame = now;
         StepTilt(c, Math.Clamp(c.Speed.X * TiltPerSpeed, -MaxTilt, MaxTilt), ms / 1000);
+    }
+
+    /// <summary>
+    /// How far the cursor will have got since its last move, if it goes on as it did. Nothing without at least two moves
+    /// to tell a speed from, and nothing once it rests.
+    /// </summary>
+    private static (double X, double Y) Ahead(Cursor c, TimeSpan now)
+    {
+        while (c.Moves.TryPeek(out var old) && now - old.At > Recent) c.Moves.Dequeue();
+        if (!c.Moves.TryPeek(out var first)) return (0, 0);
+        double x = 0, y = 0;
+        foreach (var move in c.Moves)
+        {
+            // What came with the first one was travelled before it.
+            if (move.At == first.At) continue;
+            x += move.X;
+            y += move.Y;
+        }
+        var share = Math.Min(1, (now - c.LastMove) / Bridge) * (Bridge / Recent);
+        return (x * share, y * share);
     }
 
     /// <summary>A critically damped spring from (position, velocity) toward a target, solved exactly for any time step.</summary>

@@ -1,5 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
 using MouseSar.Core.Cast;
 using MouseSar.Core.Protocol;
+using MouseSar.Platform;
 using MouseSar.Platform.Cast;
 using MouseSar.Platform.Cursors;
 
@@ -35,6 +38,18 @@ foreach (var when in new[] { "at once", "after a second" })
 ok &= ClipboardProbe.Run();
 foreach (var (fps, compatible) in new[] { (60, false), (30, false), (30, true) }) ok &= PaceProbe.Run(source, display, fps, compatible);
 ok &= SceneProbe.Run(source, display);
+// Whether this Windows can put the app's packets first (Windows Server comes without that).
+using (var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+using (var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+{
+    listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+    listener.Listen();
+    client.Connect(listener.LocalEndPoint!);
+    using var accepted = listener.Accept();
+    Console.WriteLine($"Network priority: {NetworkPriority.Raise(accepted) ?? "raised"}");
+    accepted.Send([1, 2, 3]);
+    ok &= client.Receive(new byte[3]) == 3;
+}
 return ok ? 0 : 1;
 
 bool Probe(bool compatible, string path)

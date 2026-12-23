@@ -10,12 +10,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.cast.SteadyTouch
 import top.xueshg.mousesar.core.protocol.TouchContact
 import top.xueshg.mousesar.core.protocol.TouchFrame
 import top.xueshg.mousesar.core.protocol.TouchPhase
+import top.xueshg.mousesar.touchesAtOnce
 
 /**
  * 触屏输入: the picture is a touch screen. A finger that lands on the picture becomes a touch contact on the 电脑端
@@ -45,7 +47,7 @@ internal fun TouchscreenInput(displayId: Int, pictureRect: () -> FloatArray?, on
     }
 
     Box(
-        modifier.pointerInput(displayId, steady) {
+        modifier.touchesAtOnce(LocalView.current).pointerInput(displayId, steady) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent()

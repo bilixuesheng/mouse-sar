@@ -38,6 +38,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -47,6 +48,7 @@ import androidx.core.graphics.createBitmap
 import androidx.test.core.app.ApplicationProvider
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,6 +60,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSettings
+import org.robolectric.util.ReflectionHelpers
 import top.xueshg.mousesar.MainActivity
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.PairedPc
@@ -119,6 +122,23 @@ class ControlsTest {
         compose.setContent { MouseSarTheme { TouchpadScreen({ sent += it }, Modifier.size(400.dp, 600.dp)) } }
         pressAndCheck("左键")
         assertEquals(listOf(ButtonDown(MouseButton.Left), ButtonUp(MouseButton.Left)), sent)
+    }
+
+    /** Otherwise Android keeps them back until the phone's own screen has its next picture. */
+    @Test
+    fun `touches on the touchpad come at once, also when the first finger is on a button`() {
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            TouchpadScreen({ sent += it }, Modifier.size(400.dp, 600.dp).testTag("page"))
+        }
+        val attached = ReflectionHelpers.getField<Any>(view, "mAttachInfo")
+        fun asked() = ReflectionHelpers.getField<Boolean>(attached, "mUnbufferedDispatchRequested")
+        assertFalse(asked())
+        compose.onNodeWithText("左键").performTouchInput { down(0, center) }
+        assertFalse(asked())
+        compose.onNodeWithTag("page").performTouchInput { down(1, center); moveBy(1, Offset(30f, 0f)) }
+        assertTrue(asked())
     }
 
     @Test

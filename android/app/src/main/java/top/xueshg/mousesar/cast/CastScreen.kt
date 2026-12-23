@@ -116,6 +116,7 @@ import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.settings.CAST_BITRATES
 import top.xueshg.mousesar.settings.CAST_HEIGHTS
 import top.xueshg.mousesar.settings.CAST_RATES
+import top.xueshg.mousesar.settings.CAST_RATES_HINT
 import top.xueshg.mousesar.ui.ChoiceButtons
 import top.xueshg.mousesar.ui.EmphasizedDecelerate
 import top.xueshg.mousesar.ui.MouseSarIcons
@@ -175,6 +176,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
 
     fun startCast(list: List<DisplayInfo> = displays) {
         player.compatible = settings.castCompatible
+        player.fps = settings.castFps
         window?.let {
             refused = null
             ConnectionManager.send(listOf(StartWindowCast(it.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
@@ -489,6 +491,7 @@ private fun pictureMatrix(transform: PictureTransform, room: Rect, view: IntSize
 private class CastPlayer(private val scope: CoroutineScope) {
     var target: Triple<String, Int, String>? = null
     var compatible = false
+    var fps = 60
     var videoSize by mutableStateOf<IntSize?>(null)
         private set
     var state by mutableStateOf<VideoState>(VideoState.Connecting)
@@ -535,6 +538,7 @@ private class CastPlayer(private val scope: CoroutineScope) {
         lateinit var mine: VideoStream
         mine = VideoStream(
             surface,
+            fps,
             compatible,
             onFormat = { w, h -> onMain(mine) { videoSize = IntSize(w, h) } },
             onState = { new ->
@@ -602,6 +606,7 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
                 ChoiceButtons(CAST_HEIGHTS, height) { height = it }
                 Text("帧率", style = MaterialTheme.typography.titleSmall)
                 ChoiceButtons(CAST_RATES, fps) { fps = it }
+                Text("$CAST_RATES_HINT。", style = MaterialTheme.typography.bodySmall)
                 Text("码率", style = MaterialTheme.typography.titleSmall)
                 ChoiceButtons(CAST_BITRATES, bitrate) { bitrate = it }
                 Text("自动：网络变差时降低码率和分辨率，画面不断流。", style = MaterialTheme.typography.bodySmall)

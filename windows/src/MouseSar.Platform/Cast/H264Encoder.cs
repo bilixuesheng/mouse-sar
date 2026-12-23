@@ -20,6 +20,13 @@ internal sealed class H264Encoder : IDisposable
     private const int HardwareFlags = 0x04 /* MFT_ENUM_FLAG_HARDWARE */ | 0x40 /* MFT_ENUM_FLAG_SORTANDFILTER */;
     private const int SyncFlags = 0x01 /* MFT_ENUM_FLAG_SYNCMFT */ | 0x40;
 
+    /// <summary>
+    /// How much of a second's bits a single picture may take at most. Encoders usually allow one about a second's worth, and
+    /// when the screen changes as a whole (another window, a page scrolled) that one takes them: on a network just fast
+    /// enough, everything after it is then late. With this it is a little blurred for a moment instead.
+    /// </summary>
+    private const double LargestPictureSeconds = 0.05;
+
     private readonly ID3D11Device _device;
     private readonly int _width;
     private readonly int _height;
@@ -60,7 +67,7 @@ internal sealed class H264Encoder : IDisposable
         _codec = TryCodecApi(_transform);
         _codec?.TrySet(CodecApi.LowLatencyMode, true);
         _codec?.TrySet(CodecApi.RateControlMode, CodecApi.RateControlCbr);
-        _codec?.TrySet(CodecApi.MeanBitRate, (uint)(bitrateKbps * 1000));
+        SetBitrate(bitrateKbps);
         _codec?.TrySet(CodecApi.GopSize, (uint)(fps * (_codec.Supports(CodecApi.ForceKeyFrame) ? 10 : 2)));
         _codec?.TrySet(CodecApi.BPictureCount, 0u);
 
@@ -98,7 +105,12 @@ internal sealed class H264Encoder : IDisposable
     /// <summary>Whether a hardware encoder is in use (it takes GPU textures and works asynchronously).</summary>
     public bool IsHardware { get; }
 
-    public void SetBitrate(int kbps) => _codec?.TrySet(CodecApi.MeanBitRate, (uint)(kbps * 1000));
+    public void SetBitrate(int kbps)
+    {
+        _codec?.TrySet(CodecApi.MeanBitRate, (uint)(kbps * 1000));
+        // Never less than two pictures' share, or there is nothing left to spread.
+        _codec?.TrySet(CodecApi.BufferSize, (uint)(kbps * 1000 / 8 * Math.Max(LargestPictureSeconds, 2.0 / _fps)));
+    }
 
     public void RequestKeyframe() => _codec?.TrySet(CodecApi.ForceKeyFrame, 1u);
 

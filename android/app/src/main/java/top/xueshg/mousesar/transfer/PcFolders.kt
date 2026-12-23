@@ -32,7 +32,7 @@ private const val SILENCE_MILLIS = 30_000 // a disk may have to spin up first
 
 /** 浏览磁盘: what is in a folder of the 电脑端, by name; an empty path is its drives and usual folders. The exceptions' texts are for the user. */
 suspend fun listPcFolder(pc: PairedPc, path: String): List<PcEntry> = withContext(Dispatchers.IO) {
-    val (socket, _) = PcConnection.openTls(pc.host, pc.port, pc.fingerprint)
+    val (socket, _) = PcConnection.openTls(pc.host, pc.port, pc.fingerprint, bulk = true)
     socket.use {
         it.soTimeout = SILENCE_MILLIS
         it.outputStream.write(ProtocolCodec.encode(ListFolder(path)))
