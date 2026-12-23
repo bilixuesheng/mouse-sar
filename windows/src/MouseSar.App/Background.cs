@@ -63,6 +63,7 @@ internal sealed class Background : IDisposable
             ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
             PairedDeviceStore = paired,
             ScreenCast = _cast,
+            CursorsCanBeLeftOut = CursorOverlay.CanLeaveOut(),
             Windows = _windows,
             Transfers = Transfers,
         });

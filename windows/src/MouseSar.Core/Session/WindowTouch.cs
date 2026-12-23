@@ -8,6 +8,9 @@ internal abstract record WindowGesture(int X, int Y)
     /// <summary>A finger landed here: the cursor goes there.</summary>
     public sealed record Land(int X, int Y) : WindowGesture(X, Y);
 
+    /// <summary>The finger that landed drags: the cursor goes along.</summary>
+    public sealed record Follow(int X, int Y) : WindowGesture(X, Y);
+
     public sealed record Click(MouseButton Button, int X, int Y) : WindowGesture(X, Y);
 
     /// <summary>The finger drags the contents along: wheel units.</summary>
@@ -76,6 +79,7 @@ internal sealed class WindowTouch
     {
         if (!_scrolling && Math.Abs(x - _start.X) <= Slop && Math.Abs(y - _start.Y) <= Slop) return;
         _scrolling = true;
+        gestures.Add(new WindowGesture.Follow(x, y));
         // The contents follow the finger: down means wheel up, right means wheel left.
         _restX -= (x - _last.X) * UnitsPerPixel;
         _restY += (y - _last.Y) * UnitsPerPixel;

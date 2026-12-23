@@ -52,7 +52,7 @@ internal sealed class WindowExtras(nint window, Func<IReadOnlyList<CursorVisual>
 
     private bool UpdateCursors(WindowNative.RECT frame, TimeSpan now)
     {
-        var here = cursors().Where(c => c.Window == (uint)window).ToList();
+        var here = cursors().Where(c => c.Window == (uint)window && !c.LeftOut).ToList();
         var animated = here.Any(c => c.Style is CursorStyle.Wait or CursorStyle.AppStarting);
         if (!animated && here.SequenceEqual(_drawnCursors) && (frame.Left, frame.Top) == (_frame.Left, _frame.Top)) return false;
         var scale = WindowNative.GetDpiForWindow(window) is var dpi and > 0 ? dpi / 96f : 1f;

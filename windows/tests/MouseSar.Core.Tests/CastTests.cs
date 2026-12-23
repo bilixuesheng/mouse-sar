@@ -8,6 +8,7 @@ namespace MouseSar.Core.Tests;
 public class CastTests
 {
     private const string Phone = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string Tablet = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     private const string Stranger = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     private static readonly DisplayInfo Main = new(0, "显示器 1", 2560, 1440, true);
     private static readonly DisplayInfo Side = new(1, "显示器 2", 1920, 1080, false);
@@ -17,10 +18,14 @@ public class CastTests
     private readonly SessionCore _session;
     private readonly List<Message> _replies = [];
 
-    public CastTests() => _session = new SessionCore(_desktop, new SessionOptions
+    public CastTests() => _session = Session(cursorsCanBeLeftOut: true);
+
+    private SessionCore Session(bool cursorsCanBeLeftOut) => new(_desktop, new SessionOptions
     {
-        PairedDeviceStore = new InMemoryPairedDeviceStore([new PairedDevice(Phone, "手机", DateTimeOffset.UnixEpoch)]),
+        PairedDeviceStore = new InMemoryPairedDeviceStore(
+            [new PairedDevice(Phone, "手机", DateTimeOffset.UnixEpoch), new PairedDevice(Tablet, "平板", DateTimeOffset.UnixEpoch)]),
         ScreenCast = _cast,
+        CursorsCanBeLeftOut = cursorsCanBeLeftOut,
     });
 
     private DeviceConnection Connect(string fingerprint = Phone)
@@ -170,6 +175,76 @@ public class CastTests
         _session.ReportCursors();
 
         Assert.Equal([new CursorPosition(0, 0)], _replies);
+    }
+
+    [Fact]
+    public void A_phone_that_draws_its_own_cursor_hears_where_it_is_and_after_how_many_moves()
+    {
+        var device = Connect();
+        device.Receive(new SetCursorMode(CursorMode.Independent)); // starts at the system cursor: 100, 100
+        device.Receive(new RelativeMove(1, 0));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        Assert.False(_session.CursorFrame().Single().LeftOut);
+        _replies.Clear();
+
+        device.Receive(new DrawOwnCursor(true));
+        _session.ReportCursors();
+        _session.ReportCursors(); // nothing new
+        device.Receive(new RelativeMove(20, -5));
+        device.Receive(new RelativeMove(-9000, 0)); // no further than the edge
+        _session.ReportCursors();
+
+        Assert.Equal([new OwnCursor(101, 100, 2560, 1440, 1, 0), new OwnCursor(0, 95, 2560, 1440, 3, 0)], _replies);
+        Assert.True(_session.CursorFrame().Single().LeftOut);
+        device.Receive(new StopCast());
+        Assert.False(_session.CursorFrame().Single().LeftOut);
+    }
+
+    [Fact]
+    public void Its_cursor_is_in_the_picture_after_all_while_another_phone_watches_too()
+    {
+        var device = Connect();
+        device.Receive(new SetCursorMode(CursorMode.Independent));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        device.Receive(new DrawOwnCursor(true));
+        _session.ReportCursors();
+        var tablet = _session.Accept(Tablet, _ => { });
+        tablet.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        _replies.Clear();
+
+        tablet.Receive(new StartCast(0, 0, 0, 60));
+        _session.ReportCursors();
+        Assert.False(_session.CursorFrame().Single().LeftOut);
+        tablet.Close();
+        _session.ReportCursors();
+
+        Assert.Equal([new OwnCursor(0, 0, 2560, 1440, 0, OwnCursor.NothingToDraw), new OwnCursor(100, 100, 2560, 1440, 0, 0)], _replies);
+    }
+
+    [Theory]
+    [InlineData(CursorMode.Takeover, true, 0)] // the system's cursor belongs in the picture
+    [InlineData(CursorMode.Independent, true, 1)] // on the other display
+    [InlineData(CursorMode.Independent, false, 0)] // this Windows cannot keep it out of the picture
+    public void There_is_nothing_to_draw_when_its_cursor_is_elsewhere_or_in_the_picture(CursorMode mode, bool canBeLeftOut, int display)
+    {
+        var session = Session(canBeLeftOut);
+        var device = session.Accept(Phone, _replies.Add);
+        device.Receive(new Handshake(ProtocolCodec.CurrentVersion));
+        device.Receive(new SetCursorMode(mode));
+        device.Receive(new StartCast(display, 0, 0, 60));
+        device.Receive(new DrawOwnCursor(true));
+
+        session.ReportCursors();
+
+        Assert.Equal(OwnCursor.NothingToDraw, Assert.IsType<OwnCursor>(_replies[^1]).Style);
+    }
+
+    [Fact]
+    public void A_ping_is_answered_with_its_number()
+    {
+        Connect().Receive(new Ping(200));
+
+        Assert.Equal([new Pong(200)], _replies);
     }
 
     private static TouchContact C(int id, TouchPhase phase, int x, int y) => new(id, phase, x, y);

@@ -112,6 +112,12 @@ class ProtocolGoldenSampleTest {
             "Announce" -> Announce(fields.getValue("port").toInt(), fields.getValue("fingerprint"), fields.getValue("pcName"))
             "FollowCursor" -> FollowCursor(fields.getValue("on").toBooleanStrict())
             "CursorPosition" -> CursorPosition(fields.getValue("x").toInt(), fields.getValue("y").toInt())
+            "DrawOwnCursor" -> DrawOwnCursor(fields.getValue("on").toBooleanStrict())
+            "OwnCursor" -> fields.mapValues { it.value.toIntOrNull() ?: 0 }.let { f ->
+                OwnCursor(f.getValue("x"), f.getValue("y"), f.getValue("width"), f.getValue("height"), f.getValue("moves"), f.getValue("style"))
+            }
+            "Ping" -> Ping(fields.getValue("id").toInt())
+            "Pong" -> Pong(fields.getValue("id").toInt())
             "ClipboardText" -> ClipboardText(fields.getValue("text"))
             "RequestClipboard" -> RequestClipboard
             "SetClipboardSync" -> SetClipboardSync(fields.getValue("on").toBooleanStrict())

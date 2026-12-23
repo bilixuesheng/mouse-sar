@@ -21,6 +21,7 @@ public sealed class CursorOverlay : IDisposable
     private const uint UlwAlpha = 0x2;
     private static readonly nint HwndTopmost = -1;
     private const string ClassName = "MouseSarCursor";
+    private const uint WdaNone = 0, WdaExcludeFromCapture = 0x11;
 
     private readonly Func<IReadOnlyList<CursorVisual>> _frame;
     private readonly Thread _thread;
@@ -36,6 +37,18 @@ public sealed class CursorOverlay : IDisposable
         _thread = new Thread(Run) { IsBackground = true, Name = "Mouse SAR cursor overlay", Priority = ThreadPriority.Highest };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
+    }
+
+    /// <summary>
+    /// Whether this Windows keeps a cursor that is <see cref="CursorVisual.LeftOut"/> out of screen captures while it is
+    /// on the screen: from Windows 10 2004. An older one would put a black box in its place.
+    /// </summary>
+    public static bool CanLeaveOut()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) return false;
+        RegisterWindowClass();
+        using var window = new CursorWindow();
+        return window.LeaveOut(true);
     }
 
     /// <summary>While true, and once the last cursor is gone, it does not even look for new ones.</summary>
@@ -122,6 +135,7 @@ public sealed class CursorOverlay : IDisposable
         private nint _above;
         private long _placedAt;
         private bool _hidden;
+        private bool _leftOut;
 
         public CursorWindow()
         {
@@ -159,6 +173,8 @@ public sealed class CursorOverlay : IDisposable
                 UpdateLayeredWindowMove(_hwnd, 0, ref position, 0, 0, 0, 0, ref blend, UlwAlpha);
             }
             _shownAt = position;
+            // The capture of a single window has nothing of this one anyway.
+            LeaveOut(v.LeftOut && v.Window == 0);
             if (v.Window != 0) StayAbove((nint)v.Window);
             else if (reassertTopmost || _above != 0)
             {
@@ -166,6 +182,13 @@ public sealed class CursorOverlay : IDisposable
                 SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
                 _above = 0;
             }
+        }
+
+        public bool LeaveOut(bool leaveOut)
+        {
+            if (leaveOut == _leftOut) return true;
+            _leftOut = leaveOut;
+            return SetWindowDisplayAffinity(_hwnd, leaveOut ? WdaExcludeFromCapture : WdaNone);
         }
 
         /// <summary>Goes right above a window, or above the menu or dialog it has open.</summary>
@@ -308,6 +331,7 @@ public sealed class CursorOverlay : IDisposable
     private static extern nint CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int cmd);
+    [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")]
     private static extern bool UpdateLayeredWindow(nint hwnd, nint dst, ref POINT pos, ref SIZE size, nint src, ref POINT srcPos, uint key, ref BLENDFUNCTION blend, uint flags);

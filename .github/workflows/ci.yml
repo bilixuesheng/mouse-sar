@@ -114,6 +114,12 @@ jobs:
               settings.pluginManagement.repositories.maven { url = mirror }
               settings.dependencyResolutionManagement.repositories.maven { url = mirror }
           }
+          // Robolectric fetches whole Androids by itself while testing.
+          allprojects {
+              tasks.withType(Test).configureEach {
+                  systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+              }
+          }
           GRADLE
       - uses: gradle/actions/setup-gradle@v5
       # Every runner would sign with a debug key of its own, and Android refuses to update over another signature:

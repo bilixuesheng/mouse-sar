@@ -86,9 +86,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -99,13 +101,17 @@ import kotlinx.coroutines.launch
 import top.xueshg.mousesar.TouchpadArea
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.connection.LowLatencyWifi
+import top.xueshg.mousesar.connection.PcConnection
+import top.xueshg.mousesar.core.cast.MoveLog
 import top.xueshg.mousesar.core.cast.PictureTransform
 import top.xueshg.mousesar.core.protocol.CastStarted
 import top.xueshg.mousesar.core.protocol.CastStopped
 import top.xueshg.mousesar.core.protocol.CursorPosition
 import top.xueshg.mousesar.core.protocol.DisplayInfo
 import top.xueshg.mousesar.core.protocol.DisplayList
+import top.xueshg.mousesar.core.protocol.DrawOwnCursor
 import top.xueshg.mousesar.core.protocol.FollowCursor
+import top.xueshg.mousesar.core.protocol.OwnCursor
 import top.xueshg.mousesar.core.protocol.RequestDisplays
 import top.xueshg.mousesar.core.protocol.RequestWindows
 import top.xueshg.mousesar.core.protocol.SetWindowInFront
@@ -123,6 +129,7 @@ import top.xueshg.mousesar.settings.CAST_BITRATES
 import top.xueshg.mousesar.settings.CAST_HEIGHTS
 import top.xueshg.mousesar.settings.CAST_RATES
 import top.xueshg.mousesar.settings.CAST_RATES_HINT
+import top.xueshg.mousesar.settings.CAST_READOUT_HINT
 import top.xueshg.mousesar.ui.ChoiceButtons
 import top.xueshg.mousesar.ui.EmphasizedDecelerate
 import top.xueshg.mousesar.ui.MouseSarIcons
@@ -168,12 +175,14 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
     var started by remember { mutableStateOf<Int?>(null) }
     /** Why there is no cast, as the 电脑端 or this page sees it; the player's own state is separate. */
     var refused by remember { mutableStateOf<String?>(null) }
-    var input by rememberSaveable { mutableStateOf(CastInput.Touchpad) }
+    val input = CastInput.entries.firstOrNull { it.name == settings.castInput } ?: CastInput.Touchpad
     var keyboard by rememberSaveable { mutableStateOf(false) }
     var zoomMode by remember { mutableStateOf(false) }
     /** What the user zoomed to, or the picture has glided to; what shows is [shown]. */
     var chosen by remember { mutableStateOf(PictureTransform()) }
     var cursor by remember { mutableStateOf<CursorPosition?>(null) }
+    /** The 独立光标, which this phone draws over the picture itself; the 电脑端 leaves it out there. */
+    val ownCursor = remember(connected?.connection) { CastCursor(connected?.connection?.moves ?: MoveLog()) }
     var touching by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showTargets by remember { mutableStateOf(false) }
@@ -221,12 +230,14 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                     }
                     is CastStarted -> {
                         started = message.displayId
+                        ConnectionManager.send(listOf(DrawOwnCursor(true)))
                         player.want()
                     }
                     is WindowList -> windows = message.windows
                     is WindowCastStarted -> {
                         started = 0
                         windowCondition = WindowCondition.Normal
+                        ConnectionManager.send(listOf(DrawOwnCursor(true)))
                         player.want()
                     }
                     is WindowState -> windowCondition = message.state
@@ -235,6 +246,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                         window = null // closed, or ended at the PC: trying again shows the whole display
                     }
                     is CursorPosition -> cursor = message
+                    is OwnCursor -> ownCursor.report(message)
                     else -> Unit
                 }
             }
@@ -293,7 +305,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
 
     val tools: @Composable (Modifier) -> Unit = { modifier ->
         CastInput.entries.forEach { method ->
-            Tool(method.icon, method.label, selected = input == method && !zoomMode, modifier) { input = method; zoomMode = false }
+            Tool(method.icon, method.label, selected = input == method && !zoomMode, modifier) { settings.castInput = method.name; zoomMode = false }
         }
         Tool(MouseSarIcons.Keyboard, "键盘", selected = keyboard, modifier) { keyboard = !keyboard }
         Tool(MouseSarIcons.Window, "窗口", selected = window != null, modifier) {
@@ -333,6 +345,12 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
             },
         )
 
+        // Where the picture is within the room there is for it.
+        val pictureRect: () -> FloatArray? = {
+            player.videoSize?.takeIf { !room.isEmpty }?.let { size ->
+                shown().pictureRect(room.width, room.height, size.width.toFloat(), size.height.toFloat())
+            }
+        }
         val picture = @Composable { modifier: Modifier ->
             Box(modifier.onGloballyPositioned { here -> page?.takeIf { it.isAttached }?.let { room = it.localBoundingBoxOf(here, clipBounds = false) } }) {
                 val video = videoSize
@@ -346,18 +364,22 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                             }
                         },
                     )
-                    input == CastInput.Touchpad -> TouchpadArea(ConnectionManager::send, Modifier.fillMaxSize())
+                    input == CastInput.Touchpad -> TouchpadArea({ ConnectionManager.send(it); ownCursor.sent(it) }, Modifier.fillMaxSize())
                     else -> started?.let {
                         TouchscreenInput(
                             it,
-                            pictureRect = {
-                                player.videoSize?.takeIf { !room.isEmpty }?.let { size ->
-                                    shown().pictureRect(room.width, room.height, size.width.toFloat(), size.height.toFloat())
-                                }
-                            },
+                            pictureRect,
                             onTouching = { down -> touching = down },
+                            onFinger = ownCursor::touch,
                             Modifier.fillMaxSize(),
                         )
+                    }
+                }
+                if (refused == null && player.state == VideoState.Playing) {
+                    val label = if (settings.cursorShowLabel) ConnectionManager.deviceName(context) else null
+                    CastCursorLayer(ownCursor, settings.cursorAppearance, label, pictureRect, Modifier.fillMaxSize())
+                    if (settings.castReadout && connected != null) {
+                        CastReadout(player, connected.connection, Modifier.align(Alignment.TopStart).padding(8.dp).padding(top = if (window != null) 52.dp else 0.dp))
                     }
                 }
                 (refused ?: player.state.describe())?.let { text ->
@@ -458,6 +480,33 @@ private fun PictureButton(modifier: Modifier, description: String, onClick: () -
     ) { content() }
 }
 
+/** How fast the cast is, once a second. */
+@Composable
+private fun CastReadout(player: CastPlayer, connection: PcConnection, modifier: Modifier) {
+    var text by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(player, connection) {
+        player.reading() // what came before does not count
+        while (true) {
+            connection.ping()
+            delay(1_000)
+            text = player.reading()?.let { castReadout(it, connection.roundTripMillis.value) }
+        }
+    }
+    text?.let {
+        Text(
+            it, modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 5.dp),
+            color = Color.White, style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+internal fun castReadout(reading: CastMeter.Reading, roundTripMillis: Float?): String = listOfNotNull(
+    "每秒 ${reading.picturesPerSecond} 张",
+    String.format(Locale.ROOT, "%.1f Mbps", reading.megabitsPerSecond),
+    reading.decodeMillis?.let { "解码 ${it.roundToInt()} ms" },
+    roundTripMillis?.let { "往返 ${it.roundToInt()} ms" },
+).joinToString(" · ")
+
 /** In place of the picture: what it is waiting for, or why there is none and a way to try again. */
 @Composable
 private fun CastMessage(text: String, over: Boolean, modifier: Modifier, onRetry: () -> Unit) {
@@ -508,6 +557,9 @@ private class CastPlayer(private val scope: CoroutineScope) {
     private var surface: android.view.Surface? = null
     private var stream: VideoStream? = null
     private var wanted = false
+
+    /** What came since the last time this was asked; null without a picture. */
+    fun reading(): CastMeter.Reading? = stream?.meter?.read()
 
     fun surfaceListener(view: SurfaceView) = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
@@ -608,6 +660,7 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
     var bitrate by remember { mutableStateOf(settings.castBitrateKbps) }
     var fps by remember { mutableStateOf(settings.castFps) }
     var compatible by remember { mutableStateOf(settings.castCompatible) }
+    var readout by remember { mutableStateOf(settings.castReadout) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("画面设置") },
@@ -628,6 +681,13 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
                     }
                     Switch(compatible, onCheckedChange = { compatible = it })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("显示帧率和延迟", style = MaterialTheme.typography.titleSmall)
+                        Text("$CAST_READOUT_HINT。", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(readout, onCheckedChange = { readout = it })
+                }
             }
         },
         confirmButton = {
@@ -636,6 +696,7 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
                 settings.castBitrateKbps = bitrate
                 settings.castFps = fps
                 settings.castCompatible = compatible
+                settings.castReadout = readout
                 onApply()
             }, shapes = ButtonDefaults.shapes()) { Text("应用") }
         },

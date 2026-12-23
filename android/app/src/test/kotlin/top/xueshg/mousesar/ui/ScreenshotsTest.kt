@@ -1,5 +1,11 @@
 package top.xueshg.mousesar.ui
 
+import top.xueshg.mousesar.core.protocol.CursorStyle
+import top.xueshg.mousesar.core.protocol.CursorAppearance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Canvas
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -171,6 +177,19 @@ class ScreenshotsTest {
                         for (size in listOf(40, 56, 88)) Box(Modifier.size(size.dp)) { Ball({ _, _ -> }, {}, {}) }
                     }
                 }
+            }
+        }
+    }
+
+    /** Every style of the 独立光标, which 投屏 draws here: they have to look as on the PC (CI's cursor sheet). */
+    @Test
+    fun cursors() = paparazzi.snapshot {
+        Canvas(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.5f to Color(0xFFECEFF4), 0.5f to Color(0xFF202228)))) {
+            val cell = size.width / 4
+            CursorStyle.entries.forEachIndexed { i, style ->
+                val motion = CursorMotion().apply { jumpTo(cell * (i % 4 + 0.35f), cell * (i / 4 + 0.6f)) }
+                val figure = CursorFigure(cell * 0.32f, 1.dp.toPx(), CursorAppearance.Default, style)
+                drawIntoCanvas { figure.drawMoving(it.nativeCanvas, motion, null, 0.1f) }
             }
         }
     }

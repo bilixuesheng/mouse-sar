@@ -227,6 +227,9 @@ public sealed partial class SessionCore
             case WindowGesture.Land:
                 _cursors.FlyTo(device.Id, gesture.X, gesture.Y);
                 break;
+            case WindowGesture.Follow:
+                _cursors.FollowTo(device.Id, gesture.X, gesture.Y);
+                break;
             case WindowGesture.Click click:
                 port.MoveTo(window.Id, click.X, click.Y);
                 port.Press(window.Id, click.Button, click.X, click.Y);

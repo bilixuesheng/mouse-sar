@@ -59,10 +59,9 @@ import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.ui.CursorFigure
 import top.xueshg.mousesar.ui.CursorShape
 import top.xueshg.mousesar.ui.MouseSarIcons
-import top.xueshg.mousesar.ui.drawCursorArrow
-import top.xueshg.mousesar.ui.drawCursorGlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -341,13 +340,13 @@ internal fun Ball(onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit, onTap: 
         val look = settings.cursorAppearance
         Canvas(Modifier.fillMaxSize().semantics { contentDescription = "展开悬浮窗" }) {
             val arrow = size.minDimension * 0.4f
-            val shape = CursorShape.path(arrow)
+            val figure = CursorFigure(arrow, 1.dp.toPx(), look)
             drawIntoCanvas { canvas ->
                 with(canvas.nativeCanvas) {
                     save()
                     translate(center.x - CursorShape.CENTRE_X * arrow, center.y - CursorShape.CENTRE_Y * arrow)
-                    drawCursorGlow(shape, arrow, 1.dp.toPx(), look)
-                    drawCursorArrow(shape, arrow, look)
+                    figure.drawGlow(this)
+                    figure.draw(this)
                     restore()
                 }
             }

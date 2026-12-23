@@ -104,6 +104,38 @@ data class FollowCursor(val on: Boolean) : Message
 /** Where this phone's cursor (its 独立光标, or the system's) is on the cast display, as fractions 0..65535. */
 data class CursorPosition(val x: Int, val y: Int) : Message
 
+/**
+ * During 投屏: whether this 手机端 draws its 独立光标 itself, over the picture, where the finger has already moved it
+ * instead of where it was when the picture was made. The 电脑端 then leaves it out of the picture and sends [OwnCursor].
+ */
+data class DrawOwnCursor(val on: Boolean) : Message
+
+/**
+ * This 手机端's 独立光标, in pixels of the display or window it watches ([width] × [height]). [moves]: how many
+ * [RelativeMove] of this connection are in it, modulo 65536; later ones go on top. [style]: which
+ * [CursorStyle], or [NOTHING_TO_DRAW].
+ */
+data class OwnCursor(val x: Int, val y: Int, val width: Int, val height: Int, val moves: Int, val style: Int) : Message {
+    companion object {
+        /** It is on another display, or in the picture after all (others watch as well). */
+        const val NOTHING_TO_DRAW = 255
+    }
+}
+
+/** What the cursor says about the spot it is on; the 电脑端 has the same, in the same order (and a few that show as the arrow). */
+enum class CursorStyle {
+    Arrow, IBeam, Wait, Cross, UpArrow, SizeNWSE, SizeNESW, SizeWE, SizeNS, SizeAll, No, Hand, AppStarting, Help, Pin, Person;
+
+    companion object {
+        fun of(style: Int) = entries.getOrElse(style) { Arrow }
+    }
+}
+
+/** Asks for a [Pong] with the same number, to see how long that takes. */
+data class Ping(val id: Int) : Message
+
+data class Pong(val id: Int) : Message
+
 /** 剪贴板互传: puts this text on the other side's clipboard. Empty from the 电脑端: there is nothing to give. */
 data class ClipboardText(val text: String) : Message
 
