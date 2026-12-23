@@ -98,6 +98,14 @@ def tap_text(text):
     tap(*centre(node))
 
 
+def close_keyboard():
+    """It covers what comes next. Without one (a device with keys of its own) 返回 would leave the page instead."""
+    time.sleep(PATIENCE)
+    if "mInputShown=true" in shell("dumpsys input_method"):
+        shell("input keyevent KEYCODE_BACK")
+        time.sleep(PATIENCE)
+
+
 def check_picture(name, whole=True):
     """Waits for the picture and checks its shape; [whole]: all of it is to be seen, not only the middle."""
     def right():
@@ -135,17 +143,16 @@ def run(devpc_log):
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     start()
     tap_text("输入地址")
-    fields = until("配对页", lambda: (lambda found: found if len(found) == 3 else None)([n for n in nodes() if "EditText" in n]), 30)
-    tap(*centre(fields[0]))
+    # The address, the port and the PIN.
+    fields = lambda: (lambda found: found if len(found) == 3 else None)([n for n in nodes() if "EditText" in n])
+    tap(*centre(until("配对页", fields, 30)[0]))
     time.sleep(PATIENCE)
     shell("input text 10.0.2.2")
-    shell("input keyevent KEYCODE_BACK")  # the keyboard covers what comes next
-    time.sleep(PATIENCE)
-    tap(*centre([n for n in nodes() if "EditText" in n][2]))
+    close_keyboard()
+    tap(*centre(until("PIN 的输入框", fields, 30)[2]))
     time.sleep(PATIENCE)
     shell(f"input text {pin}")
-    shell("input keyevent KEYCODE_BACK")
-    time.sleep(PATIENCE)
+    close_keyboard()
     tap_text("配对")
     until("手机连上电脑端", lambda: re.search(r"已连接：\S", log()), 30)
 
