@@ -64,7 +64,7 @@ public sealed class WindowPreviews : IDisposable
                 var scale = (double)p.Picture.Width / from.Width;
                 all.Add(visual with
                 {
-                    DeviceId = -1 - visual.DeviceId, Window = 0, Label = null, Size = visual.Size * 0.6,
+                    DeviceId = -1 - visual.DeviceId, Window = 0, LeftOut = false, Label = null, Size = visual.Size * 0.6,
                     X = at.Left + p.Picture.Left + (visual.X - from.Left) * scale, Y = at.Top + p.Picture.Top + (visual.Y - from.Top) * scale,
                     BlurX = visual.BlurX * scale, BlurY = visual.BlurY * scale,
                 });

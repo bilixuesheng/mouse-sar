@@ -53,6 +53,7 @@ class VideoStream(
     @Volatile private var closed = false
     /** What the 电脑端 is told goes out here: never on the threads that decode or draw. */
     private val talk = Executors.newSingleThreadExecutor()
+    internal val meter = CastMeter()
     private val decoder = H264Decoder(surface, fps, needKeyframe = { tell(WANT_KEYFRAME) }, taken = { tell(PICTURE_TAKEN) }, shown = ::onPictureShown)
 
     fun start(scope: CoroutineScope, host: String, port: Int, fingerprint: String) {
@@ -78,6 +79,7 @@ class VideoStream(
                         }
                         is VideoFrame -> {
                             frames++
+                            meter.arrived(packet.ptsMicros, packet.data.size)
                             decoder.submit(packet)
                         }
                     }
@@ -95,7 +97,8 @@ class VideoStream(
         }
     }
 
-    private fun onPictureShown() {
+    private fun onPictureShown(ptsMicros: Long) {
+        meter.shown(ptsMicros)
         if (shown) return
         shown = true
         onState(VideoState.Playing)

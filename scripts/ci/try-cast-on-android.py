@@ -1,5 +1,7 @@
 """Pairs the real app on a running emulator with the fake 电脑端, opens 投屏 and looks at the screen: is the picture there,
-at its place and whole? Also with the keyboard panel open, sideways, and after leaving the app and coming back.
+at its place and whole? Also with the keyboard panel open, sideways, and after leaving the app and coming back. And does
+the cursor, which the phone draws over it, go with a finger: on the 触控板, and on the picture as a touch screen, which
+the app has to remember when it is started again?
 
 Decoders draw straight onto the screen, beside everything Android's tests can see, so only a screenshot of a running
 system shows a black picture.
@@ -8,6 +10,7 @@ Usage: try-cast-on-android.py <app-debug.apk> <MouseSar.DevPc.dll> <folder for t
 Needs adb with one device, dotnet and ffmpeg. [patience] multiplies the time it waits (an emulator without KVM: 10).
 """
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -71,6 +74,12 @@ class Screen:
                 box[2], box[3] = max(box[2], x), max(box[3], y)
         return found if len(found) == 4 else None
 
+    def cursor(self, box):
+        """The tip of the cursor within the picture: nothing else there is white (its name label is further down right)."""
+        left, top, right, bottom = box
+        white = [(x, y) for y in range(top, bottom) for x in range(left, right) if min(self.pixels[(y * self.width + x) * 4:][:3]) > 200]
+        return (min(x for x, _ in white), min(y for _, y in white)) if white else None
+
     def save(self, name):
         rows = b"".join(b"\0" + bytes(self.pixels[y * self.width * 4:(y + 1) * self.width * 4]) for y in range(self.height))
         chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
@@ -80,7 +89,8 @@ class Screen:
 
 
 def nodes():
-    shell("uiautomator dump /sdcard/ui.xml")
+    # It fails now and then, and would leave the last one.
+    shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
     return re.findall(r"<node [^>]*>", adb("exec-out", "cat", "/sdcard/ui.xml").decode(errors="replace"))
 
 
@@ -131,6 +141,34 @@ def check_picture(name, whole=True):
     return box
 
 
+def check_cursor(box):
+    """It has to be there, go with a finger, and still be there when the 电脑端 has said where it is."""
+    before = until("手机画的独立光标", lambda: Screen().cursor(box), 20)
+    x, y = (box[0] + box[2]) // 2, box[3] + 60
+    shell(f"input swipe {x} {y} {x + 100} {y + 50} 600")
+    time.sleep(2 * PATIENCE)
+    screen = Screen()
+    screen.save("cast-cursor")
+    after = screen.cursor(box)
+    print(f"cast-cursor: 光标从 {before} 到 {after}")
+    assert after and after[0] > before[0] + 15 and after[1] > before[1] + 5, "手指划过后光标应该往右下走"
+
+
+def check_touch(name, box, to):
+    """With 触屏 the cursor ends where the finger did."""
+    left, top, right, bottom = box
+    at = lambda u, v: (round(left + u * (right - left)), round(top + v * (bottom - top)))
+    (x0, y0), (x1, y1) = at(0.5, 0.5), at(*to)
+    shell(f"input swipe {x0} {y0} {x1} {y1} 600")
+    time.sleep(2 * PATIENCE)
+    screen = Screen()
+    screen.save(name)
+    tip = screen.cursor(box)
+    print(f"{name}: 手指到 {(x1, y1)}，光标在 {tip}")
+    near = (right - left) / 40
+    assert tip and abs(tip[0] - x1) < near and abs(tip[1] - y1) < near, "触屏时光标应该在手指抬起的地方"
+
+
 def start(*extras):
     shell(" ".join(["am start -W -n", f"{APP}/.MainActivity", *extras]))
 
@@ -166,8 +204,19 @@ def run(devpc_log):
     tap_text("配对")
     until("手机连上电脑端", lambda: re.search(r"已连接：\S", log()), 30)
 
+    # With a cursor of its own, which is drawn on the phone.
+    start("--es", f"{APP}.TAB", "Touchpad")
+    tap_text("接管光标")
+    until("换成独立光标", lambda: any('text="独立光标"' in n for n in nodes()), 20)
     start("--es", f"{APP}.TAB", "Cast")
     upright = check_picture("cast")
+    check_cursor(upright)
+    tap_text("触屏")
+    check_touch("cast-touch", upright, (0.25, 0.25))
+    shell(f"am force-stop {APP}")
+    start("--es", f"{APP}.TAB", "Cast")
+    upright = check_picture("cast-started-again")
+    check_touch("cast-touch-again", upright, (0.7, 0.3))
     tap_text("键盘")
     time.sleep(2 * PATIENCE)
     filled = check_picture("cast-keyboard", whole=False)
@@ -189,6 +238,7 @@ def run(devpc_log):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(OUT / "devpc", ignore_errors=True)  # it would know the phone from the last time
     video = OUT / "quarters.h264"
     quarter = lambda c: f"color={c}:s={WIDTH // 2}x{HEIGHT // 2}:r=60:d=2"
     subprocess.run(

@@ -32,7 +32,7 @@ internal class H264Decoder(
     private val fps: Int,
     private val needKeyframe: () -> Unit,
     private val taken: () -> Unit,
-    private val shown: () -> Unit,
+    private val shown: (ptsMicros: Long) -> Unit,
 ) {
     /** How to decode, from the quickest to the one that is the same on every phone. */
     private enum class Way {
@@ -170,7 +170,7 @@ internal class H264Decoder(
             if (codec !== this@H264Decoder.codec) return
             // "To be shown now": when two are ready for the same refresh of the screen, the older one is left out. Without
             // a time both would be shown, one after the other, and everything after them one refresh later than it could.
-            runCatching { codec.releaseOutputBuffer(index, System.nanoTime()) }.onSuccess { shown() }
+            runCatching { codec.releaseOutputBuffer(index, System.nanoTime()) }.onSuccess { shown(info.presentationTimeUs) }
         }
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {

@@ -22,12 +22,16 @@ import top.xueshg.mousesar.touchesAtOnce
 /**
  * 触屏输入: the picture is a touch screen. A finger that lands on the picture becomes a touch contact on the 电脑端
  * display, at the same spot even when the picture is zoomed or moved; it stays one (clamped to the picture's edges)
- * until it lifts. Up to ten fingers. Taps are steadied ([SteadyTouch]), so that two quick ones double-click. [pictureRect] says where the picture is within this area right now.
+ * until it lifts. Up to ten fingers. Taps are steadied ([SteadyTouch]), so that two quick ones double-click. [pictureRect] says where the
+ * picture is within this area right now; [onFinger] hears where a finger is that is alone, as shares of the picture.
  */
 @Composable
-internal fun TouchscreenInput(displayId: Int, pictureRect: () -> FloatArray?, onTouching: (Boolean) -> Unit, modifier: Modifier) {
+internal fun TouchscreenInput(
+    displayId: Int, pictureRect: () -> FloatArray?, onTouching: (Boolean) -> Unit, onFinger: (Pair<Float, Float>?) -> Unit, modifier: Modifier,
+) {
     val currentRect by rememberUpdatedState(pictureRect)
     val currentTouching by rememberUpdatedState(onTouching)
+    val currentFinger by rememberUpdatedState(onFinger)
     // Compose pointer id -> (contact id 0..9, last position sent).
     val fingers = remember { HashMap<Long, Pair<Int, Pair<Int, Int>>>() }
     val slop = LocalViewConfiguration.current.touchSlop
@@ -42,6 +46,7 @@ internal fun TouchscreenInput(displayId: Int, pictureRect: () -> FloatArray?, on
                 fingers.clear()
                 steady.clear()
                 currentTouching(false)
+                currentFinger(null)
             }
         }
     }
@@ -82,6 +87,7 @@ internal fun TouchscreenInput(displayId: Int, pictureRect: () -> FloatArray?, on
                     }
                     if (contacts.isNotEmpty()) ConnectionManager.send(listOf(TouchFrame(displayId, contacts)))
                     currentTouching(fingers.isNotEmpty())
+                    currentFinger(fingers.values.singleOrNull()?.second?.let { (x, y) -> x / 65535f to y / 65535f })
                 }
             }
         },

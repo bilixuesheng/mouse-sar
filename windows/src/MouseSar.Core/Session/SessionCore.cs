@@ -32,6 +32,12 @@ public sealed class SessionOptions
     /// <summary>投屏; null when this 电脑端 cannot cast.</summary>
     public IScreenCastPort? ScreenCast { get; init; }
 
+    /// <summary>
+    /// Whether the renderer can keep a 独立光标 out of a 投屏 of the whole display (<see cref="CursorVisual.LeftOut"/>);
+    /// without it a 手机端 can only draw its own when it controls a window.
+    /// </summary>
+    public bool CursorsCanBeLeftOut { get; init; }
+
     /// <summary>单独控制窗口; null when this 电脑端 cannot do it.</summary>
     public IWindowPort? Windows { get; init; }
 
@@ -186,6 +192,7 @@ public sealed partial class SessionCore
         lock (_lock)
         {
             KeepInFront(device, message);
+            if (message is RelativeMove) device.Moves = (device.Moves + 1) & ushort.MaxValue;
             switch (message)
             {
                 case Handshake h when device.State == DeviceState.New:
@@ -219,6 +226,9 @@ public sealed partial class SessionCore
                     throw new ProtocolException("This device is not paired");
                 case UnknownMessage:
                     break; // from a newer 手机端
+                case Ping p:
+                    reply = new Pong(p.Id);
+                    break;
                 case ClipboardText or RequestClipboard or SetClipboardSync:
                     transferFrom = Shown(device);
                     break;
@@ -305,6 +315,10 @@ public sealed partial class SessionCore
                 case FollowCursor f:
                     device.FollowsCursor = f.On;
                     device.LastPosition = null;
+                    break;
+                case DrawOwnCursor d:
+                    device.DrawsOwnCursor = d.On;
+                    device.LastOwnCursor = null;
                     break;
                 case StopCast:
                     if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
@@ -426,12 +440,35 @@ public sealed partial class SessionCore
     /// <summary>What to draw for every 独立光标 right now (positions mid-animation included).</summary>
     public IReadOnlyList<CursorVisual> CursorFrame()
     {
-        lock (_lock) return _cursors.Frame();
+        lock (_lock)
+        {
+            var frame = _cursors.Frame();
+            if (!_ready.Exists(d => d.DrawsOwnCursor)) return frame;
+            return [.. frame.Select(v => _ready.Find(d => d.Id == v.DeviceId) is { } device && LeavesOut(device) ? v with { LeftOut = true } : v)];
+        }
     }
 
     /// <summary>
-    /// Tells every 手机端 that follows its cursor where that is now, if it has moved. Call about 30 times a second: the
-    /// 手机端 smooths the way between.
+    /// Whether this 手机端's 独立光标 stays out of the picture because it draws it itself. Not while somebody else
+    /// watches the same: they would not see it at all.
+    /// </summary>
+    private bool LeavesOut(DeviceConnection device) =>
+        device is { DrawsOwnCursor: true, Casting: true } && _cursors.Has(device.Id)
+        && (device.Window is not null || _options.CursorsCanBeLeftOut)
+        && !_ready.Exists(d => d != device && d.Casting && d.Window?.Id == device.Window?.Id);
+
+    private OwnCursor OwnCursorOf(DeviceConnection device, WindowPlace area)
+    {
+        var nothing = new OwnCursor(0, 0, Pixels(area.Width), Pixels(area.Height), 0, OwnCursor.NothingToDraw);
+        if (!LeavesOut(device) || _cursors.Position(device.Id) is not var (x, y) || !area.Contains(x, y)) return nothing;
+        return nothing with { X = Pixels(x - area.Left), Y = Pixels(y - area.Top), Moves = device.Moves, Style = (int)_cursors.Style(device.Id) };
+
+        static int Pixels(double value) => (int)Math.Clamp(Math.Round(value), 0, ushort.MaxValue);
+    }
+
+    /// <summary>
+    /// Tells every 手机端 that follows or draws its cursor where that is now, if it has moved. Call about 30 times a
+    /// second: the 手机端 smooths the way between.
     /// </summary>
     public void ReportCursors()
     {
@@ -441,7 +478,13 @@ public sealed partial class SessionCore
         {
             foreach (var device in _ready)
             {
-                if (!device.FollowsCursor || !device.Casting || device.CastArea is not { } area) continue;
+                if (!device.Casting || device.CastArea is not { } area) continue;
+                if (device.DrawsOwnCursor && OwnCursorOf(device, area) is var own && own != device.LastOwnCursor)
+                {
+                    device.LastOwnCursor = own;
+                    (news ??= []).Add((device, own));
+                }
+                if (!device.FollowsCursor) continue;
                 var (x, y) = _cursors.Position(device.Id) ?? _desktop.GetCursorPosition();
                 var position = new CursorPosition(Fraction(x - area.Left, area.Width), Fraction(y - area.Top, area.Height));
                 if (position == device.LastPosition) continue;
@@ -704,6 +747,13 @@ public sealed class DeviceConnection
     /// <summary>Whether it wants to know where its cursor is during 投屏, and what it was told last.</summary>
     internal bool FollowsCursor { get; set; }
     internal CursorPosition? LastPosition { get; set; }
+
+    /// <summary>During 投屏: whether it draws its 独立光标 itself, and what it was told about it last.</summary>
+    internal bool DrawsOwnCursor { get; set; }
+    internal OwnCursor? LastOwnCursor { get; set; }
+
+    /// <summary>How many <see cref="RelativeMove"/> it has sent, modulo 65536: it counts along to know which are in <see cref="LastOwnCursor"/>.</summary>
+    internal int Moves { get; set; }
 
     /// <summary>触屏输入: the finger (contact id) the 独立光标 goes along with: the one that landed last.</summary>
     internal int CursorFinger { get; set; }

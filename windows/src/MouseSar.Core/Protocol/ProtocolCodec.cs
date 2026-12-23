@@ -44,6 +44,10 @@ public static class ProtocolCodec
     private const byte TypeCursorAppearance = 0x71;
     private const byte TypeFollowCursor = 0x72;
     private const byte TypeCursorPosition = 0x73;
+    private const byte TypeDrawOwnCursor = 0x74;
+    private const byte TypeOwnCursor = 0x75;
+    private const byte TypePing = 0x76;
+    private const byte TypePong = 0x77;
     private const byte TypeClipboardText = 0x80;
     private const byte TypeRequestClipboard = 0x81;
     private const byte TypeSetClipboardSync = 0x82;
@@ -70,7 +74,7 @@ public static class ProtocolCodec
         TypePopupRejected, TypeScroll, TypeZoom, TypeHeartbeat, TypePairRequest, TypePairResult, TypeWelcome, TypeSetDeviceName,
         TypeDisconnected, TypeAnnounce, TypeDisplayList, TypeRequestDisplays, TypeStartCast, TypeStopCast, TypeCastStarted,
         TypeVideoHello, TypeCastStopped, TypeTouchFrame, TypeSetCursorMode, TypeCursorAppearance, TypeFollowCursor,
-        TypeCursorPosition, TypeClipboardText,
+        TypeCursorPosition, TypeDrawOwnCursor, TypeOwnCursor, TypePing, TypePong, TypeClipboardText,
         TypeRequestClipboard, TypeSetClipboardSync, TypeFileOffer, TypeSendFile, TypeFetchFile, TypeFileAccepted, TypeFileRefused,
         TypeFileDone, TypeRequestWindows, TypeWindowList, TypeStartWindowCast, TypeWindowCastStarted, TypeWindowState,
         TypeSetWindowInFront, TypeListFolder, TypeFolderEntries, TypeFetchPath,
@@ -122,6 +126,10 @@ public static class ProtocolCodec
                 .. t.Contacts.SelectMany(c => (byte[])[checked((byte)c.Id), (byte)c.Phase, .. UInt16(c.X), .. UInt16(c.Y)])],
             FollowCursor f => [TypeFollowCursor, f.On ? (byte)1 : (byte)0],
             CursorPosition p => [TypeCursorPosition, .. UInt16(p.X), .. UInt16(p.Y)],
+            DrawOwnCursor d => [TypeDrawOwnCursor, d.On ? (byte)1 : (byte)0],
+            OwnCursor c => [TypeOwnCursor, .. UInt16(c.X), .. UInt16(c.Y), .. UInt16(c.Width), .. UInt16(c.Height), .. UInt16(c.Moves), checked((byte)c.Style)],
+            Ping p => [TypePing, checked((byte)p.Id)],
+            Pong p => [TypePong, checked((byte)p.Id)],
             ClipboardText c => [TypeClipboardText, .. StrictUtf8.GetBytes(c.Text)],
             RequestClipboard => [TypeRequestClipboard],
             SetClipboardSync s => [TypeSetClipboardSync, s.On ? (byte)1 : (byte)0],
@@ -218,6 +226,13 @@ public static class ProtocolCodec
             TypeFollowCursor when payload.Length == 1 && payload[0] <= 1 => new FollowCursor(payload[0] == 1),
             TypeCursorPosition when payload.Length == 4 => new CursorPosition(
                 BinaryPrimitives.ReadUInt16BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[2..])),
+            TypeDrawOwnCursor when payload.Length == 1 && payload[0] <= 1 => new DrawOwnCursor(payload[0] == 1),
+            TypeOwnCursor when payload.Length == 11 => new OwnCursor(
+                BinaryPrimitives.ReadUInt16BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[2..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[4..]), BinaryPrimitives.ReadUInt16BigEndian(payload[6..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[8..]), payload[10]),
+            TypePing when payload.Length == 1 => new Ping(payload[0]),
+            TypePong when payload.Length == 1 => new Pong(payload[0]),
             TypeClipboardText => new ClipboardText(Utf8(payload)),
             TypeRequestClipboard when payload.IsEmpty => new RequestClipboard(),
             TypeSetClipboardSync when payload.Length == 1 && payload[0] <= 1 => new SetClipboardSync(payload[0] == 1),

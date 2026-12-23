@@ -5,9 +5,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.xueshg.mousesar.core.cast.MoveLog
 import top.xueshg.mousesar.core.pairing.PairingCrypto
 import top.xueshg.mousesar.core.protocol.Handshake
 import top.xueshg.mousesar.core.protocol.Heartbeat
@@ -16,6 +19,8 @@ import top.xueshg.mousesar.core.protocol.PairMethod
 import top.xueshg.mousesar.core.protocol.PairOutcome
 import top.xueshg.mousesar.core.protocol.PairRequest
 import top.xueshg.mousesar.core.protocol.PairResult
+import top.xueshg.mousesar.core.protocol.Ping
+import top.xueshg.mousesar.core.protocol.Pong
 import top.xueshg.mousesar.core.protocol.ProtocolCodec
 import top.xueshg.mousesar.core.protocol.ProtocolException
 import top.xueshg.mousesar.core.protocol.Welcome
@@ -48,6 +53,14 @@ class PcConnection private constructor(
     val welcome: Welcome,
 ) {
     private val outgoing = Channel<Message>(Channel.UNLIMITED)
+
+    /** The cursor moves sent, to know where the 独立光标 is before the 电脑端 says so. */
+    val moves = MoveLog()
+
+    /** How long the 电脑端 took to answer the last [ping], in milliseconds; null before the first answer. */
+    val roundTripMillis: StateFlow<Float?> get() = _roundTripMillis
+    private val _roundTripMillis = MutableStateFlow<Float?>(null)
+    @Volatile private var pinged = Ping(0) to 0L
     private val closed = AtomicBoolean(false)
     private var onClosed: () -> Unit = {}
 
@@ -99,7 +112,10 @@ class PcConnection private constructor(
         }
         scope.launch(Dispatchers.IO) {
             try {
-                while (true) onMessage(ProtocolCodec.readFrame(input) ?: break)
+                while (true) {
+                    val message = ProtocolCodec.readFrame(input) ?: break
+                    if (message is Pong) answered(message) else onMessage(message)
+                }
             } catch (_: IOException) {
             } catch (_: ProtocolException) {
             } finally {
@@ -117,7 +133,10 @@ class PcConnection private constructor(
         var dx = 0
         var dy = 0
         fun flushMove() {
-            if (dx != 0 || dy != 0) batch.write(ProtocolCodec.encode(RelativeMove(dx, dy)))
+            if (dx != 0 || dy != 0) {
+                moves.sent(dx, dy)
+                batch.write(ProtocolCodec.encode(RelativeMove(dx, dy)))
+            }
             dx = 0; dy = 0
         }
         var message: Message? = first
@@ -136,7 +155,22 @@ class PcConnection private constructor(
     }
 
     fun send(messages: List<Message>) {
-        messages.forEach { outgoing.trySend(it) }
+        messages.forEach {
+            if (it is RelativeMove) moves.asked(it.dx, it.dy)
+            outgoing.trySend(it)
+        }
+    }
+
+    /** Asks the 电脑端 for an answer, to see how long it takes ([roundTripMillis]). */
+    fun ping() {
+        val ping = Ping((pinged.first.id + 1) and 0xFF)
+        pinged = ping to System.nanoTime()
+        outgoing.trySend(ping)
+    }
+
+    private fun answered(pong: Pong) {
+        val (ping, at) = pinged
+        if (pong.id == ping.id) _roundTripMillis.value = (System.nanoTime() - at) / 1e6f
     }
 
     fun close() {

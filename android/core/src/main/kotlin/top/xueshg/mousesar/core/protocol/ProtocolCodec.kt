@@ -52,6 +52,10 @@ object ProtocolCodec {
     private const val TYPE_CURSOR_APPEARANCE: Byte = 0x71
     private const val TYPE_FOLLOW_CURSOR: Byte = 0x72
     private const val TYPE_CURSOR_POSITION: Byte = 0x73
+    private const val TYPE_DRAW_OWN_CURSOR: Byte = 0x74
+    private const val TYPE_OWN_CURSOR: Byte = 0x75
+    private const val TYPE_PING: Byte = 0x76
+    private const val TYPE_PONG: Byte = 0x77
     private const val TYPE_CLIPBOARD_TEXT: Byte = 0x80.toByte()
     private const val TYPE_REQUEST_CLIPBOARD: Byte = 0x81.toByte()
     private const val TYPE_SET_CLIPBOARD_SYNC: Byte = 0x82.toByte()
@@ -76,7 +80,7 @@ object ProtocolCodec {
     private val KNOWN_TYPES = setOf(
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
         0x24, 0x30, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x60, 0x70, 0x71,
-        0x72, 0x73, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+        0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
         0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0xA0, 0xA1, 0xA2,
     )
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
@@ -124,6 +128,12 @@ object ProtocolCodec {
                 if (message.sizePercent == 100) byteArrayOf()
                 else byteArrayOf(message.sizePercent.coerceIn(CursorAppearance.MIN_SIZE_PERCENT, CursorAppearance.MAX_SIZE_PERCENT).toByte())
             is FollowCursor -> byteArrayOf(TYPE_FOLLOW_CURSOR, if (message.on) 1 else 0)
+            is DrawOwnCursor -> byteArrayOf(TYPE_DRAW_OWN_CURSOR, if (message.on) 1 else 0)
+            is OwnCursor -> ByteBuffer.allocate(12).put(TYPE_OWN_CURSOR)
+                .putShort(message.x.toShort()).putShort(message.y.toShort()).putShort(message.width.toShort()).putShort(message.height.toShort())
+                .putShort(message.moves.toShort()).put(message.style.toByte()).array()
+            is Ping -> byteArrayOf(TYPE_PING, message.id.toByte())
+            is Pong -> byteArrayOf(TYPE_PONG, message.id.toByte())
             is CursorPosition -> ByteBuffer.allocate(5).put(TYPE_CURSOR_POSITION)
                 .putShort(message.x.toU16Checked()).putShort(message.y.toU16Checked()).array()
             is ClipboardText -> byteArrayOf(TYPE_CLIPBOARD_TEXT) + message.text.toByteArray(Charsets.UTF_8)
@@ -245,6 +255,13 @@ object ProtocolCodec {
                     if (size == 9) body[9].toInt() and 0xFF else 100,
                 )
             body[0] == TYPE_FOLLOW_CURSOR && size == 1 && body[1] in 0..1 -> FollowCursor(body[1].toInt() == 1)
+            body[0] == TYPE_DRAW_OWN_CURSOR && size == 1 && body[1] in 0..1 -> DrawOwnCursor(body[1].toInt() == 1)
+            body[0] == TYPE_OWN_CURSOR && size == 11 -> {
+                fun next() = payload.getShort().toInt() and 0xFFFF
+                OwnCursor(next(), next(), next(), next(), next(), payload.get().toInt() and 0xFF)
+            }
+            body[0] == TYPE_PING && size == 1 -> Ping(body[1].toInt() and 0xFF)
+            body[0] == TYPE_PONG && size == 1 -> Pong(body[1].toInt() and 0xFF)
             body[0] == TYPE_CURSOR_POSITION && size == 4 ->
                 CursorPosition(payload.getShort().toInt() and 0xFFFF, payload.getShort().toInt() and 0xFFFF)
             body[0] == TYPE_CLIPBOARD_TEXT -> ClipboardText(utf8(payload))

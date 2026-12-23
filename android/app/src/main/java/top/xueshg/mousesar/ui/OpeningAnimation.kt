@@ -92,12 +92,12 @@ fun OpeningFrame(time: () -> Float, background: Color) {
             val press = ((t - PRESS_START) / (PRESS_END - PRESS_START)).coerceIn(0f, 1f)
             val scale = 1f - 0.2f * sin(PI.toFloat() * press)
             drawIntoCanvas { canvas ->
-                val shape = CursorShape.path(arrow)
+                val figure = CursorFigure(arrow, 1.dp.toPx(), look)
                 with(canvas.nativeCanvas) {
                     saveLayerAlpha(0f, 0f, size.width, size.height, (255 * alpha).toInt())
                     translate(tip.x, tip.y)
                     scale(scale, scale)
-                    drawCursorArrow(shape, arrow, look)
+                    figure.draw(this)
                     restore()
                 }
             }

@@ -28,13 +28,18 @@ var session = new SessionCore(new PrintingDesktop(), new SessionOptions
     ServerFingerprint = PairingCrypto.Fingerprint(identity.RawData),
     PairedDeviceStore = new JsonPairedDeviceStore(Path.Combine(folder, "paired-devices.json")),
     ScreenCast = cast,
+    CursorsCanBeLeftOut = true, // the file has none
     Windows = new PrintingWindows(size),
     Transfers = transfers,
 });
 cast.Report += (message, e) => Print($"投屏：{message}{(e is null ? "" : $"\n{e}")}");
 session.ConnectionsChanged += () => Print($"已连接：{string.Join("、", session.ConnectedDevices.Select(d => d.Name))}");
 session.PairingCodeChanged += () => Print($"PIN {session.CurrentPairingCode.Pin}");
-using var cursors = new Timer(_ => session.ReportCursors(), null, 0, 33);
+using var cursors = new Timer(_ =>
+{
+    session.CursorFrame(); // nobody draws them here, but this is what moves them
+    session.ReportCursors();
+}, null, 0, 33);
 using var server = new ControlServer(session, cast, identity, port, transfers);
 server.Start();
 Print($"PIN {session.CurrentPairingCode.Pin} · 端口 {port}");

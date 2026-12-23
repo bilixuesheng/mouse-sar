@@ -89,6 +89,7 @@ fun CastSettings(onBack: () -> Unit) = SubPageFrame("投屏", onBack) {
         ChoiceRow("帧率", CAST_RATES_HINT, CAST_RATES, settings.castFps) { settings.castFps = it }
         ChoiceRow("码率", "自动：网络变差时降低码率和分辨率，画面不断流", CAST_BITRATES, settings.castBitrateKbps) { settings.castBitrateKbps = it }
         SwitchRow("兼容方式", "电脑端不用显卡编码，最高 1080p 30 帧。画面不正常时打开", settings.castCompatible) { settings.castCompatible = it }
+        SwitchRow("显示帧率和延迟", CAST_READOUT_HINT, settings.castReadout) { settings.castReadout = it }
     }
 }
 
@@ -151,5 +152,6 @@ val CAST_HEIGHTS = listOf(0 to "原始", 1080 to "1080p", 720 to "720p", 480 to 
 val CAST_BITRATES = listOf(0 to "自动", 2000 to "2M", 5000 to "5M", 10_000 to "10M", 20_000 to "20M")
 val CAST_RATES = listOf(120 to "120 帧", 60 to "60 帧", 30 to "30 帧")
 const val CAST_RATES_HINT = "120 帧要手机和电脑的屏幕都高于 60 Hz，也更费电、更占网络"
+const val CAST_READOUT_HINT = "在画面左上角显示每秒几张、每秒多少数据、解码用时和到电脑的往返时间"
 
 private fun times(value: Float) = String.format(Locale.ROOT, "%.1f", value) + "×"

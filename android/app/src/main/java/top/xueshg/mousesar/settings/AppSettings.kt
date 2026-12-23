@@ -107,8 +107,14 @@ class AppSettings private constructor(prefs: SharedPreferences) {
 
     var castFps by prefs.int("cast_fps", 60)
 
+    /** What a finger on the picture did last: a CastInput's name. */
+    var castInput by prefs.string("cast_input", "Touchpad")
+
     /** 兼容方式: the 电脑端 leaves its graphics driver out of it. */
     var castCompatible by prefs.boolean("cast_compatible", false)
+
+    /** 投屏 shows how fast it is on the picture. */
+    var castReadout by prefs.boolean("cast_readout", false)
 
     /** 剪贴板自动同步 with the connected 电脑端. */
     var clipboardSync by prefs.boolean("clipboard_sync", false)

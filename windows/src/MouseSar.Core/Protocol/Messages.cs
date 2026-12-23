@@ -146,6 +146,28 @@ public sealed record FollowCursor(bool On) : Message;
 /// <summary>Where the 手机端's cursor (its 独立光标, or the system's) is on the cast display, as fractions 0..65535 like <see cref="TouchContact"/>.</summary>
 public sealed record CursorPosition(int X, int Y) : Message;
 
+/// <summary>
+/// During 投屏: whether the 手机端 draws its 独立光标 itself, over the picture, where the finger has already moved it
+/// instead of where it was when the picture was made. The 电脑端 then leaves it out of the picture and sends <see cref="OwnCursor"/>.
+/// </summary>
+public sealed record DrawOwnCursor(bool On) : Message;
+
+/// <summary>
+/// The 手机端's 独立光标, in pixels of the display or window it watches (<paramref name="Width"/> × <paramref name="Height"/>).
+/// </summary>
+/// <param name="Moves">How many <see cref="RelativeMove"/> of this connection are in it, modulo 65536: later ones go on top.</param>
+/// <param name="Style">The <see cref="Session.CursorStyle"/>, or <see cref="NothingToDraw"/>.</param>
+public sealed record OwnCursor(int X, int Y, int Width, int Height, int Moves, int Style) : Message
+{
+    /// <summary>It is on another display, or in the picture after all (others watch as well).</summary>
+    public const int NothingToDraw = 255;
+}
+
+/// <summary>Asks for a <see cref="Pong"/> with the same number, to see how long that takes.</summary>
+public sealed record Ping(int Id) : Message;
+
+public sealed record Pong(int Id) : Message;
+
 /// <summary>剪贴板互传: puts this text on the other side's clipboard. Empty answers "there is nothing to send".</summary>
 public sealed record ClipboardText(string Text) : Message
 {

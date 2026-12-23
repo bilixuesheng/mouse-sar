@@ -93,6 +93,21 @@ public class WindowControlTests
     }
 
     [Fact]
+    public void A_phone_that_draws_its_own_cursor_does_so_on_a_window_too()
+    {
+        var device = Control();
+        device.Receive(new DrawOwnCursor(true));
+        device.Receive(new RelativeMove(10, 20));
+
+        _session.ReportCursors();
+
+        var cursor = _session.CursorFrame().Single();
+        var place = _windows.Place;
+        Assert.True(cursor.LeftOut); // of the picture; on the window and its preview it is still there
+        Assert.Equal(new OwnCursor((int)cursor.X - place.Left, (int)cursor.Y - place.Top, place.Width, place.Height, 1, 0), _replies[^1]);
+    }
+
+    [Fact]
     public void The_cursor_stays_on_the_window_and_goes_along_when_it_moves()
     {
         var device = Control();
@@ -290,6 +305,28 @@ public class WindowControlTests
         device.Receive(Finger(TouchPhase.Up, 0, 65535));
         device.Receive(Finger(TouchPhase.Up, 65535, 0, id: 1));
         Assert.Empty(_windows.Log);
+    }
+
+    [Fact]
+    public void The_cursor_goes_with_a_finger_that_scrolls()
+    {
+        var device = Control();
+        CursorVisual CursorAtRest()
+        {
+            _session.CursorFrame();
+            _now += TimeSpan.FromSeconds(1);
+            return _session.CursorFrame().Single();
+        }
+
+        device.Receive(Finger(TouchPhase.Down, 32768, 32768));
+        Assert.Equal((1400, 500), (CursorAtRest().X, CursorAtRest().Y));
+        device.Receive(Finger(TouchPhase.Move, 32768, 32768 + 500)); // not a drag yet: the click will be where it landed
+        Assert.Equal((1400, 500), (CursorAtRest().X, CursorAtRest().Y));
+
+        device.Receive(Finger(TouchPhase.Move, 32768 + 8192, 32768 + 12000));
+        Assert.Equal((1499, 609), (CursorAtRest().X, CursorAtRest().Y));
+        device.Receive(Finger(TouchPhase.Up, 32768 + 8192, 32768 - 12000));
+        Assert.Equal((1499, 390), (CursorAtRest().X, CursorAtRest().Y));
     }
 
     /// <summary>后台点击: an 独立光标 on the whole desktop that leaves the system cursor alone where it can.</summary>
