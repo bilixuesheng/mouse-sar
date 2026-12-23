@@ -322,23 +322,29 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
     }
     // A minimized window has no picture to be in the way of, and only the bar can bring it back.
     val windowBarOpen = settings.castWindowBar || windowCondition == WindowCondition.Minimized
+    val windowBarShown = !full || windowCondition != WindowCondition.Normal
     val windowBar: @Composable (Modifier) -> Unit = { modifier ->
         window?.takeIf { started != null && refused == null }?.let { shown ->
             AnimatedContent(
-                windowBarOpen, modifier,
+                windowBarOpen, modifier.fillMaxWidth(),
                 transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(100)) using SizeTransform(clip = false) },
-                contentAlignment = Alignment.TopCenter, label = "window bar",
+                label = "window bar",
             ) { open ->
-                if (open) WindowBar(
-                    shown.title, windowCondition, windowInFront,
-                    onFront = { front ->
-                        windowInFront = front
-                        ConnectionManager.send(listOf(SetWindowInFront(front)))
-                    },
-                    onRestore = ::startCast,
-                    onFold = { settings.castWindowBar = false },
-                    onLeave = { show(null) },
-                ) else FoldedWindowBar(windowCondition != WindowCondition.Normal) { settings.castWindowBar = true }
+                // Folded it is in the corner: where its button was, and sideways beside the picture rather than on it.
+                Box(Modifier.fillMaxWidth(), if (open) Alignment.TopCenter else Alignment.TopStart) {
+                    if (open) Box(Modifier.widthIn(max = 460.dp)) {
+                        WindowBar(
+                            shown.title, windowCondition, windowInFront,
+                            onFront = { front ->
+                                windowInFront = front
+                                ConnectionManager.send(listOf(SetWindowInFront(front)))
+                            },
+                            onRestore = ::startCast,
+                            onFold = { settings.castWindowBar = false },
+                            onLeave = { show(null) },
+                        )
+                    } else FoldedWindowBar(windowCondition != WindowCondition.Normal) { settings.castWindowBar = true }
+                }
             }
         }
     }
@@ -390,7 +396,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                     val label = if (settings.cursorShowLabel) ConnectionManager.deviceName(context) else null
                     CastCursorLayer(ownCursor, settings.cursorAppearance, label, settings.cursorLabel, pictureRect, Modifier.fillMaxSize())
                     if (settings.castReadout && connected != null) {
-                        CastReadout(player, connected.connection, Modifier.align(Alignment.TopStart).padding(8.dp).padding(top = if (window != null && windowBarOpen) 52.dp else 0.dp))
+                        CastReadout(player, connected.connection, Modifier.align(Alignment.TopStart).padding(8.dp).padding(top = if (window != null && windowBarShown) 52.dp else 0.dp))
                     }
                 }
                 (refused ?: player.state.describe())?.let { text ->
@@ -401,7 +407,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                     }
                 }
                 // In full screen only when there is something to do about the window.
-                if (!full || windowCondition != WindowCondition.Normal) windowBar(Modifier.align(Alignment.TopCenter).padding(6.dp).widthIn(max = 460.dp))
+                if (windowBarShown) windowBar(Modifier.padding(6.dp))
                 if (chosen.scale > 1f) {
                     PictureButton(Modifier.align(Alignment.BottomCenter).padding(8.dp), "还原画面大小", { chosen = PictureTransform() }) {
                         Text("%.1f 倍 · 还原".format(chosen.scale), Modifier.padding(horizontal = 14.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
