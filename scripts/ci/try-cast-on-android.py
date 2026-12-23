@@ -183,7 +183,7 @@ def main():
          "-bsf:v", "h264_metadata=aud=insert", str(video)], check=True)
     devpc_log = OUT / "devpc.log"
     with devpc_log.open("w") as log:
-        devpc = subprocess.Popen(["dotnet", DEVPC, str(OUT / "devpc"), "47831", str(video), str(WIDTH), str(HEIGHT)], stdout=log, stderr=subprocess.STDOUT)
+        devpc = subprocess.Popen(["dotnet", DEVPC, str(OUT / "devpc"), "47800", str(video), str(WIDTH), str(HEIGHT)], stdout=log, stderr=subprocess.STDOUT)
     adb("logcat", "-c")
     try:
         run(devpc_log)
