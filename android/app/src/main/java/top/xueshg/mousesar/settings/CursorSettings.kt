@@ -63,23 +63,16 @@ private val LabelSizes = 50f..200f
 /**
  * 独立光标 look: size, edge colour, glow colour (each a preset or any colour from the picker) and glow strength; and its name
  * label: the name, size and colour. The cursor's fill is always black, so there is deliberately no setting for it. Every
- * change reaches the 电脑端 at once.
+ * change reaches the 电脑端 at once, and shows in the preview, which stays in sight.
  */
 @Composable
-fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack) {
+fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack, pinned = { LookPreview() }) {
     val settings = AppSettings.get(LocalContext.current)
     var picking by remember { mutableStateOf<String?>(null) }
 
     fun sync() = ConnectionManager.send(listOf(settings.cursorAppearance, settings.cursorLabel))
 
-    SettingGroup(note = "拖动试试，轻点是点击。光标填充固定为黑色。") {
-        CursorPreview(
-            settings.cursorAppearance,
-            if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
-            settings.cursorLabel,
-        )
-    }
-    SettingGroup {
+    SettingGroup(note = "光标填充固定为黑色。") {
         SliderRow(
             "光标大小", "${settings.cursorSizePercent}%", settings.cursorSizePercent.toFloat(),
             CursorAppearance.MIN_SIZE_PERCENT.toFloat()..CursorAppearance.MAX_SIZE_PERCENT.toFloat(),
@@ -130,6 +123,16 @@ fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack) {
             picking = null
         }
     }
+}
+
+@Composable
+private fun LookPreview() = SettingGroup(note = "拖动试试，轻点是点击。") {
+    val settings = AppSettings.get(LocalContext.current)
+    CursorPreview(
+        settings.cursorAppearance,
+        if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
+        settings.cursorLabel,
+    )
 }
 
 @Composable
