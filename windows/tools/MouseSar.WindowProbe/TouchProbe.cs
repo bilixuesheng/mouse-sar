@@ -317,7 +317,7 @@ internal static class TouchProbe
         return (new Point(info.X, info.Y), info.Flags);
     }
 
-    /// <summary>The real touch input and the real mouse; nothing else happens here.</summary>
+    /// <summary>The real touch input and the real mouse, as in the app; nothing else happens here.</summary>
     private sealed class Desktop(TouchInjector touch) : IDesktopPort
     {
         public void InjectTouch(IReadOnlyList<TouchPoint> points) => touch.Inject(points);
@@ -327,7 +327,7 @@ internal static class TouchProbe
         public (int Left, int Top, int Width, int Height) VirtualScreen() => SystemCursor.VirtualScreen();
         public CursorStyle GetSystemCursorStyle() => SystemCursor.CurrentStyle();
         public CursorStyle InferCursorStyle(int x, int y) => CursorStyle.Arrow;
-        public void MoveCursorBy(int dx, int dy) { }
+        public void MoveCursorBy(int dx, int dy) => mouse_event(1 /* MOVE */, dx, dy, 0, 0);
         public void PressButton(MouseButton button) { }
         public void ReleaseButton(MouseButton button) { }
         public void TypeText(string text) { }
