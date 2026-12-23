@@ -47,7 +47,7 @@ fun SettingsPage(padding: PaddingValues, open: (SubPage) -> Unit, openFloating: 
             CurrentPcCard(onSend = { open(SubPage.Send) }, onPopup = { open(SubPage.Popup) }, openFloating)
             SettingGroup("控制电脑") {
                 PageRow("触控板与键盘", "灵敏度、滚动、双击拖动、振动", MouseSarIcons.Touchpad) { open(SubPage.Touchpad) }
-                PageRow("独立光标", "大小、颜色、发光、名字标签", MouseSarIcons.Cursor) { open(SubPage.Cursor) }
+                PageRow("独立光标", "大小、颜色、发光、设备名标签", MouseSarIcons.Cursor) { open(SubPage.Cursor) }
                 PageRow("投屏", "分辨率、码率、兼容方式", MouseSarIcons.Cast) { open(SubPage.Cast) }
                 PageRow("悬浮窗", "透明度、小球大小、位置", MouseSarIcons.Floating) { open(SubPage.Floating) }
             }
