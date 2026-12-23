@@ -112,6 +112,7 @@ public class ProtocolGoldenSampleTests
                 int.Parse(fields["height"]), int.Parse(fields["moves"]), int.Parse(fields["style"])),
             "Ping" => new Ping(int.Parse(fields["id"])),
             "Pong" => new Pong(int.Parse(fields["id"])),
+            "CursorLabel" => new CursorLabel(int.Parse(fields["size"]), Convert.ToInt32(fields["fill"], 16)),
             "ClipboardText" => new ClipboardText(fields["text"]),
             "RequestClipboard" => new RequestClipboard(),
             "SetClipboardSync" => new SetClipboardSync(bool.Parse(fields["on"])),

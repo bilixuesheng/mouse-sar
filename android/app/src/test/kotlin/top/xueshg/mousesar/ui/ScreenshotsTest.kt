@@ -46,6 +46,7 @@ import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.PopupComposePage
 import top.xueshg.mousesar.cast.CastScreen
 import top.xueshg.mousesar.cast.CastTargetList
+import top.xueshg.mousesar.cast.FoldedWindowBar
 import top.xueshg.mousesar.cast.WindowBar
 import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.core.protocol.DisplayInfo
@@ -318,10 +319,12 @@ class ScreenshotsTest {
     fun castWindowBar() = paparazzi.snapshot {
         Page(dark = true) {
             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                WindowBar("预算 2027.xlsx - Excel", WindowCondition.Normal, false, {}, {}, {})
-                WindowBar("预算 2027.xlsx - Excel", WindowCondition.Normal, true, {}, {}, {})
-                WindowBar("随便写写.txt - 记事本", WindowCondition.Minimized, false, {}, {}, {})
-                WindowBar("某个游戏", WindowCondition.IgnoresInput, false, {}, {}, {})
+                WindowBar("预算 2027.xlsx - Excel", WindowCondition.Normal, false, {}, {}, {}, {})
+                WindowBar("预算 2027.xlsx - Excel", WindowCondition.Normal, true, {}, {}, {}, {})
+                WindowBar("随便写写.txt - 记事本", WindowCondition.Minimized, false, {}, {}, {}, {})
+                WindowBar("某个游戏", WindowCondition.IgnoresInput, false, {}, {}, {}, {})
+                FoldedWindowBar(trouble = false) {}
+                FoldedWindowBar(trouble = true) {}
             }
         }
     }

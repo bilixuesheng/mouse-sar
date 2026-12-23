@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.core.protocol.CursorLabel
 import top.xueshg.mousesar.ui.CursorFigure
 import top.xueshg.mousesar.ui.CursorMotion
 import kotlin.math.exp
@@ -31,9 +32,11 @@ import kotlin.math.sin
  * clicks now and then; drag it to try it yourself, tap to click. Half light, half dark, like real desktops.
  */
 @Composable
-fun CursorPreview(look: CursorAppearance, label: String?, modifier: Modifier = Modifier) {
+fun CursorPreview(look: CursorAppearance, label: String?, labelLook: CursorLabel, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
-    val figure = remember(look, density) { with(density) { CursorFigure(26.dp.toPx() * look.sizePercent / 100f, 1.dp.toPx(), look) } }
+    val figure = remember(look, labelLook, density) {
+        with(density) { CursorFigure(26.dp.toPx() * look.sizePercent / 100f, 1.dp.toPx(), look, labelLook = labelLook) }
+    }
     val sim = remember { PreviewMotion() }
     val tick = remember { mutableFloatStateOf(0f) }
 

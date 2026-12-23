@@ -161,7 +161,7 @@ fun AppRoot(
         // What the bar's glass shows. The background belongs to it: a layer with gaps lets the page through a second time.
         // The video stays out of it (a TextureView recorded into another layer may not update); 投屏 is black there anyway.
         val behindBar = if (tab == AppTab.Cast) Modifier else Modifier.layerBackdrop(pageBehind)
-        Pages(subPage, Modifier.fillMaxSize().then(behindBar).background(MaterialTheme.colorScheme.surface)) { page ->
+        Pages(subPage, Modifier.fillMaxSize().then(behindBar).background(MaterialTheme.colorScheme.surface), under) { page ->
             when (page) {
                 null -> Tabs(
                     tab, sideways, full, onFull = { full = it },

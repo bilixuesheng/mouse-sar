@@ -666,6 +666,30 @@ public class CursorTests
     }
 
     [Fact]
+    public void The_label_goes_with_the_size_of_the_cursor_unless_the_phone_says_otherwise()
+    {
+        var a = Connect(PhoneA);
+
+        a.Receive(CursorAppearance.Default with { SizePercent = 180 }); // as an older phone does, too
+        Assert.Equal(1.8, Visual(a).LabelSize, 3);
+
+        a.Receive(new CursorLabel(70, 0xABCDEF));
+        a.Receive(CursorAppearance.Default with { SizePercent = 200 });
+        Assert.Equal((0.7, 0xABCDEF), (Visual(a).LabelSize, Visual(a).LabelRgb));
+    }
+
+    [Fact]
+    public void The_label_chosen_before_switching_mode_is_kept()
+    {
+        var a = Connect(PhoneA, independent: false);
+        a.Receive(new CursorLabel(300, 0x112233));
+
+        a.Receive(new SetCursorMode(CursorMode.Independent));
+
+        Assert.Equal((3, 0x112233), (Visual(a).LabelSize, Visual(a).LabelRgb));
+    }
+
+    [Fact]
     public void Appearance_sent_before_switching_mode_is_kept()
     {
         var a = Connect(PhoneA, independent: false);

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateOf
 import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.core.protocol.CursorLabel
 import top.xueshg.mousesar.core.protocol.CursorMode
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.SetCursorMode
@@ -78,6 +79,15 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** 光标大小 in percent of the normal size. */
     var cursorSizePercent by prefs.int("cursor_size", CursorAppearance.Default.sizePercent)
 
+    /** The name label's size in percent, of the cursor's own size or else ([cursorLabelFollows] off) of the normal one. */
+    var cursorLabelPercent by prefs.int("cursor_label_size", 100)
+    var cursorLabelFollows by prefs.boolean("cursor_label_follows", true)
+    var cursorLabelRgb by prefs.int("cursor_label_fill", CursorLabel.DEFAULT_FILL)
+
+    /** The name label's look, as the 电脑端 is told it. */
+    val cursorLabel: CursorLabel
+        get() = CursorLabel(if (cursorLabelFollows) cursorSizePercent * cursorLabelPercent / 100 else cursorLabelPercent, cursorLabelRgb)
+
     /** The 独立光标 look, as the 电脑端 is told it. */
     val cursorAppearance: CursorAppearance
         get() = CursorAppearance(cursorEdgeRgb, cursorGlowRgb, cursorGlowStrength, cursorShowLabel, cursorSizePercent)
@@ -85,6 +95,7 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     /** What to tell the 电脑端 about this phone's cursor, on every connection and after every change. */
     fun cursorMessages(): List<Message> = listOf(
         cursorAppearance,
+        cursorLabel,
         SetCursorMode(if (independentCursor) CursorMode.Independent else CursorMode.Takeover),
     )
 
@@ -106,6 +117,9 @@ class AppSettings private constructor(prefs: SharedPreferences) {
     var castBitrateKbps by prefs.int("cast_bitrate", 0)
 
     var castFps by prefs.int("cast_fps", 60)
+
+    /** 单独控制窗口: whether the bar over the picture is open; closed, a small button is left of it. */
+    var castWindowBar by prefs.boolean("cast_window_bar", true)
 
     /** What a finger on the picture did last: a CastInput's name. */
     var castInput by prefs.string("cast_input", "Touchpad")

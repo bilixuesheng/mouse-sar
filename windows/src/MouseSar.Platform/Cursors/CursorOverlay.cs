@@ -151,7 +151,7 @@ public sealed class CursorOverlay : IDisposable
             var (size, origin) = _painter.Measure(v, unit, scale);
             var animated = v.Style is CursorStyle.Wait or CursorStyle.AppStarting;
             var key = (v.Style, Math.Round(v.Scale, 3), Math.Round(v.BlurX), Math.Round(v.BlurY), Math.Round(v.Angle, 1),
-                v.EdgeRgb, v.GlowRgb, v.GlowStrength, v.Label, unit, scale);
+                v.EdgeRgb, v.GlowRgb, v.GlowStrength, v.Label, v.LabelSize, v.LabelRgb, unit, scale);
             var position = new POINT { X = (int)Math.Round(v.X) - origin, Y = (int)Math.Round(v.Y) - origin };
 
             if (size != _size || animated || !Equals(key, _drawnKey))

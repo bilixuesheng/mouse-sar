@@ -9,6 +9,9 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -275,5 +278,68 @@ class ControlsTest {
             assertTrue("it was seen on the way ($between times)", between > 3)
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a button that is on two pages is there all along on the one that opens`() {
+        // As 弹窗消息, which is on the card in 设置 and on the 互传 page that opens from there.
+        var page by mutableStateOf<SubPage?>(null)
+        lateinit var screen: View
+        compose.setContent {
+            screen = LocalView.current
+            Pages(page, Modifier.fillMaxSize().background(Color.White)) {
+                if (it == null) Column(Modifier.fillMaxSize().background(Color.White)) {
+                    Box(Modifier.sharedContainer("send").size(80.dp, 40.dp).background(Color.Gray))
+                    Box(Modifier.sharedContainer("popup").size(80.dp, 40.dp).background(Color.Gray))
+                } else Column(Modifier.sharedContainer("send", page = true).fillMaxSize().background(Color.White)) {
+                    Spacer(Modifier.height(400.dp))
+                    Box(Modifier.sharedContainer("popup").fillMaxWidth().height(80.dp).background(Color.Blue))
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        page = SubPage.Send
+        val blue = (1..40).map {
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle {
+                val picture = createBitmap(screen.width, screen.height).also { screen.draw(Canvas(it)) }
+                (0 until screen.height step 4).count { y -> Color(picture.getPixel(screen.width / 2, y)) == Color.Blue }
+            }
+        }
+        // The page is solid after its first frames.
+        assertTrue("blue on the way: $blue", blue.drop(8).all { it >= 5 })
+    }
+
+    @Test
+    fun `a page opened from another grows out of its button there and goes back into it`() {
+        var page by mutableStateOf<SubPage?>(SubPage.Send)
+        var under by mutableStateOf<SubPage?>(null)
+        compose.setContent {
+            Pages(page, Modifier.fillMaxSize(), under) {
+                if (it == SubPage.Popup) Box(Modifier.sharedContainer("popup", page = true).testTag("page").fillMaxSize())
+                else Column(Modifier.fillMaxSize()) {
+                    Spacer(Modifier.height(400.dp))
+                    Box(Modifier.sharedContainer("popup").fillMaxWidth().height(80.dp))
+                }
+            }
+        }
+        val full = with(compose.density) { 800.dp.toPx() }
+        fun heights() = (1..12).map {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodesWithTag("page").fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.height ?: 0f
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        under = SubPage.Send
+        page = SubPage.Popup
+        val opening = heights()
+        assertTrue("growing: $opening", opening.any { it > 0 && it < full - 10 })
+        compose.mainClock.advanceTimeBy(2_000)
+        page = under
+        under = null
+        val closing = heights()
+        assertTrue("shrinking: $closing", closing.any { it > 0 && it < full - 10 })
     }
 }

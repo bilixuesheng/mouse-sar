@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -64,14 +65,19 @@ private fun AnimatedContentTransitionScope<SubPage?>.pageTransition(): ContentTr
     else fadeIn(tween(ENTER, easing = EmphasizedDecelerate)) + enter togetherWith exit
 }
 
-/** The tabs (null) or the [SubPage] over them, moving from one to the other. Each keeps its place while another shows. */
+/**
+ * The tabs (null) or the [SubPage] over them, moving from one to the other. Each keeps its place while another shows.
+ * [under]: the page that [page] was opened from, null for the tabs.
+ */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Pages(page: SubPage?, modifier: Modifier = Modifier, content: @Composable (SubPage?) -> Unit) {
+fun Pages(page: SubPage?, modifier: Modifier = Modifier, under: SubPage? = null, content: @Composable (SubPage?) -> Unit) {
     val places = rememberSaveableStateHolder()
     SharedTransitionLayout(modifier) {
         AnimatedContent(page, Modifier.fillMaxSize(), transitionSpec = { pageTransition().apply { targetContentZIndex = targetState.depth } }, label = "page") { shown ->
-            CompositionLocalProvider(LocalSharedTransition provides this@SharedTransitionLayout, LocalPageVisibility provides this) {
+            // Remembered: going back forgets it at once, while the page still has to find its way into its button.
+            val place = remember { PagePlace(shown, openedFrom = under) }
+            CompositionLocalProvider(LocalSharedTransition provides this@SharedTransitionLayout, LocalPageVisibility provides this, LocalPagePlace provides place) {
                 places.SaveableStateProvider(shown?.name ?: "tabs") { content(shown) }
             }
         }
@@ -90,20 +96,30 @@ fun AnimatedContentTransitionScope<AppTab>.tabTransition(vertical: Boolean): Con
 val LocalSharedTransition = compositionLocalOf<SharedTransitionScope?> { null }
 val LocalPageVisibility = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
+/** Which page this is, and which one it was opened from (null: the tabs). */
+private data class PagePlace(val page: SubPage?, val openedFrom: SubPage?)
+
+private val LocalPagePlace = compositionLocalOf { PagePlace(null, null) }
+
 /**
  * Marks both ends of a container transform with the same [key]: the button and the [page] it opens turn into each other.
  * The page lies over the button, solid from soon after it starts to grow until it is almost back to the button's size, so
  * what is under it does not show through. Does nothing where there is no page transition around it (the 悬浮窗,
  * screenshot tests).
+ *
+ * Several pages may have a button for the same page. Only the one it was opened from belongs to it: two such buttons must
+ * not turn into each other when the one page opens the other, they would move below it and come out only at the end.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedContainer(key: String, page: Boolean = false): Modifier {
     val transition = LocalSharedTransition.current ?: return this
     val visibility = LocalPageVisibility.current ?: return this
+    val place = LocalPagePlace.current
+    val pair = key to if (page) place.openedFrom else place.page
     return with(transition) {
         sharedBounds(
-            rememberSharedContentState(key),
+            rememberSharedContentState(pair),
             animatedVisibilityScope = visibility,
             enter = if (page) fadeIn(tween(SOLID)) else EnterTransition.None,
             exit = if (page) fadeOut(tween(100, delayMillis = EXIT - 20)) else fadeOut(tween(SOLID, delayMillis = SOLID)),
