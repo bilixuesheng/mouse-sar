@@ -140,6 +140,9 @@ def run(devpc_log):
     pin = until("电脑端的 PIN", lambda: re.search(r"PIN (\d{6})", log()), 20)[1]
     adb("install", "-r", "-g", APK)
     shell(f"pm clear {APP}")
+    # What the system would ask, over the picture: whether the app may notify, and that one can leave full screen again.
+    shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
+    shell("settings put secure immersive_mode_confirmations confirmed")
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 0; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     start()
     # The address, the port and the PIN.
