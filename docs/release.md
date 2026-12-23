@@ -9,7 +9,7 @@
 | `MouseSar-<版本>-android.apk` | 安卓 APK，用固定签名密钥签名 |
 | `SHA256SUMS.txt` | 以上文件的 SHA256，`sha256sum` 格式（`<64 位小写十六进制>  <文件名>`，每行一个），应用内更新用它校验 |
 
-先把根目录 `VERSION` 改成要发布的版本并合并，再推同名的 tag。版本号来自 tag：`v<主>.<次>.<修订>`，次版本号和修订号必须小于 100。安卓 versionCode = 主×10000 + 次×100 + 修订，保证新版本能覆盖安装旧版本。
+先把根目录 `VERSION` 改成要发布的版本并合并，再推同名的 tag；或者在 GitHub 网页上打开 Actions → Release → Run workflow，分支选 `main`，版本取自 `VERSION`，tag 会随发布一起建好。不要用网页上的“新建 Release”，它会和这个流程重名。版本号来自 tag：`v<主>.<次>.<修订>`，次版本号和修订号必须小于 100。安卓 versionCode = 主×10000 + 次×100 + 修订，保证新版本能覆盖安装旧版本。
 
 ## 需要在 GitHub Secrets 里设置（Settings → Secrets and variables → Actions）
 
