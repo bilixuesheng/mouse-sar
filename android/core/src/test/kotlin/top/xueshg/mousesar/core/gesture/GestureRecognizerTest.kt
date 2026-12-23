@@ -1,6 +1,7 @@
 package top.xueshg.mousesar.core.gesture
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import top.xueshg.mousesar.core.protocol.ButtonDown
 import top.xueshg.mousesar.core.protocol.ButtonUp
@@ -409,6 +410,17 @@ class GestureRecognizerTest {
 
         assertEquals(listOf(RelativeMove(10, 0), RelativeMove(10, 0)), slow.flatMap(GestureRecognizer(acceleration = 1f)::onTouch))
         assertEquals(listOf(RelativeMove(80, 0)), fast.flatMap(GestureRecognizer(acceleration = 1f)::onTouch))
+    }
+
+    @Test
+    fun `how often the touchscreen looks makes no difference to how far a stroke goes`() {
+        // 240 px in 160 ms, told every 16, 8, 4 or 2 ms.
+        val distances = listOf(16, 8, 4, 2).map { step ->
+            val stroke = listOf(down(0f, 0f, 0)) + (step..160 step step).map { move(it * 1.5f, 0f, it.toLong()) } + up(240f, 0f, 400)
+            stroke.flatMap(GestureRecognizer(acceleration = 1f)::onTouch).filterIsInstance<RelativeMove>().sumOf { it.dx }
+        }
+
+        distances.forEach { assertTrue(it in distances[0] - 12..distances[0] + 12, "$distances") }
     }
 
     @Test

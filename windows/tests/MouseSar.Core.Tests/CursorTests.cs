@@ -243,6 +243,51 @@ public class CursorTests
     }
 
     [Fact]
+    public void The_drawn_cursor_stays_close_behind_a_steady_finger_and_moves_evenly()
+    {
+        var a = Connect(PhoneA);
+        var random = new Random(4);
+        // 2 px/ms, sampled every 4 ms; Wi-Fi takes a little longer for some than for others.
+        var arrivals = new List<double>();
+        for (var i = 0; i < 100; i++) arrivals.Add(Math.Max(arrivals.LastOrDefault(), i * 4 + random.NextDouble() * 5));
+        var begin = _now;
+        var (next, steps) = (0, new List<double>());
+        var (before, behind) = (Visual(a).X, 0.0);
+        for (var ms = 1.0; ms < 380; ms += 1000 / 144.0) // a fast display, which shows every unevenness
+        {
+            for (; next < arrivals.Count && arrivals[next] <= ms; next++)
+            {
+                _now = begin + TimeSpan.FromMilliseconds(arrivals[next]);
+                a.Receive(new RelativeMove(8, 0));
+            }
+            _now = begin + TimeSpan.FromMilliseconds(ms);
+            var x = Visual(a).X;
+            if (ms > 100)
+            {
+                steps.Add(x - before);
+                behind = Math.Max(behind, (100 + ms * 2 - x) / 2); // in ms of the finger's travel
+            }
+            before = x;
+        }
+
+        Assert.InRange(behind, 0, 17); // without bridging the gaps between moves 18, and up to 14 % off the pace
+        Assert.All(steps, step => Assert.InRange(step, 2000 / 144.0 * 0.9, 2000 / 144.0 * 1.1));
+    }
+
+    [Fact]
+    public void The_cursor_does_not_run_on_when_the_finger_stops_dead()
+    {
+        var a = Connect(PhoneA);
+        Visual(a);
+        for (var i = 0; i < 25; i++) { Wait(4); a.Receive(new RelativeMove(6, 0)); if (i % 4 == 3) Visual(a); }
+
+        var drawn = Enumerable.Range(0, 12).Select(_ => { Wait(16); return Visual(a).X; }).ToList();
+
+        Assert.All(drawn, x => Assert.InRange(x, 0, 250 + 6));
+        Assert.Equal(250, drawn[^1]);
+    }
+
+    [Fact]
     public void A_click_lands_on_the_real_position_even_while_the_drawn_cursor_is_catching_up()
     {
         var a = Connect(PhoneA);

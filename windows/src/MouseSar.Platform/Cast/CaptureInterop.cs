@@ -58,6 +58,25 @@ internal static class CaptureInterop
     }
 
     /// <summary>
+    /// Newer Windows 11 (24H2) gives a capture 60 pictures a second at most unless told otherwise, and picks them by the
+    /// clock: from a display of any other rate they then come unevenly.
+    /// </summary>
+    public static void TakeEveryPicture(GraphicsCaptureSession session)
+    {
+        var unknown = Marshal.GetObjectForIUnknown(((IWinRTObject)session).NativeObject.ThisPtr);
+        try
+        {
+            // 1 ms, in 100 ns: less than that counts as not set at all.
+            if (unknown is IGraphicsCaptureSession5 newer) newer.SetMinUpdateInterval(10_000);
+        }
+        catch (Exception e) when (e is COMException or InvalidCastException or ArgumentException) { /* then at most 60 */ }
+        finally
+        {
+            Marshal.ReleaseComObject(unknown);
+        }
+    }
+
+    /// <summary>
     /// The ID3D11Texture2D of a captured frame (an AddRef'd pointer). Without a .NET object for its surface: that would keep
     /// the whole picture until .NET collects it, and does not say that it is large.
     /// </summary>
@@ -105,6 +124,19 @@ internal static class CaptureInterop
         void SetIsBorderRequired(byte value);
     }
 
+    /// <summary>Windows.Graphics.Capture.IGraphicsCaptureSession5 (Windows 11 24H2). A TimeSpan is a count of 100 ns.</summary>
+    [ComImport]
+    [Guid("67C0EA62-1F85-5061-925A-239BE0AC09CB")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IGraphicsCaptureSession5
+    {
+        void GetIids(out uint count, out nint iids);
+        void GetRuntimeClassName(out nint name);
+        void GetTrustLevel(out int level);
+        void GetMinUpdateInterval(out long value);
+        void SetMinUpdateInterval(long value);
+    }
+
     [DllImport("d3d11.dll")]
     private static extern int CreateDirect3D11DeviceFromDXGIDevice(nint dxgiDevice, out nint graphicsDevice);
 }
@@ -129,6 +161,7 @@ internal static class CodecApi
     public static readonly Guid LowLatencyMode = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
     public static readonly Guid RateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     public static readonly Guid MeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    public static readonly Guid BufferSize = new("0db96574-b6a4-4c8b-8106-3773de0310cd");
     public static readonly Guid GopSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
     public static readonly Guid BPictureCount = new("8d390aac-dc5c-4200-b57f-814d04babab2");
     public static readonly Guid ForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");

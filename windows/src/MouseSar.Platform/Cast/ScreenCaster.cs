@@ -37,6 +37,12 @@ public sealed class ScreenCaster : ICaster
     /// </summary>
     private const int QuickRepeats = 2;
 
+    /// <summary>
+    /// How many more come at once while each still makes the picture clearer: no single one may take long to arrive, so
+    /// when the whole screen changes the first is coarse (see <see cref="H264Encoder"/>).
+    /// </summary>
+    private const int SharpeningRepeats = 30;
+
     /// <summary>How often to look whether the 手机端 has caught up.</summary>
     private static readonly TimeSpan CatchUpCheck = TimeSpan.FromMilliseconds(2);
 
@@ -57,7 +63,7 @@ public sealed class ScreenCaster : ICaster
     private readonly H264Encoder _encoder;
     private readonly int _width;
     private readonly int _height;
-    private readonly TimeSpan _minGap;
+    private readonly FramePace _pace;
     private readonly TimeSpan _quickRepeat;
     private readonly ID3D11Texture2D[] _ring = new ID3D11Texture2D[RingSize];
     private readonly ID3D11VideoProcessorOutputView?[] _ringViews = new ID3D11VideoProcessorOutputView?[RingSize];
@@ -78,8 +84,16 @@ public sealed class ScreenCaster : ICaster
     private int _nextSlot;
     private int? _pending;
     private int? _lastSent;
-    private TimeSpan _lastSentAt, _lastNewAt;
+    private TimeSpan _pendingShown;
+    private TimeSpan? _lastShown;
+    private TimeSpan _lastSentAt;
     private int _repeats;
+
+    /// <summary>The last picture still had much to add, more than <see cref="_much"/> bytes.</summary>
+    private bool _sharpening;
+
+    /// <summary>Half of what a picture may take when every one takes the same.</summary>
+    private volatile int _much;
     private byte[]? _cpuFrame;
     private bool _conversionChecked;
 
@@ -110,9 +124,8 @@ public sealed class ScreenCaster : ICaster
         _expectedSize = (spec.Target.Width, spec.Target.Height);
         _width = spec.Width;
         _height = spec.Height;
-        // A display faster than this must not eat the bitrate; some slack, so one at exactly this rate loses nothing.
-        _minGap = TimeSpan.FromSeconds(0.8 / spec.Fps);
-        _quickRepeat = TimeSpan.FromSeconds(1.2 / spec.Fps); // later than the next change would come
+        _pace = new FramePace(Displays.RefreshRate(monitor), spec.Fps);
+        _quickRepeat = TimeSpan.FromSeconds(1.2 / Math.Min(_pace.Rate, spec.Fps)); // later than the next change would come
         var (adapter, vendor, card) = PickAdapter(monitor, spec.Compatible);
         using (adapter)
         {
@@ -144,8 +157,9 @@ public sealed class ScreenCaster : ICaster
         }
         if (_videoDevice is null) for (var i = 0; i < RingSize; i++) _cpuRing[i] = new byte[_width * _height * 3 / 2];
 
-        _encoder = new H264Encoder(_device, vendor, _width, _height, spec.Fps, spec.BitrateKbps, allowHardware: _videoDevice is not null);
-        Description = $"{(_encoder.IsHardware ? "硬件编码" : "软件编码")}，{(_videoDevice is null ? "CPU" : "GPU")} 转换，{card}";
+        _encoder = new H264Encoder(_device, vendor, _width, _height, _pace.Rate, spec.BitrateKbps, allowHardware: _videoDevice is not null);
+        _much = MuchAt(spec.BitrateKbps);
+        Description = $"{(_encoder.IsHardware ? "硬件编码" : "软件编码")}，{(_videoDevice is null ? "CPU" : "GPU")} 转换，{card}，最多 {_pace.Rate} fps";
 
         using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
         {
@@ -162,6 +176,7 @@ public sealed class ScreenCaster : ICaster
         _session = _framePool.CreateCaptureSession(_item);
         _session.IsCursorCaptureEnabled = window == 0; // a controlled window has a cursor of its own
         CaptureInterop.HideBorder(_session);
+        CaptureInterop.TakeEveryPicture(_session);
     }
 
     public string Description { get; }
@@ -172,7 +187,18 @@ public sealed class ScreenCaster : ICaster
         _timing = PreciseTiming.Hold();
         _encoderThread = new Thread(() =>
         {
-            try { _encoder.Run(NextFrame, (data, key, time) => output(data, key, time / 10), _stop.Token); }
+            try
+            {
+                _encoder.Run(NextFrame, (data, key, time) =>
+                {
+                    output(data, key, time / 10);
+                    lock (_frameLock)
+                    {
+                        _sharpening = data.Length > _much;
+                        if (_sharpening) System.Threading.Monitor.PulseAll(_frameLock);
+                    }
+                }, _stop.Token);
+            }
             catch (Exception e) when (!_stop.IsCancellationRequested) { Failed?.Invoke(e); }
             catch (Exception) { /* stopping */ }
         })
@@ -196,7 +222,13 @@ public sealed class ScreenCaster : ICaster
 
     public event Action<int, int>? Resized;
 
-    public void SetBitrate(int kbps) => _encoder.SetBitrate(kbps);
+    public void SetBitrate(int kbps)
+    {
+        _much = MuchAt(kbps);
+        _encoder.SetBitrate(kbps);
+    }
+
+    private int MuchAt(int kbps) => kbps * 1000 / 8 / _pace.Rate / 2;
 
     public void RequestKeyframe() => _encoder.RequestKeyframe();
 
@@ -230,9 +262,13 @@ public sealed class ScreenCaster : ICaster
             pool.Recreate(_winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, frame.ContentSize);
         }
         using var texture = new ID3D11Texture2D(CaptureInterop.Texture(frame));
+        // When it appeared on the screen, not when Windows got round to telling: pictures are chosen by that.
+        var late = Stopwatch.GetElapsedTime(0) - frame.SystemRelativeTime;
+        var shown = _clock.Elapsed - (late > TimeSpan.Zero && late < TimeSpan.FromMilliseconds(100) ? late : TimeSpan.Zero);
         lock (_frameLock)
         {
             if (_stop.IsCancellationRequested) return;
+            _pendingShown = shown;
             if (_extras is null)
             {
                 Convert(texture, size);
@@ -303,7 +339,11 @@ public sealed class ScreenCaster : ICaster
                 lock (_frameLock)
                 {
                     if (_stop.IsCancellationRequested) return;
-                    if (changed && _clean is not null) Convert(_clean, _contentOfClean);
+                    if (changed && _clean is not null)
+                    {
+                        _pendingShown = _clock.Elapsed;
+                        Convert(_clean, _contentOfClean);
+                    }
                     if (_otherSize is { } other && _clock.Elapsed - other.Since > SettleTime && !WindowNative.IsIconic(_window))
                     {
                         resized = (other.Width, other.Height);
@@ -318,7 +358,7 @@ public sealed class ScreenCaster : ICaster
                 Failed?.Invoke(e);
             }
             catch (Exception) { /* stopping */ }
-            _stop.Token.WaitHandle.WaitOne(_minGap);
+            _stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(0.85 / _pace.Rate));
         }
     }
 
@@ -608,7 +648,8 @@ public sealed class ScreenCaster : ICaster
             {
                 if (_stop.IsCancellationRequested) return null;
                 // Something new never has to wait because of a repeat.
-                var due = _pending is not null ? _lastNewAt + _minGap : _lastSentAt + (_repeats < QuickRepeats ? _quickRepeat : RepeatAfter);
+                var due = _pending is not null ? _pace.Due(_lastShown, _pendingShown)
+                    : _lastSentAt + (_repeats < (_sharpening ? SharpeningRepeats : QuickRepeats) ? _quickRepeat : RepeatAfter);
                 var wait = _lastSent is not null ? due - _clock.Elapsed : _pending is not null ? TimeSpan.Zero : RepeatAfter;
                 if (wait <= TimeSpan.Zero)
                 {
@@ -620,7 +661,7 @@ public sealed class ScreenCaster : ICaster
             var slot = _pending ?? _lastSent!.Value;
             _lastSentAt = _clock.Elapsed;
             if (_pending is null) _repeats++;
-            else (_repeats, _lastNewAt) = (0, _lastSentAt);
+            else (_repeats, _lastShown) = (0, _pace.CountsAs(_lastShown, _pendingShown));
             _pending = null;
             _lastSent = slot;
             if (_videoDevice is not null) return new EncoderInput(_ring[slot], null, _lastSentAt.Ticks);

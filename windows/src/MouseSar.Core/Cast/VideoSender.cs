@@ -48,7 +48,7 @@ public sealed class VideoSender : IDisposable
         _settings = settings;
         _compatible = compatible;
         _patience = patience ?? TimeSpan.FromSeconds(3);
-        _writer = new Thread(WriteLoop) { IsBackground = true, Name = "Mouse SAR video writer" };
+        _writer = new Thread(WriteLoop) { IsBackground = true, Name = "Mouse SAR video writer", Priority = ThreadPriority.AboveNormal };
         _watchdog = new Timer(_ => CheckForPicture());
     }
 

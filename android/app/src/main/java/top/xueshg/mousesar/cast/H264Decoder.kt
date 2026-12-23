@@ -14,6 +14,9 @@ import top.xueshg.mousesar.core.cast.H264
 import top.xueshg.mousesar.core.cast.VideoFormat
 import top.xueshg.mousesar.core.cast.VideoFrame
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
 
 /**
  * MediaCodec H.264 decoding in asynchronous mode on its own thread. Configured from the first keyframe after each
@@ -21,9 +24,16 @@ import java.nio.ByteBuffer
  * over from the next keyframe, which it asks for with [needKeyframe], in a simpler [Way].
  *
  * [taken] is called once for every frame, in order: when it goes to the decoder, or is let go. The 电脑端 goes by that,
- * so a phone that decodes slower than pictures come gets fewer of them instead of ever older ones.
+ * so a phone that decodes slower than pictures come gets fewer of them instead of ever older ones. About [fps] of them
+ * come in a second. [shown] is called for every one that goes to the screen.
  */
-internal class H264Decoder(private val surface: Surface, private val needKeyframe: () -> Unit, private val taken: () -> Unit) {
+internal class H264Decoder(
+    private val surface: Surface,
+    private val fps: Int,
+    private val needKeyframe: () -> Unit,
+    private val taken: () -> Unit,
+    private val shown: () -> Unit,
+) {
     /** How to decode, from the quickest to the one that is the same on every phone. */
     private enum class Way {
         /** The decoder meant for low latency, if there is one, with whatever makes this maker's decoders quick. */
@@ -36,6 +46,7 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
 
     private val thread = HandlerThread("Mouse SAR decoder", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
+    private val released = CountDownLatch(1)
     private var codec: MediaCodec? = null
     private var format: VideoFormat? = null
     private var way = Way.Tuned
@@ -85,9 +96,17 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
     /** The next stream is on its way: the clock of [workingSince] starts again with it. */
     fun expectNew() = handler.post { fed = 0; workingSince = 0 }
 
-    fun release() = handler.post {
-        stopCodec()
-        thread.quitSafely()
+    fun release() {
+        handler.post {
+            stopCodec()
+            released.countDown()
+            thread.quitSafely()
+        }
+    }
+
+    /** Until [release] is done and the surface no longer used, or it has taken [millis]. */
+    fun awaitRelease(millis: Long) {
+        released.await(millis, TimeUnit.MILLISECONDS)
     }
 
     private fun restart() {
@@ -110,7 +129,8 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
             codec = create(size).apply {
                 if (way == Way.Tuned) {
                     // Otherwise some run at the lowest speed that is just enough, and take that much longer per picture.
-                    mediaFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, OPERATING_RATE)
+                    // Ready for twice as many as come, each takes half as long.
+                    mediaFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, max(MIN_OPERATING_RATE, 2 * fps))
                     lowLatencyKeys(name).forEach { (key, value) -> mediaFormat.setInteger(key, value) }
                 }
                 setCallback(callback, handler)
@@ -148,7 +168,9 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             if (codec !== this@H264Decoder.codec) return
-            runCatching { codec.releaseOutputBuffer(index, true) }
+            // "To be shown now": when two are ready for the same refresh of the screen, the older one is left out. Without
+            // a time both would be shown, one after the other, and everything after them one refresh later than it could.
+            runCatching { codec.releaseOutputBuffer(index, System.nanoTime()) }.onSuccess { shown() }
         }
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
@@ -194,8 +216,7 @@ internal class H264Decoder(private val surface: Surface, private val needKeyfram
     internal companion object {
         private const val MAX_PENDING = 30
 
-        /** Pictures a second the decoder is to be ready for: twice what comes, so each takes half as long. */
-        private const val OPERATING_RATE = 120
+        private const val MIN_OPERATING_RATE = 120
 
         /** A decoder may hold a few pictures back before the first one comes out. */
         private const val ENOUGH_FRAMES = 6

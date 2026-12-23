@@ -22,7 +22,7 @@ class H264DecoderTest {
     @Test
     fun `every picture is reported once, whatever becomes of it`() {
         val taken = AtomicInteger()
-        val decoder = H264Decoder(Surface(SurfaceTexture(0)), needKeyframe = {}, taken = { taken.incrementAndGet() })
+        val decoder = H264Decoder(Surface(SurfaceTexture(0)), 60, needKeyframe = {}, taken = { taken.incrementAndGet() }, shown = {})
 
         decoder.submit(VideoFrame(false, 0, delta)) // nothing to decode it with yet
         decoder.reset(VideoFormat(640, 360))

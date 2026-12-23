@@ -1,10 +1,10 @@
 package top.xueshg.mousesar.cast
 
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.SystemClock
-import android.view.Surface as VideoSurface
-import android.view.TextureView
+import android.view.Display
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -63,11 +63,14 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,8 +80,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.abs
 import kotlin.math.exp
@@ -116,6 +122,7 @@ import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.settings.CAST_BITRATES
 import top.xueshg.mousesar.settings.CAST_HEIGHTS
 import top.xueshg.mousesar.settings.CAST_RATES
+import top.xueshg.mousesar.settings.CAST_RATES_HINT
 import top.xueshg.mousesar.ui.ChoiceButtons
 import top.xueshg.mousesar.ui.EmphasizedDecelerate
 import top.xueshg.mousesar.ui.MouseSarIcons
@@ -175,6 +182,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
 
     fun startCast(list: List<DisplayInfo> = displays) {
         player.compatible = settings.castCompatible
+        player.fps = settings.castFps
         window?.let {
             refused = null
             ConnectionManager.send(listOf(StartWindowCast(it.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
@@ -313,10 +321,16 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { page = it }) {
+        // A surface of its own, which the decoder's pictures go to the screen from directly. In a TextureView each would
+        // first wait to be drawn with the rest of the page, one or two of the screen's pictures later.
         AndroidView(
-            factory = { ctx -> TextureView(ctx).apply { surfaceTextureListener = player.surfaceListener } },
-            update = { view -> view.setTransform(pictureMatrix(shown(), room, page?.size, videoSize)) },
-            modifier = Modifier.fillMaxSize(),
+            factory = { ctx -> SurfaceView(ctx).apply { holder.addCallback(player.surfaceListener(this)) } },
+            update = { view -> videoSize?.let { view.holder.setFixedSize(it.width, it.height) } },
+            modifier = Modifier.fillMaxSize().layout { view, page ->
+                val place = pictureBounds(shown(), room, player.videoSize) ?: IntRect(0, 0, page.maxWidth, page.maxHeight)
+                val placeable = view.measure(Constraints.fixed(place.width, place.height))
+                layout(page.maxWidth, page.maxHeight) { placeable.place(place.topLeft) }
+            },
         )
 
         val picture = @Composable { modifier: Modifier ->
@@ -472,14 +486,11 @@ private fun KeyboardPanel(sideways: Boolean, onClose: () -> Unit, modifier: Modi
     }
 }
 
-/** Places the video, which fills the TextureView on its own, in the [room] there is for it. */
-private fun pictureMatrix(transform: PictureTransform, room: Rect, view: IntSize?, video: IntSize?): Matrix {
-    val matrix = Matrix()
-    if (video == null || view == null || view.width == 0 || view.height == 0 || room.isEmpty) return matrix
-    val rect = transform.pictureRect(room.width, room.height, video.width.toFloat(), video.height.toFloat())
-    matrix.setScale(rect[2] / view.width, rect[3] / view.height)
-    matrix.postTranslate(room.left + rect[0], room.top + rect[1])
-    return matrix
+/** Where on the page the picture is, in the [room] there is for it; null while that is not known. */
+private fun pictureBounds(transform: PictureTransform, room: Rect, video: IntSize?): IntRect? {
+    if (video == null || room.isEmpty) return null
+    val (left, top, width, height) = transform.pictureRect(room.width, room.height, video.width.toFloat(), video.height.toFloat())
+    return Rect(Offset(room.left + left, room.top + top), Size(width, height)).roundToIntRect()
 }
 
 /**
@@ -489,32 +500,33 @@ private fun pictureMatrix(transform: PictureTransform, room: Rect, view: IntSize
 private class CastPlayer(private val scope: CoroutineScope) {
     var target: Triple<String, Int, String>? = null
     var compatible = false
+    var fps = 60
     var videoSize by mutableStateOf<IntSize?>(null)
         private set
     var state by mutableStateOf<VideoState>(VideoState.Connecting)
         private set
-    private var surface: VideoSurface? = null
+    private var surface: android.view.Surface? = null
     private var stream: VideoStream? = null
     private var wanted = false
 
-    val surfaceListener = object : TextureView.SurfaceTextureListener {
-        override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-            surface = VideoSurface(texture)
+    fun surfaceListener(view: SurfaceView) = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            surface = holder.surface
+            // Or the screen may slow down to as many pictures as there are of the video, and each waits longer for its turn.
+            if (Build.VERSION.SDK_INT >= 30) view.display?.let {
+                holder.surface.setFrameRate(it.fastestRefresh(), android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
             update()
         }
 
-        override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-            stopStream()
-            surface?.release()
+        /** Also when the app is left: coming back starts the video anew. */
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            stream?.closeNow()
+            stream = null
             surface = null
-            return true
         }
 
-        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-
-        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-            stream?.onPictureShown()
-        }
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
     }
 
     /** The 电脑端 confirmed the cast: connect, unless a connection is already showing it. */
@@ -535,6 +547,7 @@ private class CastPlayer(private val scope: CoroutineScope) {
         lateinit var mine: VideoStream
         mine = VideoStream(
             surface,
+            fps,
             compatible,
             onFormat = { w, h -> onMain(mine) { videoSize = IntSize(w, h) } },
             onState = { new ->
@@ -570,13 +583,15 @@ private fun FastestRefresh() {
     val view = LocalView.current
     DisposableEffect(window) {
         fun prefer(rate: Float) { window.attributes = window.attributes.apply { preferredRefreshRate = rate } }
-        view.display?.let { display ->
-            val mode = display.mode
-            val sameSize = display.supportedModes.filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
-            prefer(sameSize.maxOfOrNull { it.refreshRate } ?: 0f)
-        }
+        view.display?.let { prefer(it.fastestRefresh()) }
         onDispose { prefer(0f) }
     }
+}
+
+/** The most often this screen can refresh at the size it has now. */
+private fun Display.fastestRefresh(): Float {
+    val now = mode
+    return supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxOfOrNull { it.refreshRate } ?: 0f
 }
 
 /** What to say while there is no picture; null once there is one. */
@@ -602,6 +617,7 @@ private fun CastSettingsDialog(settings: AppSettings, onDismiss: () -> Unit, onA
                 ChoiceButtons(CAST_HEIGHTS, height) { height = it }
                 Text("帧率", style = MaterialTheme.typography.titleSmall)
                 ChoiceButtons(CAST_RATES, fps) { fps = it }
+                Text("$CAST_RATES_HINT。", style = MaterialTheme.typography.bodySmall)
                 Text("码率", style = MaterialTheme.typography.titleSmall)
                 ChoiceButtons(CAST_BITRATES, bitrate) { bitrate = it }
                 Text("自动：网络变差时降低码率和分辨率，画面不断流。", style = MaterialTheme.typography.bodySmall)

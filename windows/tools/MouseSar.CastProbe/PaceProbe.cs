@@ -73,7 +73,7 @@ internal static class PaceProbe
     }
 
     /// <summary>A connection that takes everything at once and notes when.</summary>
-    private sealed class Network(Stopwatch clock) : MemoryStream
+    internal sealed class Network(Stopwatch clock) : MemoryStream
     {
         private readonly List<(TimeSpan At, byte[] Packet)> _packets = [];
 

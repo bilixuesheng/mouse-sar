@@ -36,12 +36,13 @@ sealed interface VideoState {
  * The 投屏 video connection: a second TLS connection to the 电脑端, separate from the control one so video never
  * delays input. Decodes the H.264 stream straight onto a surface.
  *
- * Decoders and graphics drivers can swallow pictures without any error, so it watches whether one really reaches the
- * screen ([onPictureShown]). If not, it tries the phone's decoder in simpler ways, then asks the 电脑端 for the compatible
+ * Decoders can swallow pictures without any error, so it watches whether one comes out and goes to the screen
+ * ([onPictureShown]). If not, it tries the phone's decoder in simpler ways, then asks the 电脑端 for the compatible
  * way (no graphics driver there), before giving up with a reason.
  */
 class VideoStream(
     surface: Surface,
+    fps: Int,
     private val compatible: Boolean,
     private val onFormat: (width: Int, height: Int) -> Unit,
     private val onState: (VideoState) -> Unit,
@@ -52,7 +53,7 @@ class VideoStream(
     @Volatile private var closed = false
     /** What the 电脑端 is told goes out here: never on the threads that decode or draw. */
     private val talk = Executors.newSingleThreadExecutor()
-    private val decoder = H264Decoder(surface, needKeyframe = { tell(WANT_KEYFRAME) }, taken = { tell(PICTURE_TAKEN) })
+    private val decoder = H264Decoder(surface, fps, needKeyframe = { tell(WANT_KEYFRAME) }, taken = { tell(PICTURE_TAKEN) }, shown = ::onPictureShown)
 
     fun start(scope: CoroutineScope, host: String, port: Int, fingerprint: String) {
         onState(VideoState.Connecting)
@@ -94,8 +95,7 @@ class VideoStream(
         }
     }
 
-    /** The surface has a new picture on it. */
-    fun onPictureShown() {
+    private fun onPictureShown() {
         if (shown) return
         shown = true
         onState(VideoState.Playing)
@@ -142,8 +142,18 @@ class VideoStream(
         Thread { runCatching { open.close() } }.start()
     }
 
+    /** [close], for when the surface is about to be gone: it is no longer drawn on after this. */
+    fun closeNow() {
+        close()
+        decoder.release()
+        decoder.awaitRelease(SURFACE_MILLIS)
+    }
+
     private companion object {
         const val TICK_MILLIS = 250L
+
+        /** Decoders stop within a few milliseconds; one that hangs must not freeze the app. */
+        const val SURFACE_MILLIS = 500L
         const val WANT_KEYFRAME = 1
         const val WANT_COMPATIBLE = 2
 

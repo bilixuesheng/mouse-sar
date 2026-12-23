@@ -63,7 +63,24 @@ class GestureRecognizer(
     private val acceleration: Float = 0f,
     private val onFeel: () -> Unit = {},
 ) {
-    private class Finger(val downX: Float, val downY: Float, var x: Float, var y: Float, var time: Long)
+    private class Finger(val downX: Float, val downY: Float, var x: Float, var y: Float, var time: Long) {
+        /** In pixels per millisecond. */
+        var speed = 0f
+            private set
+        private var travelled = 0f
+        private var since = 0L
+
+        /**
+         * Touchscreens report up to every 2 ms, in whole milliseconds and pixels: too little to tell a speed from, so it is
+         * worked out over [SPEED_MILLIS] at a time.
+         */
+        fun measure(distance: Float, millis: Long) {
+            travelled += distance
+            since += millis
+            speed = if (since >= SPEED_MILLIS || speed == 0f) travelled / since.coerceAtLeast(SPEED_MILLIS) else speed
+            if (since >= SPEED_MILLIS) { travelled = 0f; since = 0 }
+        }
+    }
 
     private enum class Mode {
         /** One finger moving the cursor. */
@@ -214,17 +231,17 @@ class GestureRecognizer(
     private fun move(finger: Finger, event: TouchEvent): List<Message> {
         val dx = event.x - finger.x
         val dy = event.y - finger.y
-        val dt = (event.timeMillis - finger.time).coerceAtLeast(4)
+        finger.measure(hypot(dx, dy), event.timeMillis - finger.time)
         finger.x = event.x; finger.y = event.y; finger.time = event.timeMillis
         if (hypot(finger.x - finger.downX, finger.y - finger.downY) > tapSlop) tapCancelled = true
         return when (mode) {
             Mode.Cursor, Mode.Drag, Mode.TapAgain -> {
-                if (mode == Mode.Drag || mode == Mode.Cursor && !steady) return moveCursor(dx, dy, hypot(dx, dy) / dt)
+                if (mode == Mode.Drag || mode == Mode.Cursor && !steady) return moveCursor(dx, dy, finger.speed)
                 if (!tapCancelled) return emptyList()
                 // Pressed where the cursor was, then everything the finger travelled so far.
                 steady = false
                 val press = if (mode == Mode.TapAgain) startDrag() else emptyList()
-                press + moveCursor(finger.x - finger.downX, finger.y - finger.downY, hypot(dx, dy) / dt)
+                press + moveCursor(finger.x - finger.downX, finger.y - finger.downY, finger.speed)
             }
             Mode.TwoFinger -> {
                 mode = when {
@@ -367,6 +384,9 @@ class GestureRecognizer(
         /** Finger speeds (px/ms) below which acceleration adds nothing, and above which it adds all it can. */
         const val SLOW_SPEED = 0.25f
         const val FAST_SPEED = 1.75f
+
+        /** How long a stretch of a stroke a finger's speed is worked out over. */
+        const val SPEED_MILLIS = 8L
         const val VK_TAB = 0x09
         const val VK_SHIFT = 0x10
         const val VK_CONTROL = 0x11
