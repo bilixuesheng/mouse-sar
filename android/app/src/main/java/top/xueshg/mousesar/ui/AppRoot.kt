@@ -142,7 +142,7 @@ fun AppRoot(
     // The 投屏 page is black around the picture whatever the theme: what lies on it is always dressed for the dark.
     val dark = isDark(settings) || (tab == AppTab.Cast && subPage == null)
     val casting = tab == AppTab.Cast && subPage == null
-    SystemBarIcons(dark)
+    SystemBars(dark)
     KeepAlive(connected && settings.keepAlive)
     KeepScreenOn(settings.keepScreenOn && connected && subPage == null && tab != AppTab.Settings)
 
@@ -255,19 +255,6 @@ private fun KeepAlive(wanted: Boolean) {
         if (Build.VERSION.SDK_INT >= 33 && !settings.askedForNotifications) {
             settings.askedForNotifications = true
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-}
-
-/** The clock and the system's buttons light on a [dark] page and dark on a light one, whatever the system's own theme. */
-@Composable
-private fun SystemBarIcons(dark: Boolean) {
-    val window = LocalActivity.current?.window ?: return
-    val view = LocalView.current
-    LaunchedEffect(dark) {
-        WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
         }
     }
 }

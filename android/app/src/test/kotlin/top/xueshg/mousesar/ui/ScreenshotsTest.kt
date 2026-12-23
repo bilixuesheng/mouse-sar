@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -26,11 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.ScreenOrientation
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import top.xueshg.mousesar.TouchpadScreen
@@ -113,8 +116,21 @@ class ScreenshotsTest {
     @Test
     fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true)) { SettingsPage(page, {}) {} } }
 
+    /** Drawn with Android 16's own colours, which are all but the same in the dark: the cards must still show on the page. */
     @Test
-    fun settingsDark() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true), dark = true) { SettingsPage(page, {}) {} } }
+    fun settingsDark() {
+        lateinit var colors: ColorScheme
+        paparazzi.snapshot {
+            Frame(AppTab.Settings, visibleTabs(connected = true), dark = true) {
+                colors = MaterialTheme.colorScheme
+                SettingsPage(page, {}) {}
+            }
+        }
+        fun light(colour: Color) = colour.luminance() + 0.05f
+        val card = light(colors.surfaceContainerLow) / light(colors.surface)
+        val choice = light(colors.surfaceContainerHigh) / light(colors.surfaceContainerLow)
+        assertTrue("card on page $card, choice on card $choice", card > 1.08f && choice > 1.08f)
+    }
 
     @Test
     fun touchpadSettings() = paparazzi.snapshot { Page { TouchpadSettings {} } }
