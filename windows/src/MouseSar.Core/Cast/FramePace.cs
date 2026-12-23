@@ -23,8 +23,8 @@ public sealed class FramePace
         var step = Math.Max(1, Math.Floor(displayRate / fps + 0.3));
         Rate = (int)Math.Round(displayRate / step);
         // Halfway between the one before and the right one, but what comes besides a window's own pictures (its cursor)
-        // must not add up to more than the rate.
-        _soonest = TimeSpan.FromSeconds(Math.Max(step - 0.5, step * 0.8) / displayRate);
+        // must not add up to more than the rate. And never much more than was asked for, whatever the display claims.
+        _soonest = TimeSpan.FromSeconds(Math.Max(Math.Max(step - 0.5, step * 0.8) / displayRate, 1 / (1.8 * fps)));
         _latest = TimeSpan.FromSeconds((step + 0.5) / displayRate);
     }
 

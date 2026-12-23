@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Sockets;
 using MouseSar.Core.Cast;
 using MouseSar.Core.Protocol;
@@ -36,19 +35,16 @@ foreach (var when in new[] { "at once", "after a second" })
     Thread.Sleep(1000);
 }
 ok &= ClipboardProbe.Run();
+EncoderProbe.Run();
+H264Encoder.Experiment = null;
 foreach (var (fps, compatible) in new[] { (60, false), (30, false), (30, true) }) ok &= PaceProbe.Run(source, display, fps, compatible);
 ok &= SceneProbe.Run(source, display);
 // Whether this Windows can put the app's packets first (Windows Server comes without that).
-using (var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
-using (var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+// It must be a connection that leaves this PC, but nothing is sent on it.
+using (var elsewhere = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
 {
-    listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-    listener.Listen();
-    client.Connect(listener.LocalEndPoint!);
-    using var accepted = listener.Accept();
-    Console.WriteLine($"Network priority: {NetworkPriority.Raise(accepted) ?? "raised"}");
-    accepted.Send([1, 2, 3]);
-    ok &= client.Receive(new byte[3]) == 3;
+    elsewhere.Connect("github.com", 443);
+    Console.WriteLine($"Network priority: {NetworkPriority.Raise(elsewhere) ?? "raised"}");
 }
 return ok ? 0 : 1;
 

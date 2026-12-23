@@ -49,6 +49,16 @@ public class FramePaceTests
         Assert.All(taken, t => Assert.Equal(shown[t.Picture], t.At)); // at once: what is taken is never out of date
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(32)]
+    public void A_display_faster_than_it_says_does_not_double_the_rate(int claimed)
+    {
+        var shown = Enumerable.Range(0, 128).Select(i => TimeSpan.FromSeconds(i / 64.0)).ToList();
+
+        Assert.InRange(Taken(new FramePace(claimed, 30), shown).Count, 60, 68); // in two seconds
+    }
+
     [Fact]
     public void The_last_picture_before_the_screen_rests_is_not_left_out()
     {
