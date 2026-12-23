@@ -27,6 +27,8 @@ import top.xueshg.mousesar.ui.MouseSarTheme
 import top.xueshg.mousesar.overlay.rememberFloatingWindowOpener
 import top.xueshg.mousesar.core.protocol.PopupRejected
 import top.xueshg.mousesar.transfer.Transfers
+import top.xueshg.mousesar.settings.AppSettings
+import top.xueshg.mousesar.ui.TellSystemTheme
 
 class MainActivity : ComponentActivity() {
     /** Set when the 悬浮窗 tile opened the app because the overlay permission is missing. */
@@ -47,6 +49,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) take(intent)
         setContent {
             MouseSarTheme {
+                TellSystemTheme(AppSettings.get(this))
                 val openFloating = rememberFloatingWindowOpener()
                 LaunchedEffect(openFloatingRequested) {
                     if (openFloatingRequested) {
