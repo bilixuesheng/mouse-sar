@@ -52,6 +52,8 @@
 #                    + u8 样式（0 箭头 … 15 人，顺序同 CursorStyle；255 = 没有可画的：不在画面里，或仍在画面里由电脑画）
 #   0x76 测往返      手机端 → 电脑端。负载 = u8 编号，手机自己定
 #   0x77 往返的回答  电脑端 → 手机端，收到就回。负载 = 同一个编号
+#   0x78 标签外观    手机端 → 电脑端，独立光标旁设备名标签的样子，发送时机同光标外观。负载 = u16 标签大小百分比（25~500，手机已经把
+#                    光标大小算进去了）+ 3 字节底色 RGB。没收到过时，标签跟着光标大小变，底色近黑（121216）
 #   0x80 剪贴板文字  双向，把文字放进对方的剪贴板。负载 = UTF-8 文字（长度由帧长决定）；放不下一帧的改用文件传
 #   0x81 取剪贴板    手机端 → 电脑端，负载为空。电脑端回剪贴板文字；剪贴板里是文件或图片时回文件邀请；什么都没有时回空的剪贴板文字
 #   0x82 剪贴板同步  手机端 → 电脑端。负载 = u8（1 开、0 关）。开着时电脑端剪贴板一有新文字就发给这台手机
@@ -123,6 +125,8 @@ CursorAppearance edge=FFFFFF glow=3B82F6 glowStrength=70 showLabel=true | 00 09 
 CursorAppearance edge=FF5722 glow=000000 glowStrength=0 showLabel=false | 00 09 71 FF 57 22 00 00 00 00 00
 CursorAppearance edge=FFFFFF glow=1C94FF glowStrength=70 showLabel=true size=150 | 00 0A 71 FF FF FF 1C 94 FF 46 01 96
 CursorAppearance edge=FFFFFF glow=1C94FF glowStrength=70 showLabel=true size=250 | 00 0A 71 FF FF FF 1C 94 FF 46 01 FA
+CursorLabel size=100 fill=121216 | 00 06 78 00 64 12 12 16
+CursorLabel size=500 fill=FFFFFF | 00 06 78 01 F4 FF FF FF
 FollowCursor on=true | 00 02 72 01
 FollowCursor on=false | 00 02 72 00
 CursorPosition x=0 y=65535 | 00 05 73 00 00 FF FF

@@ -140,6 +140,15 @@ public sealed record CursorAppearance(int EdgeRgb, int GlowRgb, int GlowStrength
     public static readonly CursorAppearance Default = new(0xFFFFFF, 0x1C94FF, 70, true);
 }
 
+/// <summary>
+/// How the name label beside the sending 手机端's 独立光标 looks: its size in percent of the normal one (whether that goes
+/// with the 光标大小 is the phone's business) and what it is filled with, as 0xRRGGBB.
+/// </summary>
+public sealed record CursorLabel(int SizePercent, int FillRgb = CursorLabel.DefaultFill) : Message
+{
+    public const int MinSizePercent = 25, MaxSizePercent = 500, DefaultFill = 0x121216;
+}
+
 /// <summary>During 投屏: whether the 电脑端 should keep telling where this 手机端's cursor is, so the picture can go along with it.</summary>
 public sealed record FollowCursor(bool On) : Message;
 

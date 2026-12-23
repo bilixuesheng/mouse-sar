@@ -121,7 +121,7 @@ public sealed partial class SessionCore
         if (again is not null) ReleaseHeld(again);
         else LeaveWindow(device, ref events);
         device.Window = new ControlledWindow(found.Id, found.Title, place, _options.Clock());
-        _cursors.Add(device.Id, device.Name, device.Appearance);
+        _cursors.Add(device.Id, device.Name, device.Appearance, device.Label);
         _cursors.KeepOn(device.Id, found.Id, place);
         PutInFront(device, again is { InFront: true });
 

@@ -7,13 +7,16 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -317,18 +320,28 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
         Tool(MouseSarIcons.Fullscreen, "全屏", selected = false, modifier) { onFull(true) }
         Tool(MouseSarIcons.Settings, "画面", selected = false, modifier) { showSettings = true }
     }
+    // A minimized window has no picture to be in the way of, and only the bar can bring it back.
+    val windowBarOpen = settings.castWindowBar || windowCondition == WindowCondition.Minimized
+    // In full screen only when there is something to do about the window.
+    val windowBarShown = window != null && (!full || windowCondition != WindowCondition.Normal)
     val windowBar: @Composable (Modifier) -> Unit = { modifier ->
-        window?.takeIf { started != null && refused == null }?.let {
-            WindowBar(
-                it.title, windowCondition, windowInFront,
-                onFront = { front ->
-                    windowInFront = front
-                    ConnectionManager.send(listOf(SetWindowInFront(front)))
-                },
-                onRestore = ::startCast,
-                onLeave = { show(null) },
-                modifier,
-            )
+        window?.takeIf { started != null && refused == null }?.let { shown ->
+            AnimatedContent(
+                windowBarOpen, modifier,
+                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(100)) using SizeTransform(clip = false) },
+                contentAlignment = Alignment.TopCenter, label = "window bar",
+            ) { open ->
+                if (open) WindowBar(
+                    shown.title, windowCondition, windowInFront,
+                    onFront = { front ->
+                        windowInFront = front
+                        ConnectionManager.send(listOf(SetWindowInFront(front)))
+                    },
+                    onRestore = ::startCast,
+                    onFold = { settings.castWindowBar = false },
+                    onLeave = { show(null) },
+                ) else FoldedWindowBar(windowCondition != WindowCondition.Normal) { settings.castWindowBar = true }
+            }
         }
     }
 
@@ -377,9 +390,9 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                 }
                 if (refused == null && player.state == VideoState.Playing) {
                     val label = if (settings.cursorShowLabel) ConnectionManager.deviceName(context) else null
-                    CastCursorLayer(ownCursor, settings.cursorAppearance, label, pictureRect, Modifier.fillMaxSize())
+                    CastCursorLayer(ownCursor, settings.cursorAppearance, label, settings.cursorLabel, pictureRect, Modifier.fillMaxSize())
                     if (settings.castReadout && connected != null) {
-                        CastReadout(player, connected.connection, Modifier.align(Alignment.TopStart).padding(8.dp).padding(top = if (window != null) 52.dp else 0.dp))
+                        CastReadout(player, connected.connection, Modifier.align(Alignment.TopStart).padding(8.dp).padding(top = if (windowBarShown && windowBarOpen) 52.dp else 0.dp))
                     }
                 }
                 (refused ?: player.state.describe())?.let { text ->
@@ -389,8 +402,8 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                         started = null
                     }
                 }
-                // In full screen only when there is something to do about the window.
-                if (!full || windowCondition != WindowCondition.Normal) windowBar(Modifier.align(Alignment.TopCenter).padding(6.dp).widthIn(max = 460.dp))
+                // Folded it is in the middle too: a window has nothing there but its title, in the corner its tabs or menu.
+                if (windowBarShown) windowBar(Modifier.align(Alignment.TopCenter).padding(6.dp).widthIn(max = 460.dp))
                 if (chosen.scale > 1f) {
                     PictureButton(Modifier.align(Alignment.BottomCenter).padding(8.dp), "还原画面大小", { chosen = PictureTransform() }) {
                         Text("%.1f 倍 · 还原".format(chosen.scale), Modifier.padding(horizontal = 14.dp), color = Color.White, style = MaterialTheme.typography.labelLarge)
@@ -478,6 +491,16 @@ private fun PictureButton(modifier: Modifier, description: String, onClick: () -
             .clickable(touches, ripple(), role = Role.Button, onClickLabel = description, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content() }
+}
+
+/** What is left of the [WindowBar] when it is folded away. [trouble]: it has something to say. */
+@Composable
+internal fun FoldedWindowBar(trouble: Boolean, onOpen: () -> Unit) = PictureButton(Modifier, "展开窗口操作", onOpen) {
+    val color = if (trouble) MaterialTheme.colorScheme.error else Color.White
+    Row(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Icon(MouseSarIcons.Window, null, Modifier.size(18.dp), tint = color)
+        Icon(MouseSarIcons.Down, null, Modifier.size(14.dp), tint = color)
+    }
 }
 
 /** How fast the cast is, once a second. */

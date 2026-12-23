@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.core.protocol.CursorLabel
 import top.xueshg.mousesar.core.protocol.CursorStyle
 import kotlin.math.abs
 
@@ -17,7 +18,10 @@ import kotlin.math.abs
  */
 class CursorFigure(
     private val size: Float, private val dp: Float, private val look: CursorAppearance, private val style: CursorStyle = CursorStyle.Arrow,
+    private val labelLook: CursorLabel = CursorLabel(100),
 ) {
+    /** What a dp is for the label: as much smaller or bigger than the cursor (at its normal size) as on the PC. */
+    private val labelDp = size * 100 / look.sizePercent / PC_UNIT * labelLook.sizePercent / 100
     private val shape = CursorShape.path(size, style)
     private val edgeColor = OPAQUE or look.edgeRgb
     private val glowColor = OPAQUE or look.glowRgb
@@ -89,10 +93,15 @@ class CursorFigure(
     }
 
     private fun drawLabel(canvas: Canvas, label: String, x: Float, y: Float) {
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 12f * dp; typeface = Typeface.DEFAULT_BOLD }
+        val dp = labelDp
+        val fill = labelLook.fillRgb
+        // Dark letters on a light label. The PC (CursorPainter.cs) decides alike.
+        val brightness = (299 * (fill shr 16 and 0xFF) + 587 * (fill shr 8 and 0xFF) + 114 * (fill and 0xFF)) / 1000
+        val ink = if (brightness > 150) CursorLabel.DEFAULT_FILL else 0xFFFFFF
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = OPAQUE or ink; textSize = 12f * dp; typeface = Typeface.DEFAULT_BOLD }
         val h = 20f * dp
         val pill = RectF(x, y, x + text.measureText(label) + 14f * dp, y + h)
-        canvas.drawRoundRect(pill, h / 2, h / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE1121216.toInt() })
+        canvas.drawRoundRect(pill, h / 2, h / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE1000000.toInt() or fill })
         canvas.drawRoundRect(pill, h / 2, h / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 1.2f * dp; color = glowColor; alpha = (255 * maxOf(0.4f, strength)).toInt()
         })
@@ -101,6 +110,9 @@ class CursorFigure(
 
     private companion object {
         const val OPAQUE = 0xFF000000.toInt()
+
+        /** The arrow's height on the PC, in its dp (CursorArt.Unit). */
+        const val PC_UNIT = 22f
 
         /** The longest streak, in cursor sizes (CursorVisual.MaxBlurSizes on the PC). */
         const val MAX_STREAK = 1.8f

@@ -9,8 +9,9 @@ var output = Path.GetFullPath(args.Length > 0 ? args[0] : "cursors.png");
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var dpi = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 2f;
 CursorVisual V(CursorStyle style = CursorStyle.Arrow, double scale = 1, double bx = 0, double by = 0, double angle = 0,
-    int edge = 0xFFFFFF, int glow = 0x1C94FF, int strength = 70, string? label = null, double size = 1) =>
-    new(1, 0, 0, style, scale, bx, by, edge, glow, strength, label, angle, size);
+    int edge = 0xFFFFFF, int glow = 0x1C94FF, int strength = 70, string? label = null, double size = 1,
+    double labelSize = 1, int labelRgb = 0x121216) =>
+    new(1, 0, 0, style, scale, bx, by, edge, glow, strength, label, angle, size, LabelSize: labelSize, LabelRgb: labelRgb);
 
 var samples = new List<(string Name, CursorVisual Visual)>
 {
@@ -22,8 +23,9 @@ var samples = new List<(string Name, CursorVisual Visual)>
     ("向左移动", V(bx: -36, angle: -22)),
     ("向下移动", V(by: 36)),
     ("斜着快速移动", V(bx: 40, by: 39, angle: 28)),
-    ("大小 50%", V(size: 0.5, label: "Pixel 8")),
-    ("大小 200%", V(size: 2, label: "Pixel 8")),
+    ("大小 50%", V(size: 0.5, label: "Pixel 8", labelSize: 0.5)),
+    ("大小 200%", V(size: 2, label: "Pixel 8", labelSize: 2)),
+    ("只放大标签", V(label: "Pixel 8", labelSize: 2, labelRgb: 0xEAB308)),
     ("红边绿光", V(edge: 0xEF4444, glow: 0x22C55E, strength: 100)),
     ("无发光", V(strength: 0)),
 };

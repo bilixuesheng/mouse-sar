@@ -60,6 +60,7 @@ object MouseSarIcons {
     /** A window with its title bar. */
     val Window = icon { roundRect(3.5f, 4.5f, 17f, 15f, 2.5f); moveTo(3.5f, 9f); lineTo(20.5f, 9f); moveTo(6.6f, 6.8f); lineTo(6.61f, 6.8f); moveTo(9.2f, 6.8f); lineTo(9.21f, 6.8f) }
     val Down = icon { moveTo(5.5f, 9f); lineTo(12f, 15.5f); lineTo(18.5f, 9f) }
+    val Up = icon { moveTo(5.5f, 15f); lineTo(12f, 8.5f); lineTo(18.5f, 15f) }
     /** 触屏: a fingertip on rings. */
     val Touch = icon { circle(12f, 12f, 2.6f); circle(12f, 12f, 8f) }
     val Zoom = icon { circle(10.5f, 10.5f, 6f); moveTo(15f, 15f); lineTo(20f, 20f); moveTo(8f, 10.5f); lineTo(13f, 10.5f); moveTo(10.5f, 8f); lineTo(10.5f, 13f) }

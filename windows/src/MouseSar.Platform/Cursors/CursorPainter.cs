@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 
 namespace MouseSar.Platform.Cursors;
@@ -24,7 +25,7 @@ internal sealed class CursorPainter : IDisposable
     private readonly CursorCompositor _compositor = new();
     private Picture? _tile;
     private Picture? _label;
-    private (string Text, float Dpi, int Glow, float Strength)? _labelFor;
+    private (string Text, float Dpi, int Fill, int Glow, float Strength)? _labelFor;
 
     /// <param name="unit">Pixels per drawing unit, the user's 光标大小 included.</param>
     public unsafe void Paint(CursorVisual v, nint destination, int width, int height, int origin, float unit, float dpi, double seconds)
@@ -41,7 +42,7 @@ internal sealed class CursorPainter : IDisposable
 
         if (v.Label is { Length: > 0 } text)
         {
-            var label = DrawLabel(text, dpi, v.GlowRgb, strength);
+            var label = DrawLabel(text, dpi * (float)v.LabelSize, v.LabelRgb, v.GlowRgb, strength);
             var (x, y) = LabelOffset(unit);
             CursorCompositor.Blend(canvas, width, height, label.Pixels, label.Width, origin + x, origin + y);
         }
@@ -59,7 +60,7 @@ internal sealed class CursorPainter : IDisposable
         var (right, bottom) = (origin, origin);
         if (v.Label is { Length: > 0 } text)
         {
-            var label = DrawLabel(text, dpi, v.GlowRgb, Math.Clamp(v.GlowStrength, 0, 100) / 100f);
+            var label = DrawLabel(text, dpi * (float)v.LabelSize, v.LabelRgb, v.GlowRgb, Math.Clamp(v.GlowStrength, 0, 100) / 100f);
             var (x, y) = LabelOffset(unit);
             (right, bottom) = (Math.Max(right, x + label.Width), Math.Max(bottom, y + label.Height));
         }
@@ -105,9 +106,10 @@ internal sealed class CursorPainter : IDisposable
     private static (int X, int Y) LabelOffset(float unit) => ((int)Math.Round(0.72f * unit), (int)Math.Round(0.98f * unit));
 
     /// <summary>The label on its own; kept until it has to look different.</summary>
-    private Picture DrawLabel(string text, float dpi, int glowRgb, float strength)
+    /// <param name="dpi">Pixels per DIP of a label of the normal size.</param>
+    private Picture DrawLabel(string text, float dpi, int fillRgb, int glowRgb, float strength)
     {
-        if (_label is not null && _labelFor == (text, dpi, glowRgb, strength)) return _label;
+        if (_label is not null && _labelFor == (text, dpi, fillRgb, glowRgb, strength)) return _label;
         using var font = new Font("Microsoft YaHei UI", 9f * dpi, FontStyle.Bold, GraphicsUnit.Point);
         SizeF size;
         using (var probe = new Picture(1, 1)) size = probe.Graphics.MeasureString(text, font);
@@ -115,7 +117,7 @@ internal sealed class CursorPainter : IDisposable
         var rect = new RectangleF(edge, edge, size.Width + 14 * dpi, size.Height + 6 * dpi);
         _label?.Dispose();
         _label = new Picture((int)Math.Ceiling(rect.Right + edge), (int)Math.Ceiling(rect.Bottom + edge));
-        _labelFor = (text, dpi, glowRgb, strength);
+        _labelFor = (text, dpi, fillRgb, glowRgb, strength);
 
         var g = _label.Graphics;
         using var pill = new GraphicsPath();
@@ -123,12 +125,14 @@ internal sealed class CursorPainter : IDisposable
         pill.AddArc(rect.X, rect.Y, r, r, 90, 180);
         pill.AddArc(rect.Right - r, rect.Y, r, r, 270, 180);
         pill.CloseFigure();
-        using var background = new SolidBrush(Color.FromArgb(225, 18, 18, 22));
+        using var background = new SolidBrush(Color.FromArgb(225, Rgb(fillRgb)));
         using var border = new Pen(Color.FromArgb((int)(255 * Math.Max(0.4f, strength)), Rgb(glowRgb)), edge);
-        using var white = new SolidBrush(Color.White);
+        // Dark letters on a light label. The phone's preview (CursorDrawing.kt) decides alike.
+        var brightness = (299 * (fillRgb >> 16 & 0xFF) + 587 * (fillRgb >> 8 & 0xFF) + 114 * (fillRgb & 0xFF)) / 1000;
+        using var ink = new SolidBrush(brightness > 150 ? Rgb(CursorLabel.DefaultFill) : Color.White);
         g.FillPath(background, pill);
         g.DrawPath(border, pill);
-        g.DrawString(text, font, white, rect.X + 7 * dpi, rect.Y + 3 * dpi);
+        g.DrawString(text, font, ink, rect.X + 7 * dpi, rect.Y + 3 * dpi);
         g.Flush(FlushIntention.Sync);
         return _label;
     }

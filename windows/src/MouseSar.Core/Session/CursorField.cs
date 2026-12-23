@@ -11,11 +11,13 @@ namespace MouseSar.Core.Session;
 /// <param name="Angle">Tilt in degrees around the hotspot, clockwise: the cursor leans into its motion and sways back.</param>
 /// <param name="Size">光标大小 the user chose: 1 is the normal size.</param>
 /// <param name="Window">The window this cursor belongs to (单独控制窗口): it is drawn on that one alone. 0: on top of everything.</param>
+/// <param name="LabelSize">How big the label is: 1 is the normal size.</param>
+/// <param name="LabelRgb">What the label is filled with.</param>
 /// <param name="LeftOut">Its 手机端 draws it over the picture itself (<see cref="DrawOwnCursor"/>): it is on this screen, but not in a 投屏.</param>
 public sealed record CursorVisual(
     int DeviceId, double X, double Y, CursorStyle Style, double Scale, double BlurX, double BlurY,
     int EdgeRgb, int GlowRgb, int GlowStrength, string? Label, double Angle = 0, double Size = 1, uint Window = 0,
-    bool LeftOut = false)
+    bool LeftOut = false, double LabelSize = 1, int LabelRgb = CursorLabel.DefaultFill)
 {
     /// <summary>The longest motion blur there is, in pixels.</summary>
     public const double MaxBlur = 140;
@@ -101,6 +103,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         public double X { get; set; } = x;
         public double Y { get; set; } = y;
         public CursorAppearance Appearance { get; set; } = CursorAppearance.Default;
+
+        /// <summary>What the phone chose for the label; without, it is as big as the cursor.</summary>
+        public CursorLabel? Label { get; set; }
         public CursorStyle Style { get; set; } = CursorStyle.Arrow;
         public (double X, double Y)? StyleKnownAt { get; set; }
         public TimeSpan LastMove { get; set; } = TimeSpan.MinValue / 2;
@@ -134,11 +139,11 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public CursorStyle Style(int deviceId) => _cursors.TryGetValue(deviceId, out var cursor) ? cursor.Style : CursorStyle.Arrow;
 
     /// <summary>Gives the device a cursor, starting where the system cursor is.</summary>
-    public void Add(int deviceId, string name, CursorAppearance appearance)
+    public void Add(int deviceId, string name, CursorAppearance appearance, CursorLabel? label)
     {
         if (_cursors.ContainsKey(deviceId)) return;
         var (x, y) = MousePosition();
-        _cursors[deviceId] = new Cursor(deviceId, name, x, y) { Appearance = appearance };
+        _cursors[deviceId] = new Cursor(deviceId, name, x, y) { Appearance = appearance, Label = label };
     }
 
     /// <summary>Takes the device's cursor away, finishing (releasing) anything it holds.</summary>
@@ -162,6 +167,11 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     public void SetAppearance(int deviceId, CursorAppearance appearance)
     {
         if (_cursors.TryGetValue(deviceId, out var cursor)) cursor.Appearance = appearance;
+    }
+
+    public void SetLabel(int deviceId, CursorLabel label)
+    {
+        if (_cursors.TryGetValue(deviceId, out var cursor)) cursor.Label = label;
     }
 
     public void MoveBy(int deviceId, int dx, int dy)
@@ -361,7 +371,8 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
             var shorten = Math.Min(1, CursorVisual.MaxBlur / Math.Max(Math.Sqrt(blurX * blurX + blurY * blurY), 1e-9));
             var a = c.Appearance;
             return new CursorVisual(c.DeviceId, c.Drawn.X, c.Drawn.Y, c.Style, ClickScaleAt(c, now), blurX * shorten, blurY * shorten,
-                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle, a.SizePercent / 100.0, c.Window?.Id ?? 0);
+                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle, a.SizePercent / 100.0, c.Window?.Id ?? 0,
+                LabelSize: (c.Label?.SizePercent ?? a.SizePercent) / 100.0, LabelRgb: c.Label?.FillRgb ?? CursorLabel.DefaultFill);
         })];
     }
 

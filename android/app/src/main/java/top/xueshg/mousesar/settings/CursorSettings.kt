@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.connection.ConnectionManager
 import top.xueshg.mousesar.core.protocol.CursorAppearance
+import top.xueshg.mousesar.core.protocol.CursorLabel
 import top.xueshg.mousesar.ui.SettingGroup
 import top.xueshg.mousesar.ui.SliderRow
 import top.xueshg.mousesar.ui.SubPageFrame
@@ -52,28 +53,26 @@ import kotlin.math.roundToInt
 
 /** The 8 预设色 offered for both the edge and the glow. */
 private val Presets = listOf(0xFFFFFF, 0x1C94FF, 0x06B6D4, 0x22C55E, 0xEAB308, 0xF97316, 0xEF4444, 0xA855F7)
+private val LabelPresets = listOf(CursorLabel.DEFAULT_FILL) + Presets
 
-/** 光标大小 changes in steps of this many percent. */
+/** 光标大小 and 标签大小 change in steps of this many percent. */
 private const val SIZE_STEP = 10
 
+private val LabelSizes = 50f..200f
+
 /**
- * 独立光标 look: size, edge colour, glow colour (each a preset or any colour from the picker), glow strength and the name
- * label. The fill is always black, so there is deliberately no setting for it. Every change reaches the 电脑端 at once.
+ * 独立光标 look: size, edge colour, glow colour (each a preset or any colour from the picker) and glow strength; and its name
+ * label: the name, size and colour. The cursor's fill is always black, so there is deliberately no setting for it. Every
+ * change reaches the 电脑端 at once, and shows in the preview, which stays in sight.
  */
 @Composable
-fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack) {
+fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack, pinned = { LookPreview() }) {
     val settings = AppSettings.get(LocalContext.current)
     var picking by remember { mutableStateOf<String?>(null) }
 
-    fun sync() = ConnectionManager.send(listOf(settings.cursorAppearance))
+    fun sync() = ConnectionManager.send(listOf(settings.cursorAppearance, settings.cursorLabel))
 
-    SettingGroup(note = "拖动试试，轻点是点击。光标填充固定为黑色。") {
-        CursorPreview(
-            settings.cursorAppearance,
-            if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
-        )
-    }
-    SettingGroup {
+    SettingGroup(note = "光标填充固定为黑色。") {
         SliderRow(
             "光标大小", "${settings.cursorSizePercent}%", settings.cursorSizePercent.toFloat(),
             CursorAppearance.MIN_SIZE_PERCENT.toFloat()..CursorAppearance.MAX_SIZE_PERCENT.toFloat(),
@@ -87,9 +86,23 @@ fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack) {
             settings.cursorGlowStrength = it.toInt()
             sync()
         }
+    }
+    SettingGroup("设备名标签") {
         SwitchRow("显示设备名标签", "在光标旁显示这台手机的名字，方便区分是谁的光标", settings.cursorShowLabel) {
             settings.cursorShowLabel = it
             sync()
+        }
+        if (settings.cursorShowLabel) {
+            DeviceNameSetting()
+            SliderRow("标签大小", "${settings.cursorLabelPercent}%", settings.cursorLabelPercent.toFloat(), LabelSizes) {
+                val percent = (it / SIZE_STEP).roundToInt() * SIZE_STEP
+                if (percent != settings.cursorLabelPercent) { settings.cursorLabelPercent = percent; sync() }
+            }
+            SwitchRow("标签跟着光标变大小", if (settings.cursorLabelFollows) null else "光标放大缩小时，标签不变", settings.cursorLabelFollows) {
+                settings.cursorLabelFollows = it
+                sync()
+            }
+            ColorRow("标签底色", settings.cursorLabelRgb, onPreset = { settings.cursorLabelRgb = it; sync() }, onCustom = { picking = "label" }, LabelPresets)
         }
     }
 
@@ -104,20 +117,35 @@ fun CursorSettings(onBack: () -> Unit) = SubPageFrame("独立光标", onBack) {
             sync()
             picking = null
         }
+        "label" -> ColorPickerDialog(settings.cursorLabelRgb, onDismiss = { picking = null }) {
+            settings.cursorLabelRgb = it
+            sync()
+            picking = null
+        }
     }
 }
 
 @Composable
-private fun ColorRow(title: String, selected: Int, onPreset: (Int) -> Unit, onCustom: () -> Unit) {
+private fun LookPreview() = SettingGroup(note = "拖动试试，轻点是点击。") {
+    val settings = AppSettings.get(LocalContext.current)
+    CursorPreview(
+        settings.cursorAppearance,
+        if (settings.cursorShowLabel) ConnectionManager.deviceName(LocalContext.current) else null,
+        settings.cursorLabel,
+    )
+}
+
+@Composable
+private fun ColorRow(title: String, selected: Int, onPreset: (Int) -> Unit, onCustom: () -> Unit, presets: List<Int> = Presets) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Presets.forEach { rgb -> Swatch(rgb, selected == rgb) { onPreset(rgb) } }
+            presets.forEach { rgb -> Swatch(rgb, selected == rgb) { onPreset(rgb) } }
             // 自由取色: a rainbow swatch, ringed when the current colour is not a preset.
             Box(
                 Modifier.size(36.dp).clip(CircleShape)
                     .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
-                    .border(if (selected !in Presets) 3.dp else 1.dp, MaterialTheme.colorScheme.primary.takeIf { selected !in Presets } ?: MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                    .border(if (selected !in presets) 3.dp else 1.dp, MaterialTheme.colorScheme.primary.takeIf { selected !in presets } ?: MaterialTheme.colorScheme.outlineVariant, CircleShape)
                     .clickable(onClick = onCustom),
             )
         }

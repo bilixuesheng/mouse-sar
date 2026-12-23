@@ -48,6 +48,7 @@ public static class ProtocolCodec
     private const byte TypeOwnCursor = 0x75;
     private const byte TypePing = 0x76;
     private const byte TypePong = 0x77;
+    private const byte TypeCursorLabel = 0x78;
     private const byte TypeClipboardText = 0x80;
     private const byte TypeRequestClipboard = 0x81;
     private const byte TypeSetClipboardSync = 0x82;
@@ -74,7 +75,7 @@ public static class ProtocolCodec
         TypePopupRejected, TypeScroll, TypeZoom, TypeHeartbeat, TypePairRequest, TypePairResult, TypeWelcome, TypeSetDeviceName,
         TypeDisconnected, TypeAnnounce, TypeDisplayList, TypeRequestDisplays, TypeStartCast, TypeStopCast, TypeCastStarted,
         TypeVideoHello, TypeCastStopped, TypeTouchFrame, TypeSetCursorMode, TypeCursorAppearance, TypeFollowCursor,
-        TypeCursorPosition, TypeDrawOwnCursor, TypeOwnCursor, TypePing, TypePong, TypeClipboardText,
+        TypeCursorPosition, TypeDrawOwnCursor, TypeOwnCursor, TypePing, TypePong, TypeCursorLabel, TypeClipboardText,
         TypeRequestClipboard, TypeSetClipboardSync, TypeFileOffer, TypeSendFile, TypeFetchFile, TypeFileAccepted, TypeFileRefused,
         TypeFileDone, TypeRequestWindows, TypeWindowList, TypeStartWindowCast, TypeWindowCastStarted, TypeWindowState,
         TypeSetWindowInFront, TypeListFolder, TypeFolderEntries, TypeFetchPath,
@@ -130,6 +131,7 @@ public static class ProtocolCodec
             OwnCursor c => [TypeOwnCursor, .. UInt16(c.X), .. UInt16(c.Y), .. UInt16(c.Width), .. UInt16(c.Height), .. UInt16(c.Moves), checked((byte)c.Style)],
             Ping p => [TypePing, checked((byte)p.Id)],
             Pong p => [TypePong, checked((byte)p.Id)],
+            CursorLabel l => [TypeCursorLabel, .. UInt16(Math.Clamp(l.SizePercent, CursorLabel.MinSizePercent, CursorLabel.MaxSizePercent)), .. Rgb(l.FillRgb)],
             ClipboardText c => [TypeClipboardText, .. StrictUtf8.GetBytes(c.Text)],
             RequestClipboard => [TypeRequestClipboard],
             SetClipboardSync s => [TypeSetClipboardSync, s.On ? (byte)1 : (byte)0],
@@ -233,6 +235,9 @@ public static class ProtocolCodec
                 BinaryPrimitives.ReadUInt16BigEndian(payload[8..]), payload[10]),
             TypePing when payload.Length == 1 => new Ping(payload[0]),
             TypePong when payload.Length == 1 => new Pong(payload[0]),
+            TypeCursorLabel when payload.Length == 5
+                && BinaryPrimitives.ReadUInt16BigEndian(payload) is >= CursorLabel.MinSizePercent and <= CursorLabel.MaxSizePercent and var size =>
+                new CursorLabel(size, payload[2] << 16 | payload[3] << 8 | payload[4]),
             TypeClipboardText => new ClipboardText(Utf8(payload)),
             TypeRequestClipboard when payload.IsEmpty => new RequestClipboard(),
             TypeSetClipboardSync when payload.Length == 1 && payload[0] <= 1 => new SetClipboardSync(payload[0] == 1),

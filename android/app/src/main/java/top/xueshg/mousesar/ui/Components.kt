@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +68,9 @@ import androidx.compose.ui.unit.dp
 /** Pages do not get wider than this: on a tablet, or sideways, rows would stretch out of sight of each other. */
 private val MaxPageWidth = 640.dp
 
+/** Lower screens (a phone held sideways) keep nothing but the title at the top of a page. */
+private const val MIN_HEIGHT_TO_PIN = 600
+
 /** A tab page's large title, Material 3 Expressive style. */
 @Composable
 fun PageTitle(title: String, subtitle: String? = null) {
@@ -80,7 +84,8 @@ fun PageTitle(title: String, subtitle: String? = null) {
 
 /**
  * The frame of a [SubPage]: a back button, title and [actions] that stay at the top, the content scrolling under them.
- * With [scrolling] off the content fills what is left and scrolls by itself, for long lists.
+ * With [scrolling] off the content fills what is left and scrolls by itself, for long lists. [pinned] stays above the
+ * content, unless the screen is too low to give away its height: then it scrolls with it.
  */
 @Composable
 fun SubPageFrame(
@@ -89,10 +94,12 @@ fun SubPageFrame(
     modifier: Modifier = Modifier,
     scrolling: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
+    pinned: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
+    val pin = pinned != null && LocalConfiguration.current.screenHeightDp >= MIN_HEIGHT_TO_PIN
     Column(
         modifier.fillMaxSize().background(colors.surface).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -111,12 +118,15 @@ fun SubPageFrame(
             )
             actions()
         }
+        if (pin) Box(Modifier.widthIn(max = MaxPageWidth).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) { pinned!!() }
         if (!scrolling) Column(Modifier.weight(1f).widthIn(max = MaxPageWidth).fillMaxWidth(), content = content)
         else Column(
-            Modifier.weight(1f).widthIn(max = MaxPageWidth).fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+            Modifier.weight(1f).widthIn(max = MaxPageWidth).fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = if (pin) 0.dp else 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
-            content = content,
-        )
+        ) {
+            if (!pin) pinned?.invoke()
+            content()
+        }
     }
 }
 

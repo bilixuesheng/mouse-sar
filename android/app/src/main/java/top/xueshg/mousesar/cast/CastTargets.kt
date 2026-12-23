@@ -93,11 +93,12 @@ private fun TargetRow(title: String, subtitle: String, chosen: Boolean, onClick:
 
 /** While one window is controlled: which, how it is doing, putting it in front, and the way back to the whole display. */
 @Composable
-fun WindowBar(title: String, condition: WindowCondition, inFront: Boolean, onFront: (Boolean) -> Unit, onRestore: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
+fun WindowBar(title: String, condition: WindowCondition, inFront: Boolean, onFront: (Boolean) -> Unit, onRestore: () -> Unit, onFold: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val trouble = condition != WindowCondition.Normal
     Surface(modifier.fillMaxWidth(), RoundedCornerShape(18.dp), colors.surfaceContainerHigh) {
-        Row(Modifier.heightIn(min = 48.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onFold, modifier = Modifier.semantics { contentDescription = "收起" }, shapes = IconButtonDefaults.shapes()) { Icon(MouseSarIcons.Up, null, Modifier.size(20.dp)) }
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(

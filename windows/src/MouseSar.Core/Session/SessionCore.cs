@@ -236,7 +236,7 @@ public sealed partial class SessionCore
                     device.OwnCursor = m.Mode == CursorMode.Independent;
                     if (device.Window is not null) break; // on a controlled window it always has its own
                     LetGoOfPointed(device);
-                    if (device.OwnCursor) _cursors.Add(device.Id, device.Name, device.Appearance);
+                    if (device.OwnCursor) _cursors.Add(device.Id, device.Name, device.Appearance, device.Label);
                     else _cursors.Remove(device.Id);
                     break;
                 case SetDeviceName n:
@@ -245,6 +245,10 @@ public sealed partial class SessionCore
                 case CursorAppearance a:
                     device.Appearance = a;
                     _cursors.SetAppearance(device.Id, a);
+                    break;
+                case CursorLabel l:
+                    device.Label = l;
+                    _cursors.SetLabel(device.Id, l);
                     break;
                 case RequestWindows:
                     reply = new WindowList(windows ?? []);
@@ -739,6 +743,7 @@ public sealed class DeviceConnection
 
     /// <summary>The 独立光标 look this device asked for (kept while it is in 接管光标 too).</summary>
     internal CursorAppearance Appearance { get; set; } = CursorAppearance.Default;
+    internal CursorLabel? Label { get; set; }
 
     /// <summary>Whether this device has a 投屏 going.</summary>
     internal bool Casting { get; set; }

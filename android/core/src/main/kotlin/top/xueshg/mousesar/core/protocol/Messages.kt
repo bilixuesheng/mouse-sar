@@ -98,6 +98,18 @@ data class CursorAppearance(
     }
 }
 
+/**
+ * How the name label beside this 手机端's 独立光标 looks: its size in percent of the normal one, the 光标大小 already in it
+ * where it is to go along, and what it is filled with, as 0xRRGGBB.
+ */
+data class CursorLabel(val sizePercent: Int, val fillRgb: Int = DEFAULT_FILL) : Message {
+    companion object {
+        const val MIN_SIZE_PERCENT = 25
+        const val MAX_SIZE_PERCENT = 500
+        const val DEFAULT_FILL = 0x121216
+    }
+}
+
 /** During 投屏: whether the 电脑端 should keep telling where this phone's cursor is, so the picture can go along with it. */
 data class FollowCursor(val on: Boolean) : Message
 
