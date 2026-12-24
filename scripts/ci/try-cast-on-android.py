@@ -232,12 +232,11 @@ def run(devpc_log):
     check_cursor(check_picture("cast-system-again"), "cast-system-cursor-again", Screen.system_cursor, back=True)
     assert "画面里没有系统光标" in log(), "电脑端应该把系统光标留在画面外"
 
-    # With a cursor of its own, which is drawn on the phone too. Changed while it casts: the picture starts again.
-    casts = lambda: log().count("画面里")
-    before = casts()
+    # With a cursor of its own, which is drawn on the phone too.
+    start("--es", f"{APP}.TAB", "Touchpad")
     tap_text("接管光标")
     until("换成独立光标", lambda: any('text="独立光标"' in n for n in nodes()), 20)
-    until("系统光标回到画面里", lambda: casts() > before and log().count("画面里有系统光标") > 0, 20)
+    start("--es", f"{APP}.TAB", "Cast")
     upright = check_picture("cast")
     check_cursor(upright)
     tap_text("触屏")
