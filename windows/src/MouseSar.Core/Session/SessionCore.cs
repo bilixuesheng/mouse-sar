@@ -334,6 +334,9 @@ public sealed partial class SessionCore
                     break;
                 case DrawSystemCursor d:
                     device.DrawsSystemCursor = d.On;
+                    // It may have forgotten the looks since the last cast.
+                    device.LastSystemCursor = null;
+                    device.SystemCursors.Clear();
                     break;
                 case StopCast:
                     if (device.Casting) _options.ScreenCast?.StopCast(device.Id);

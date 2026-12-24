@@ -16,7 +16,9 @@ if ($letters -notcontains 'D') { throw 'This computer has no D: to install on.' 
 $usual = Join-Path $env:ProgramFiles 'Mouse SAR'
 $folder = 'D' + $usual.Substring(1)
 $around = Split-Path $folder
-$made = -not (Test-Path $around)
+if (-not (Test-Path $around)) { New-Item -ItemType Directory $around | Out-Null }
+function Get-Rights { (Get-Acl $around).Access | Format-Table IdentityReference, AccessControlType, FileSystemRights, IsInherited, InheritanceFlags -AutoSize | Out-String -Width 200 }
+$rights = Get-Rights
 
 function Get-Wizard { Get-TopWindow $automation::ClassNameProperty 'TWizardForm' }
 
@@ -167,5 +169,5 @@ Wait-Until 'its firewall rule is there' { (Get-App $folder) -and (Test-Rule) } |
 Start-Process (Join-Path $folder 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
 Wait-Until 'all of it is gone' { -not (Test-Path $folder) } | Out-Null
 Wait-Until 'its firewall rule is gone' { -not (Test-Rule) } | Out-Null
-if ($made) { Wait-Until 'the folder around it, which was not there before, is gone' { -not (Test-Path $around) } | Out-Null }
+if ((Get-Rights) -ne $rights) { throw "Before, $around had these rights: $rights Now: $(Get-Rights)" }
 Write-Host 'Uninstalled while it ran; nothing is left.'

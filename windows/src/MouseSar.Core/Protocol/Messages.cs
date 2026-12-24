@@ -174,7 +174,8 @@ public sealed record OwnCursor(int X, int Y, int Width, int Height, int Moves, i
 
 /// <summary>
 /// Whether this 手机端 draws the system cursor itself while it casts a display in 接管光标. The 电脑端 then leaves it out of
-/// the picture and sends <see cref="SystemCursorAt"/> and <see cref="SystemCursorShape"/>. Sent before the cast starts.
+/// the picture and sends <see cref="SystemCursorAt"/> and <see cref="SystemCursorShape"/>. Sent before the cast starts,
+/// each time: the looks sent before then no longer count as known.
 /// </summary>
 public sealed record DrawSystemCursor(bool On) : Message;
 

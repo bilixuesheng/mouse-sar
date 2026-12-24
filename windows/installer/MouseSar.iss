@@ -99,6 +99,11 @@ begin
   Result[1] := Letter;
 end;
 
+function IsProgramFilesElsewhere(Folder: String): Boolean;
+begin
+  Result := (Folder <> '') and SameText(Folder, ProgramFilesOn(Folder[1])) and not SameText(Folder, ExpandConstant('{autopf}'));
+end;
+
 function FolderOn(Letter: Char): String;
 begin
   Result := ProgramFilesOn(Letter) + '\Mouse SAR';
@@ -216,12 +221,18 @@ begin
   if PathStartsWith(App, ExpandConstant('{autopf}\'), True) or not SameText(ExtractFileName(App), 'Mouse SAR') then
     Exit;
   RunHidden('icacls.exe', '"' + App + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX');
-  if SameText(ExtractFileDir(App), ProgramFilesOn(App[1])) then
+  if IsProgramFilesElsewhere(ExtractFileDir(App)) then
     RunHidden('icacls.exe', '"' + ExtractFileDir(App) + '" /deny *S-1-5-11:(DE)');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  App: String;
 begin
-  if CurUninstallStep = usUninstall then
-    StopProgram;
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  StopProgram;
+  App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if IsProgramFilesElsewhere(ExtractFileDir(App)) then
+    RunHidden('icacls.exe', '"' + ExtractFileDir(App) + '" /remove:d *S-1-5-11');
 end;

@@ -223,6 +223,10 @@ def run(devpc_log):
     # 接管光标: the phone draws the system's cursor, which the fake 电脑端 has not in its picture.
     start("--es", f"{APP}.TAB", "Cast")
     check_cursor(check_picture("cast-system"), "cast-system-cursor", Screen.system_cursor)
+    start("--es", f"{APP}.TAB", "Touchpad")
+    until("离开投屏页", lambda: any('text="接管光标"' in n for n in nodes()), 20)
+    start("--es", f"{APP}.TAB", "Cast")
+    check_cursor(check_picture("cast-system-again"), "cast-system-cursor-again", Screen.system_cursor)
     assert "画面里没有系统光标" in log(), "电脑端应该把系统光标留在画面外"
 
     # With a cursor of its own, which is drawn on the phone too.

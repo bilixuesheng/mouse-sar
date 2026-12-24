@@ -140,7 +140,8 @@ data class OwnCursor(val x: Int, val y: Int, val width: Int, val height: Int, va
 
 /**
  * Whether this 手机端 draws the system cursor itself while it casts a display in 接管光标. The 电脑端 then leaves it out of the
- * picture and sends [SystemCursorAt] and [SystemCursorShape]. Sent before the cast starts.
+ * picture and sends [SystemCursorAt] and [SystemCursorShape]. Sent before the cast starts, each time: the 电脑端 then sends the looks
+ * anew.
  */
 data class DrawSystemCursor(val on: Boolean) : Message
 

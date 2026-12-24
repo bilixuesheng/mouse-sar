@@ -331,6 +331,25 @@ public class CastTests
     }
 
     [Fact]
+    public void Each_cast_begins_with_the_look_since_the_phone_may_have_forgotten_it()
+    {
+        var device = Connect();
+        _desktop.Picture = Picture(0xFF102030);
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        _session.ReportCursors();
+        device.Receive(new StopCast());
+        _replies.Clear();
+
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        _session.ReportCursors();
+
+        Assert.Equal([_desktop.Picture.As(2)], _replies.OfType<SystemCursorShape>());
+        Assert.Equal([2], _replies.OfType<SystemCursorAt>().Select(c => c.Shape));
+    }
+
+    [Fact]
     public void A_look_that_does_not_fit_in_a_message_becomes_coarser_but_stays_as_big()
     {
         var random = new Random(1);
