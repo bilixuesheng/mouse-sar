@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.ScreenOrientation
+import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -68,6 +69,7 @@ import top.xueshg.mousesar.settings.CursorSettings
 import top.xueshg.mousesar.settings.SettingsPage
 import top.xueshg.mousesar.settings.TouchpadSettings
 import top.xueshg.mousesar.shell.AppTab
+import top.xueshg.mousesar.shell.BarGlass
 import top.xueshg.mousesar.shell.CursorMode
 import top.xueshg.mousesar.shell.visibleTabs
 import top.xueshg.mousesar.transfer.BrowseFolders
@@ -91,13 +93,13 @@ class ScreenshotsTest {
     private val page = PaddingValues(top = 32.dp, bottom = 110.dp)
 
     @Composable
-    private fun Registry(content: @Composable () -> Unit) {
+    private fun Registry(glass: BarGlass = BarGlass.None, content: @Composable () -> Unit) {
         val registry = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) = Unit
             }
         }
-        CompositionLocalProvider(LocalLiquidGlass provides false, LocalActivityResultRegistryOwner provides registry, content = content)
+        CompositionLocalProvider(LocalBarGlass provides glass, LocalActivityResultRegistryOwner provides registry, content = content)
     }
 
     @Composable
@@ -125,6 +127,22 @@ class ScreenshotsTest {
 
     @Test
     fun settings() = paparazzi.snapshot { Frame(AppTab.Settings, visibleTabs(connected = true)) { SettingsPage(page, {}) {} } }
+
+    /** The bar on Android 9 to 11: the page shows through it, unblurred. */
+    @Test
+    fun clearBar() = paparazzi.snapshot {
+        Registry(BarGlass.Clear) {
+            Column {
+                for (dark in listOf(false, true)) MouseSarTheme(dark) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        val behind = rememberLayerBackdrop()
+                        Box(Modifier.fillMaxSize().layerBackdrop(behind).background(MaterialTheme.colorScheme.surface)) { SettingsPage(page, {}) {} }
+                        LiquidNavBar(behind, visibleTabs(connected = true), AppTab.Settings, {}, Modifier.align(Alignment.Center).padding(24.dp))
+                    }
+                }
+            }
+        }
+    }
 
     /** Drawn with Android 16's own colours, which are all but the same in the dark: the cards must still show on the page. */
     @Test

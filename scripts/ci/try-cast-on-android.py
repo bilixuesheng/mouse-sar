@@ -1,7 +1,7 @@
 """Pairs the real app on a running emulator with the fake 电脑端, opens 投屏 and looks at the screen: is the picture there,
 at its place and whole? Also with the keyboard panel open, sideways, and after leaving the app and coming back. And does
 the cursor, which the phone draws over it (the system's in 接管光标, its own otherwise), go with a finger: on the 触控板, and on
-the picture as a touch screen, which the app has to remember when it is started again?
+the picture as a touch screen, which the app has to remember when it is started again? Before that, a look at the bar's glass.
 
 Decoders draw straight onto the screen, beside everything Android's tests can see, so only a screenshot of a running
 system shows a black picture.
@@ -90,6 +90,13 @@ class Screen:
                 if r > 200 and g < 60 and 150 < b < 230: pink.append((x, y))
         return (min(x for x, _ in pink), min(y for _, y in pink)) if pink else None
 
+    def differs(self, other, box):
+        """Whether more than a few pixels within [box] are not the same on the [other] one."""
+        left, top, right, bottom = box
+        places = [(y * self.width + x) * 4 for y in range(top, bottom, 2) for x in range(left, right, 2)]
+        changed = sum(any(abs(a - b) > 2 for a, b in zip(self.pixels[at:at + 3], other.pixels[at:at + 3])) for at in places)
+        return changed > len(places) / 100
+
     def save(self, name):
         rows = b"".join(b"\0" + bytes(self.pixels[y * self.width * 4:(y + 1) * self.width * 4]) for y in range(self.height))
         chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
@@ -104,8 +111,12 @@ def nodes():
     return re.findall(r"<node [^>]*>", adb("exec-out", "cat", "/sdcard/ui.xml").decode(errors="replace"))
 
 
+def bounds(node):
+    return tuple(map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups()))
+
+
 def centre(node):
-    left, top, right, bottom = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
+    left, top, right, bottom = bounds(node)
     return (left + right) // 2, (top + bottom) // 2
 
 
@@ -186,6 +197,29 @@ def start(*extras):
     shell(" ".join(["am start -W -n", f"{APP}/.MainActivity", *extras]))
 
 
+def check_bar():
+    """The page shows through the bar as it is now, also when it has been scrolled, and the bubble swells over the bar while held."""
+    start("--es", f"{APP}.TAB", "Settings")
+    tab = until("设置页", lambda: next((n for n in nodes() if 'content-desc="设置"' in n), None), 20)
+    time.sleep(2 * PATIENCE)
+    (left, top, right, bottom), (x, y) = bounds(tab), centre(tab)
+    dp = (bottom - top) / 56
+    still = Screen()
+    page = still.height // 2
+    shell(f"input swipe {x} {page} {x} {page - round(45 * dp)} 600")
+    time.sleep(2 * PATIENCE)
+    scrolled = Screen()
+    scrolled.save("bar")
+    finger = subprocess.Popen(["adb", "shell", f"input swipe {x} {y} {x} {y} {round(3000 * PATIENCE)}"])
+    time.sleep(1.5 * PATIENCE)
+    held = Screen()
+    held.save("bar-held")
+    finger.wait()
+    assert still.differs(scrolled, (left, top, right, bottom)), "页面滚动后，底栏玻璃里的画面应该跟着变"
+    assert scrolled.differs(held, (left, round(top - 12 * dp), right, round(top - 7 * dp))), "按住底栏时，气泡应该放大到栏的外面"
+    print("bar: 底栏跟着页面变，按住会放大")
+
+
 def run(devpc_log):
     log = lambda: devpc_log.read_text(errors="replace")
     pin = until("电脑端的 PIN", lambda: re.search(r"PIN (\d{6})", log()), 20)[1]
@@ -222,6 +256,8 @@ def run(devpc_log):
     close_keyboard()
     tap(*pair)
     until("手机连上电脑端", lambda: re.search(r"已连接：\S", log()), 30)
+
+    check_bar()
 
     # 接管光标: the phone draws the system's cursor, which the fake 电脑端 has not in its picture.
     start("--es", f"{APP}.TAB", "Cast")

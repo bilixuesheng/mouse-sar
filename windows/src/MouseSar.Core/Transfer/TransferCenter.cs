@@ -36,6 +36,7 @@ public sealed class TransferCenter(
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Lock _lock = new();
     private readonly List<Item> _items = [];
+    private readonly Lock _clipboardOrder = new(); // so that text from a 手机端 is never compared with what the clipboard had before it; taken before _lock
     private readonly Dictionary<int, string?> _syncing = []; // 手机端 that follow the clipboard, and the last text each has
     private int _nextId;
     private bool _listening;
@@ -122,9 +123,12 @@ public sealed class TransferCenter(
         switch (message)
         {
             case ClipboardText { Text.Length: > 0 } t:
-                lock (_lock)
-                    if (_syncing.ContainsKey(from.Id)) _syncing[from.Id] = t.Text; // it has this one already
-                clipboard.WriteText(t.Text);
+                lock (_clipboardOrder)
+                {
+                    lock (_lock)
+                        if (_syncing.ContainsKey(from.Id)) _syncing[from.Id] = PhoneLines(t.Text); // it has this one already
+                    clipboard.WriteText(t.Text);
+                }
                 TextReceived?.Invoke(from, t.Text);
                 break;
             case RequestClipboard:
@@ -193,19 +197,28 @@ public sealed class TransferCenter(
     private void Sync()
     {
         lock (_lock) if (_syncing.Count == 0) return;
-        var content = clipboard.Read();
-        if (content.Private || content.Text is not { Length: > 0 } text || Encoding.UTF8.GetByteCount(text) > ClipboardText.MaxBytes) return;
+        string text;
         List<int> behind;
-        lock (_lock)
+        lock (_clipboardOrder)
         {
-            behind = [.. _syncing.Where(s => s.Value != text).Select(s => s.Key)];
-            foreach (var id in behind) _syncing[id] = text;
+            var content = clipboard.Read();
+            if (content.Private || content.Text is not { Length: > 0 } read || Encoding.UTF8.GetByteCount(read) > ClipboardText.MaxBytes) return;
+            text = PhoneLines(read);
+            lock (_lock)
+            {
+                behind = [.. _syncing.Where(s => s.Value != text).Select(s => s.Key)];
+                foreach (var id in behind) _syncing[id] = text;
+            }
         }
         foreach (var id in behind) Outgoing?.Invoke(id, new ClipboardText(text));
     }
 
+    /// <summary>With the line ends of a 手机端: the clipboard here has those of Windows, also in what came from one.</summary>
+    private static string PhoneLines(string text) => text.Replace("\r\n", "\n");
+
     private void SendText(int deviceId, string text)
     {
+        text = PhoneLines(text);
         lock (_lock)
             if (_syncing.ContainsKey(deviceId)) _syncing[deviceId] = text;
         Outgoing?.Invoke(deviceId, new ClipboardText(text));

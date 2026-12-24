@@ -24,5 +24,17 @@ enum class CursorMode(val label: String) {
     fun toggled(): CursorMode = if (this == Takeover) Independent else Takeover
 }
 
-/** Whether the tab bar is liquid glass: only where the system can blur (Android 12+); below, a plain tinted capsule. */
-fun hasLiquidGlass(sdkInt: Int): Boolean = sdkInt >= 31
+/** What the tab bar is made of. */
+enum class BarGlass {
+    /** Blurs the page behind it, and from Android 13 refracts it. */
+    Liquid,
+
+    /** See-through, with the same rim, shadow and motion. */
+    Clear,
+
+    /** Plain colours. */
+    None,
+}
+
+/** The best glass this system can draw: blurring takes Android 12. */
+fun barGlass(sdkInt: Int): BarGlass = if (sdkInt >= 31) BarGlass.Liquid else BarGlass.Clear
