@@ -5,11 +5,11 @@ import org.junit.jupiter.api.Test
 
 class ShellPolicyTest {
     @Test
-    fun `the bar is liquid glass from Android 12 and a plain capsule on Android 9 to 11`() {
-        assertEquals(true, hasLiquidGlass(sdkInt = 31))
-        assertEquals(true, hasLiquidGlass(sdkInt = 36))
-        assertEquals(false, hasLiquidGlass(sdkInt = 30))
-        assertEquals(false, hasLiquidGlass(sdkInt = 28))
+    fun `the bar's glass blurs from Android 12 and is clear on Android 9 to 11`() {
+        assertEquals(BarGlass.Liquid, barGlass(sdkInt = 31))
+        assertEquals(BarGlass.Liquid, barGlass(sdkInt = 36))
+        assertEquals(BarGlass.Clear, barGlass(sdkInt = 30))
+        assertEquals(BarGlass.Clear, barGlass(sdkInt = 28))
     }
 
     @Test

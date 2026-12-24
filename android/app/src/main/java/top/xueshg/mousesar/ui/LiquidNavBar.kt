@@ -28,7 +28,8 @@ import com.kyant.backdrop.Backdrop
 import top.xueshg.mousesar.R
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.AppTab
-import top.xueshg.mousesar.shell.hasLiquidGlass
+import top.xueshg.mousesar.shell.BarGlass
+import top.xueshg.mousesar.shell.barGlass
 import top.xueshg.mousesar.ui.liquid.LiquidTabs
 import top.xueshg.mousesar.ui.liquid.LocalLiquidTabAccent
 
@@ -42,17 +43,13 @@ private fun AppTab.icon(selected: Boolean): Int = when (this) {
     AppTab.Settings -> if (selected) R.drawable.ic_tab_settings_filled else R.drawable.ic_tab_settings
 }
 
-/**
- * False draws the bar in plain colours without touching the glass library: below Android 12, where there is no blur
- * and the page behind the glass is not redrawn (seen on Android 9: the bar keeps showing what was scrolled away), and
- * in screenshot tests, whose renderer has no RuntimeShader.
- */
-val LocalLiquidGlass = staticCompositionLocalOf { hasLiquidGlass(Build.VERSION.SDK_INT) }
+/** The glass of the bar while 液态玻璃导航栏 is on. Screenshot tests set another: their renderer has no RuntimeShader. */
+val LocalBarGlass = staticCompositionLocalOf { barGlass(Build.VERSION.SDK_INT) }
 
 /**
  * The liquid glass tab bar, the same one Ghost Downloader's Android app uses (Kyant's AndroidLiquidGlass): the page
  * behind is blurred and refracted through the capsule, the selected tab sits in a bubble that swells while pressed and
- * can be dragged along the bar. Refraction needs Android 13; below Android 12 there is no glass, but the same motion.
+ * can be dragged along the bar. Refraction needs Android 13; below Android 12 the page shows through unblurred.
  * It lies along the bottom, or with [vertical] stands at the side. [backdrop] must be opaque: where it is not, what lies
  * behind the bar shows through the glass a second time, sharp and in its own place.
  */
@@ -78,7 +75,8 @@ fun LiquidNavBar(
                     onSelect(tab)
                 }
             },
-            backdrop = backdrop.takeIf { LocalLiquidGlass.current && AppSettings.get(view.context).liquidGlass },
+            backdrop = backdrop,
+            glass = if (AppSettings.get(view.context).liquidGlass) LocalBarGlass.current else BarGlass.None,
             tabLabels = tabs.map { it.label },
             vertical = vertical,
             modifier = if (vertical) {

@@ -1,6 +1,5 @@
 package top.xueshg.mousesar.settings
 
-import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,7 +29,6 @@ import top.xueshg.mousesar.ui.SubPage
 import top.xueshg.mousesar.ui.SubPageFrame
 import top.xueshg.mousesar.ui.SwitchRow
 import top.xueshg.mousesar.ui.hasDynamicColor
-import top.xueshg.mousesar.shell.hasLiquidGlass
 import top.xueshg.mousesar.update.UpdateSection
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -122,9 +120,7 @@ fun AppearanceSettings(onBack: () -> Unit) = SubPageFrame("外观", onBack) {
         }
     }
     SettingGroup("效果") {
-        if (hasLiquidGlass(Build.VERSION.SDK_INT)) {
-            SwitchRow("液态玻璃导航栏", "关闭后更省电", settings.liquidGlass) { settings.liquidGlass = it }
-        }
+        SwitchRow("液态玻璃导航栏", "关闭后更省电", settings.liquidGlass) { settings.liquidGlass = it }
         SwitchRow("开屏动画", "启动时独立光标点开界面", settings.openingAnimation) { settings.openingAnimation = it }
     }
 }
