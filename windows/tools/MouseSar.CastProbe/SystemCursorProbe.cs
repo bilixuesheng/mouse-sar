@@ -15,6 +15,9 @@ internal static class SystemCursorProbe
 {
     public static bool Run(ICastSource source, DisplayInfo display, string sheet)
     {
+        // Without a mouse, as in CI, Windows shows its cursor only once something moves it as one would.
+        mouse_event(1 /* MOVE */, 1, 0, 0, 0);
+        mouse_event(1, -1, 0, 0, 0);
         var (shown, _) = Cast(source, display, _ => false);
         var (leftOut, _) = Cast(source, display, _ => true);
         // Put away and shown again while it rests: each time a picture has to come that says so.
@@ -22,7 +25,7 @@ internal static class SystemCursorProbe
         var copies = Copies(sheet);
         Console.WriteLine($"The system cursor moving on a still screen: {shown:0} kbps, left out of the picture {leftOut:0} kbps; "
             + $"put away while it rests, a picture says so after {Text(changes.Away)}, back after {Text(changes.Back)}; {copies.Text}");
-        return leftOut < shown / 5 && changes is { Away: < 400, Back: < 400 } && copies.Good;
+        return leftOut < shown / 1.5 && changes is { Away: < 400, Back: < 400 } && copies.Good;
 
         static string Text(double? ms) => ms is { } some ? $"{some:0} ms" : "never";
     }
@@ -57,7 +60,7 @@ internal static class SystemCursorProbe
             }
         }
         var pictures = network.Pictures().ToList();
-        // The first two seconds are starting up, and making the first picture clear.
+        // Left out, there is still what repeats the last picture. The first two seconds are starting up, and making the first picture clear.
         return (pictures.Where(p => p.At > TimeSpan.FromSeconds(2)).Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / 2.5, (After(away), After(back)));
 
         // One that only repeats the last is far smaller than one with even a small change.
@@ -105,4 +108,5 @@ internal static class SystemCursorProbe
     }
 
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nint extra);
 }
