@@ -445,6 +445,8 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
             c.AngularVelocity += acceleration * dt;
             c.Angle += c.AngularVelocity * dt;
         }
+        // It would go on swaying by less and less for minutes: stop, so a resting cursor needs no more drawing.
+        if (target == 0 && Math.Abs(c.Angle) < 0.05 && Math.Abs(c.AngularVelocity) < 0.5) (c.Angle, c.AngularVelocity) = (0, 0);
     }
 
     /// <summary>
