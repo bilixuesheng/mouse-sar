@@ -92,7 +92,8 @@ public sealed class VideoSender : IDisposable
         {
             lock (_lock)
             {
-                if (_caster is { } caster) caster.SystemCursorShown = _cursorShown;
+                try { if (_caster is { } caster) caster.SystemCursorShown = _cursorShown; }
+                catch (Exception) { } // failing just now, say as its display is unplugged; the next one is told as it starts
             }
         });
     }

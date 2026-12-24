@@ -66,6 +66,24 @@ public sealed class VideoSenderTests : IDisposable
     }
 
     [Fact]
+    public void The_system_cursor_stays_out_of_the_picture_whoever_makes_it_next()
+    {
+        var sender = Start();
+        FakeCaster Caster(int i) { lock (_source.Casters) return _source.Casters[i]; }
+        Assert.True(Caster(0).SystemCursorShown);
+
+        Caster(0).UnplugsItself = true;
+        sender.ShowSystemCursor(false); // its display is gone just now, which must not take the app with it
+        Assert.True(SpinWait.SpinUntil(() => Caster(0).Told == 2, 5000));
+        Caster(0).Break(new InvalidOperationException("E_UNEXPECTED"));
+
+        Assert.True(SpinWait.SpinUntil(() => { lock (_source.Casters) return _source.Casters.Count == 2; }, 5000));
+        Assert.False(Caster(1).SystemCursorShown);
+        sender.ShowSystemCursor(true);
+        Assert.True(SpinWait.SpinUntil(() => Caster(1).SystemCursorShown, 5000));
+    }
+
+    [Fact]
     public void A_driver_that_breaks_while_running_makes_it_go_the_compatible_way()
     {
         _source.OnStart = caster =>
@@ -259,7 +277,20 @@ public sealed class VideoSenderTests : IDisposable
         public void Resize(int width, int height) => Resized?.Invoke(width, height);
         public void Start(Action<byte[], bool, long> output, Func<bool> ready) { (Output, Ready) = (output, ready); onStart(this); }
         public void SetBitrate(int kbps) { }
-        public bool SystemCursorShown { get; set; }
+        public bool UnplugsItself { get; set; }
+        public int Told { get; private set; }
+
+        public bool SystemCursorShown
+        {
+            get;
+            set
+            {
+                Told++;
+                if (UnplugsItself) throw new ObjectDisposedException("the session");
+                field = value;
+            }
+        }
+
         public void RequestKeyframe() => KeyframesRequested++;
         public void Dispose() => Disposed = true;
     }
