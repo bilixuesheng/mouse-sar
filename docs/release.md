@@ -4,7 +4,7 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `MouseSar-<版本>-win-x64-setup.exe` | Windows 安装包（Inno Setup，需要管理员权限，装到 Program Files） |
+| `MouseSar-<版本>-win-x64-setup.exe` | Windows 安装包（Inno Setup，中文界面，需要管理员权限；有 D 盘时默认装到 `D:\Mouse SAR`，没有就装到 Program Files，装过的沿用原来的位置） |
 | `MouseSar-<版本>-win-x64-portable.zip` | Windows 便携版，解压后运行 `MouseSar\MouseSar.exe` |
 | `MouseSar-<版本>-android.apk` | 安卓 APK，用固定签名密钥签名 |
 | `SHA256SUMS.txt` | 以上文件的 SHA256，`sha256sum` 格式（`<64 位小写十六进制>  <文件名>`，每行一个），应用内更新用它校验 |
@@ -51,6 +51,3 @@ MOUSESAR_KEYSTORE_FILE=... MOUSESAR_KEYSTORE_PASSWORD=... MOUSESAR_KEY_ALIAS=...
 python scripts/release/release.py checksums dist       # 写 dist/SHA256SUMS.txt
 ```
 
-## 已知限制
-
-- 安装包界面是 Inno Setup 自带的英文（简体中文语言文件不是 Inno Setup 官方自带的）。
