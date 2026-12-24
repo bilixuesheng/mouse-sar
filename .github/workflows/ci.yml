@@ -26,7 +26,7 @@ jobs:
       - name: Smoke test (the portable app starts and keeps running)
         shell: pwsh
         run: |
-          Expand-Archive (Get-Item dist/*.zip).FullName -DestinationPath smoke
+          Expand-Archive (Get-Item dist/*-portable.zip).FullName -DestinationPath smoke
           if (-not (Test-Path smoke/MouseSar/MouseSar.pri)) { throw "MouseSar.pri (compiled XAML) is missing from the build" }
           $log = Join-Path $env:LOCALAPPDATA "MouseSar\crash.log"
           $app = Start-Process smoke/MouseSar/MouseSar.exe -PassThru
