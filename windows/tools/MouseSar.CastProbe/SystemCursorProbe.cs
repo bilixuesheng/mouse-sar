@@ -25,7 +25,7 @@ internal static class SystemCursorProbe
         var copies = Copies(sheet);
         Console.WriteLine($"The system cursor moving on a still screen: {shown:0} kbps, left out of the picture {leftOut:0} kbps; "
             + $"put away while it rests, a picture says so after {Text(changes.Away)}, back after {Text(changes.Back)}; {copies.Text}");
-        return leftOut < shown / 1.5 && changes is { Away: < 200, Back: < 200 } && copies.Good;
+        return leftOut < shown / 1.5 && changes is { Away: < 1500, Back: < 1500 } && copies.Good;
 
         static string Text(double? ms) => ms is { } some ? $"{some:0} ms" : "never";
     }
@@ -65,14 +65,11 @@ internal static class SystemCursorProbe
         // Left out, there is still what repeats the last picture. The first two seconds are starting up, and making the first picture clear.
         return (pictures.Where(p => p.At > TimeSpan.FromSeconds(2)).Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / 2.5, (After(away), After(back)));
 
-        // What the screen had last is sent again every 500 ms while nothing changes, but every 100 ms right after a new one.
+        // The cast starts again, with a whole picture.
         double? After(TimeSpan? change)
         {
             if (change is not { } at) return null;
-            Console.WriteLine($"  Pictures around {at.TotalMilliseconds:0} ms: "
-                + string.Join(", ", pictures.Where(p => p.At > at - TimeSpan.FromSeconds(1) && p.At < at + TimeSpan.FromSeconds(1.2)).Select(p => $"{(p.At - at).TotalMilliseconds:0} ({p.Frame.Data.Length} B)")));
-            var after = pictures.Where(p => p.At > at && p.At < at + TimeSpan.FromSeconds(1)).ToList();
-            return after.Count >= 6 ? (after[0].At - at).TotalMilliseconds : null;
+            return pictures.FirstOrDefault(p => p.At > at && p.Frame.Keyframe) is { Frame: not null } whole ? (whole.At - at).TotalMilliseconds : null;
         }
     }
 

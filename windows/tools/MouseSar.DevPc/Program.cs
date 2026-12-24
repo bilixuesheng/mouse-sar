@@ -181,6 +181,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
 
         public void Start(Action<byte[], bool, long> output, Func<bool> ready)
         {
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} 画面里{(spec.SystemCursor ? "有" : "没有")}系统光标");
             if (path == "broken" && !spec.Compatible) return;
             var frames = AccessUnits(File.ReadAllBytes(path == "broken" ? Environment.GetEnvironmentVariable("DEVPC_VIDEO")! : path));
             new Thread(() =>
@@ -195,7 +196,6 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
         }
 
         public void SetBitrate(int kbps) { }
-        public bool SystemCursorShown { set => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} 画面里{(value ? "有" : "没有")}系统光标"); }
         public void RequestKeyframe() { }
         public void Dispose() => _stop.Cancel();
 

@@ -64,7 +64,8 @@ public interface ICastSource
 /// <param name="Compatible">
 /// Avoid everything that depends on the graphics driver (GPU conversion, hardware encoding): slower, but works everywhere.
 /// </param>
-public sealed record CastSpec(CastTarget Target, int Width, int Height, int Fps, int BitrateKbps, bool Compatible);
+/// <param name="SystemCursor">Whether the system cursor is in the picture of a display; a window's never has it.</param>
+public sealed record CastSpec(CastTarget Target, int Width, int Height, int Fps, int BitrateKbps, bool Compatible, bool SystemCursor);
 
 /// <summary>Captures and encodes one display or window to H.264 until disposed.</summary>
 public interface ICaster : IDisposable
@@ -92,9 +93,6 @@ public interface ICaster : IDisposable
     void Start(Action<byte[], bool, long> output, Func<bool> ready);
 
     void SetBitrate(int kbps);
-
-    /// <summary>Whether the system cursor is in the picture of a display; a window's never has it. May change at any time.</summary>
-    bool SystemCursorShown { set; }
 
     void RequestKeyframe();
 }

@@ -66,21 +66,34 @@ public sealed class VideoSenderTests : IDisposable
     }
 
     [Fact]
-    public void The_system_cursor_stays_out_of_the_picture_whoever_makes_it_next()
+    public void A_running_cast_starts_again_when_the_system_cursor_goes_in_or_out_of_its_picture()
     {
         var sender = Start();
-        FakeCaster Caster(int i) { lock (_source.Casters) return _source.Casters[i]; }
-        Assert.True(Caster(0).SystemCursorShown);
+        Assert.True(_source.Specs.Single().SystemCursor);
 
-        Caster(0).UnplugsItself = true;
-        sender.ShowSystemCursor(false); // its display is gone just now, which must not take the app with it
-        Assert.True(SpinWait.SpinUntil(() => Caster(0).Told == 2, 5000));
-        Caster(0).Break(new InvalidOperationException("E_UNEXPECTED"));
-
-        Assert.True(SpinWait.SpinUntil(() => { lock (_source.Casters) return _source.Casters.Count == 2; }, 5000));
-        Assert.False(Caster(1).SystemCursorShown);
+        sender.ShowSystemCursor(false);
+        Assert.True(SpinWait.SpinUntil(() => Started() == 2, 5000));
+        sender.ShowSystemCursor(false); // it is out already
         sender.ShowSystemCursor(true);
-        Assert.True(SpinWait.SpinUntil(() => Caster(1).SystemCursorShown, 5000));
+        Assert.True(SpinWait.SpinUntil(() => Started() == 3, 5000));
+        sender.Retarget(new WindowTarget(1, "记事本", 800, 600), new CastSettings(0, 0, 60));
+        sender.ShowSystemCursor(false); // a window has none anyway
+        sender.Retarget(Screen, new CastSettings(0, 0, 60));
+
+        lock (_source.Casters) Assert.Equal([true, false, true, true, false], _source.Specs.Select(s => s.SystemCursor));
+
+        int Started() { lock (_source.Casters) return _source.Casters.Count; }
+    }
+
+    [Fact]
+    public void Told_before_it_starts_it_starts_only_once()
+    {
+        _sender = new VideoSender(_pc, _source, Screen, new CastSettings(0, 0, 60));
+        _sender.ShowSystemCursor(false);
+        _sender.Start();
+        Thread.Sleep(100);
+
+        lock (_source.Casters) Assert.False(_source.Specs.Single().SystemCursor);
     }
 
     [Fact]
@@ -277,20 +290,6 @@ public sealed class VideoSenderTests : IDisposable
         public void Resize(int width, int height) => Resized?.Invoke(width, height);
         public void Start(Action<byte[], bool, long> output, Func<bool> ready) { (Output, Ready) = (output, ready); onStart(this); }
         public void SetBitrate(int kbps) { }
-        public bool UnplugsItself { get; set; }
-        public int Told { get; private set; }
-
-        public bool SystemCursorShown
-        {
-            get;
-            set
-            {
-                Told++;
-                if (UnplugsItself) throw new ObjectDisposedException("the session");
-                field = value;
-            }
-        }
-
         public void RequestKeyframe() => KeyframesRequested++;
         public void Dispose() => Disposed = true;
     }

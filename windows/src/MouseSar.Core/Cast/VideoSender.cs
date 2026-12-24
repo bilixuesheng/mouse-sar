@@ -39,6 +39,9 @@ public sealed class VideoSender : IDisposable
     private volatile bool _ended;
     private volatile bool _cursorShown = true;
 
+    /// <summary>Whether the running caster has it in its picture.</summary>
+    private bool _cursorInPicture;
+
     /// <param name="compatible">Start in the compatible way right away.</param>
     /// <param name="patience">How long a caster may take to produce its first picture (default 3 s).</param>
     public VideoSender(Stream stream, ICastSource source, CastTarget target, CastSettings settings, bool compatible = false, TimeSpan? patience = null)
@@ -84,18 +87,14 @@ public sealed class VideoSender : IDisposable
         Restart(resetRate: true);
     }
 
-    /// <summary>Whether the system cursor is in the picture of a display. Does not wait, not even for a caster that is starting.</summary>
+    /// <summary>Whether the system cursor is in the picture of a display. A running cast
+    /// starts again if that changes. Does not wait for it.</summary>
     public void ShowSystemCursor(bool shown)
     {
         _cursorShown = shown;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            lock (_lock)
-            {
-                try { if (_caster is { } caster) caster.SystemCursorShown = _cursorShown; }
-                catch (Exception) { } // failing just now, say as its display is unplugged; the next one is told as it starts
-            }
-        });
+        // Windows would let a running caster change that too, but tells only with the next change on the screen: until then the
+        // old cursor would stay in the picture. A new one starts with what is there now.
+        ThreadPool.QueueUserWorkItem(_ => Restart(resetRate: false, onlyForCursor: true));
     }
 
     public void RequestKeyframe()
@@ -122,12 +121,13 @@ public sealed class VideoSender : IDisposable
         Restart(resetRate: true);
     }
 
-    private void Restart(bool resetRate, int? maxHeight = null)
+    private void Restart(bool resetRate, int? maxHeight = null, bool onlyForCursor = false)
     {
         Exception? problem = null;
         lock (_lock)
         {
             if (_ended) return;
+            if (onlyForCursor && (_caster is null || _target is WindowTarget || _cursorInPicture == _cursorShown)) return;
             var generation = ++_generation;
             _caster?.Dispose();
             _caster = null;
@@ -141,10 +141,10 @@ public sealed class VideoSender : IDisposable
             ICaster? caster = null;
             try
             {
-                caster = _source.Create(new CastSpec(_target, width, height, fps, _rate.BitrateKbps, _compatible));
+                _cursorInPicture = _cursorShown;
+                caster = _source.Create(new CastSpec(_target, width, height, fps, _rate.BitrateKbps, _compatible, _cursorInPicture));
                 caster.Failed += e => ThreadPool.QueueUserWorkItem(_ => OnCasterFailed(generation, e));
                 caster.Resized += (w, h) => ThreadPool.QueueUserWorkItem(_ => OnResized(generation, w, h));
-                caster.SystemCursorShown = _cursorShown;
                 _caster = caster;
                 var parameterSets = new H264ParameterSets();
                 caster.Start((data, keyframe, pts) => OnEncoded(generation, caster, parameterSets, data, keyframe, pts), Ready);
