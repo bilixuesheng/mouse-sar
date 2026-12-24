@@ -25,6 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The program that it is part of is for the .NET Framework. -->
+    <Compile Include="..\..\src\MouseSar.Updater\Swap.cs" Link="Swap.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\MouseSar.Core\MouseSar.Core.csproj" />
   </ItemGroup>
 

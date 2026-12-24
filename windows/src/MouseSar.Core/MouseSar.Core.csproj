@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\protocol\release-key.pem" LogicalName="release-key.pem" />
+  </ItemGroup>
+
 </Project>

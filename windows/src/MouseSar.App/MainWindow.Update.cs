@@ -4,13 +4,14 @@ using MouseSar.Core.Update;
 
 namespace MouseSar.App;
 
-/// <summary>应用内更新: check when the window opens, then 下载并安装 the Inno Setup installer from the fastest source.</summary>
+/// <summary>应用内更新: check when the window opens, then one press swaps the files that have changed.</summary>
 public sealed partial class MainWindow
 {
     /// <summary>The window may be opened often, and Mouse SAR run for weeks.</summary>
     private static readonly TimeSpan CheckAgainAfter = TimeSpan.FromHours(1);
 
-    private AppVersion? _availableUpdate;
+    private Release? _availableUpdate;
+    private string _updateProblem = "";
     private DateTimeOffset _updateCheckedAt;
     private bool _updateBusy;
 
@@ -24,6 +25,21 @@ public sealed partial class MainWindow
         UpdateText.Text = $"当前版本 {CurrentVersion}";
     }
 
+    /// <summary>What the user sees when an update has started Mouse SAR again.</summary>
+    public void ShowUpdated()
+    {
+        BottomItems.SelectedItem = UpdateItem;
+        var stage = Path.Combine(AppContext.BaseDirectory, Updater.StageFolder);
+        var problem = Path.Combine(stage, "problem.txt");
+        if (File.Exists(problem)) _updateProblem = $"更新失败，还是原来的 {CurrentVersion}：{File.ReadAllText(problem)}\n";
+        UpdateText.Text = _updateProblem.Length > 0 ? _updateProblem.TrimEnd() : $"已更新到 {CurrentVersion}。";
+        Task.Run(() =>
+        {
+            try { Directory.Delete(stage, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next update does it */ }
+        });
+    }
+
     private void CheckForUpdateNowAndThen()
     {
         if (DateTimeOffset.Now - _updateCheckedAt > CheckAgainAfter) _ = CheckForUpdateAsync(quiet: true);
@@ -32,7 +48,7 @@ public sealed partial class MainWindow
     private async void OnUpdateClicked(object sender, RoutedEventArgs e)
     {
         if (_availableUpdate is null) await CheckForUpdateAsync(quiet: false);
-        else await DownloadAndInstallAsync(_availableUpdate);
+        else await UpdateAsync(_availableUpdate);
     }
 
     private async Task CheckForUpdateAsync(bool quiet)
@@ -48,8 +64,8 @@ public sealed partial class MainWindow
             UpdateDot.Visibility = _availableUpdate is null ? Visibility.Collapsed : Visibility.Visible;
             if (_availableUpdate is not null)
             {
-                UpdateText.Text = $"发现新版本 {_availableUpdate}（当前 {CurrentVersion}）。";
-                UpdateButton.Content = $"下载并安装 {_availableUpdate}";
+                UpdateText.Text = $"{_updateProblem}发现新版本 {_availableUpdate.Version}（当前 {CurrentVersion}）。下载好后 Mouse SAR 会自己重新打开。";
+                UpdateButton.Content = $"更新到 {_availableUpdate.Version}";
             }
             else if (!quiet)
             {
@@ -67,20 +83,28 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task DownloadAndInstallAsync(AppVersion version)
+    private async Task UpdateAsync(Release release)
     {
         _updateBusy = true;
         UpdateButton.IsEnabled = false;
-        UpdateText.Text = "正在给 GitHub 和镜像测速并下载…";
+        _updateProblem = "";
+        UpdateText.Text = "正在给 GitHub 和镜像测速…";
+        UpdateProgress.IsIndeterminate = true;
+        UpdateProgress.Visibility = Visibility.Visible;
+        var progress = new Progress<double>(part =>
+        {
+            UpdateProgress.IsIndeterminate = false;
+            UpdateProgress.Value = part;
+            UpdateText.Text = $"正在下载 {release.Version}：{part:P0}";
+        });
         try
         {
-            var asset = $"MouseSar-{version}-win-x64-setup.exe";
-            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "MouseSar-update")).FullName;
-            var path = Path.Combine(dir, asset);
-            var source = await NewUpdater().DownloadAsync(version, asset, path);
-            UpdateText.Text = $"下载完成，SHA256 校验通过（来自 {new Uri(source).Host}）。正在启动安装程序…";
-            // The installer upgrades the existing install (same AppId) and offers to restart Mouse SAR.
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            var (updater, program) = (NewUpdater(), AppContext.BaseDirectory);
+            var stage = Path.Combine(program, Updater.StageFolder);
+            await Task.Run(() => updater.StageAsync(release, program, progress));
+            var swap = Path.Combine(stage, Updater.SwapProgram);
+            File.Copy(Path.Combine(program, Updater.SwapProgram), swap);
+            Process.Start(new ProcessStartInfo(swap, [Environment.ProcessId.ToString()]) { UseShellExecute = false });
             _exit();
         }
         catch (Exception ex)
@@ -91,6 +115,7 @@ public sealed partial class MainWindow
         finally
         {
             _updateBusy = false;
+            UpdateProgress.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -104,8 +129,10 @@ public sealed partial class MainWindow
             UpdateText.Text = $"镜像地址必须以 https:// 开头：{invalid}";
             return;
         }
-        _background.Change(Settings with { UpdateMirrors = mirrors.Count == 0 ? null : mirrors });
+        // Left as it was, it stays the built-in one, which later versions keep up to date.
+        var builtIn = mirrors.Count == 0 || mirrors.SequenceEqual(Updater.BuiltInMirrors);
+        _background.Change(Settings with { UpdateMirrors = builtIn ? null : mirrors });
         MirrorsBox.Text = string.Join("\r", Settings.UpdateMirrors ?? Updater.BuiltInMirrors);
-        UpdateText.Text = mirrors.Count == 0 ? "已恢复内置镜像列表。" : $"已保存 {mirrors.Count} 个镜像。";
+        UpdateText.Text = builtIn ? "已恢复内置镜像列表。" : $"已保存 {mirrors.Count} 个镜像。";
     }
 }

@@ -1,10 +1,14 @@
 package top.xueshg.mousesar.core.update
 
 import java.io.File
-import java.io.FileNotFoundException
+import java.security.KeyFactory
 import java.security.MessageDigest
-import java.util.concurrent.Callable
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Release version 主.次.修订, as in the `v1.2.3` release tags. */
 data class AppVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<AppVersion> {
@@ -21,12 +25,10 @@ data class AppVersion(val major: Int, val minor: Int, val patch: Int) : Comparab
     }
 }
 
-class TimedText(val body: String, val elapsedMs: Long)
-
 /** Network access for the [Updater]. The real one is HTTP; tests use a fake. Both methods block and throw on failure. */
 interface UpdateTransport {
-    /** GETs a small text resource and says how long it took (the 测速 result). [FileNotFoundException] when it is not there. */
-    fun fetchText(url: String): TimedText
+    /** GETs a small text resource. */
+    fun fetchText(url: String): String
 
     /** Downloads [url] to [dest], overwriting it. */
     fun download(url: String, dest: File)
@@ -34,77 +36,146 @@ interface UpdateTransport {
 
 class UpdateFailedException(message: String) : Exception(message)
 
+/** A release on GitHub, and the SHA-256 that its signed list gives for each of its files. */
+class Release(val version: AppVersion, val sha256: Map<String, String>)
+
 /**
- * 更新器: checks GitHub Releases for a newer version and downloads a release asset from the fastest
- * of GitHub 直连 and the mirrors, verified against the release's SHA256SUMS.txt; a source whose file
- * fails verification is dropped for the next fastest. Blocking: call it off the main thread.
+ * 更新器: checks GitHub Releases for a newer version and downloads a release asset from GitHub or a mirror, whichever
+ * answers first; from the next one if that gives something else than the release has. All of it also works through a mirror
+ * alone, and none has to be trusted: the release's list of files is signed. Blocking: call it off the main thread.
  *
  * @param mirrors mirror URL prefixes (the GitHub URL is appended); null = [BUILT_IN_MIRRORS].
+ * @param key the public key that the list is signed for (PEM).
  */
-class Updater(private val transport: UpdateTransport, mirrors: List<String>? = null) {
+class Updater(private val transport: UpdateTransport, mirrors: List<String>? = null, private val key: String = releaseKey()) {
     private val sources = (listOf(DIRECT) + (mirrors ?: BUILT_IN_MIRRORS).map(::normalizeMirror)).distinct()
 
-    /** The latest release version if it is newer than [current], else null. */
-    fun checkForUpdate(current: AppVersion): AppVersion? {
-        val json = try {
-            transport.fetchText(LATEST_RELEASE_API).body
-        } catch (e: FileNotFoundException) {
-            throw UpdateFailedException("Mouse SAR 还没有发布过正式版本，暂时没有可更新的。")
+    /** The latest release if it is newer than [current], else null. */
+    fun checkForUpdate(current: AppVersion): Release? {
+        var latest: Release? = null
+        var forged = false
+        var until = Long.MAX_VALUE
+        asked({ source ->
+            val list = transport.fetchText(source + LATEST_LIST)
+            list to transport.fetchText(source + LATEST_LIST + SIGNATURE_SUFFIX)
+        }) { next ->
+            while (true) {
+                val (list, signature) = (next(until - System.nanoTime()) ?: break).second
+                if (!isSigned(list, signature)) {
+                    // Something else than a list, such as the error page of a mirror, is no forgery.
+                    forged = forged || "MouseSar-" in list
+                    continue
+                }
+                val release = read(list)
+                // A mirror may still have an older one, so the others get a little longer.
+                if (latest == null) until = System.nanoTime() + PATIENCE_NS
+                if (latest.let { it == null || release.version > it.version }) latest = release
+            }
         }
-        // tag_name occurs once in a release object, so a full JSON parser is not needed.
-        val tag = Regex(""""tag_name"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
-            ?: throw UpdateFailedException("GitHub 返回的版本信息无法识别。")
-        return AppVersion.parse(tag).takeIf { it > current }
+        val release = latest ?: throw UpdateFailedException(
+            if (forged) "收到的发布清单签名不对，没有采用。" else "连不上 GitHub，镜像也都连不上。可以换一个更新镜像再试。",
+        )
+        return release.takeIf { it.version > current }
     }
 
     /**
-     * Downloads [assetName] of release [version] to [dest] and returns the URL it came from.
-     * Throws [UpdateFailedException] if no source gives a file matching SHA256SUMS.txt
-     * (the file is then not left behind).
+     * Downloads [assetName] of [release] to [dest] and returns the URL it came from.
+     * Throws [UpdateFailedException] if no source gives the right file (it is then not left behind).
      */
-    fun download(version: AppVersion, assetName: String, dest: File): String {
-        val release = "https://github.com/$REPO/releases/download/v$version/"
-
-        // 测速: fetch the small SHA256SUMS.txt through every source at once; it is needed anyway.
-        val pool = Executors.newFixedThreadPool(sources.size)
-        val probes = try {
-            pool.invokeAll(sources.map { source -> Callable { source to runCatching { transport.fetchText(source + release + CHECKSUMS_ASSET) }.getOrNull() } })
-                .map { it.get() }
-        } finally {
-            pool.shutdown()
-        }
-        val ranked = probes.filter { it.second != null }.sortedBy { it.second!!.elapsedMs }
-        if (ranked.isEmpty()) throw UpdateFailedException("GitHub 和所有镜像都连不上。")
-
-        // Prefer GitHub's own checksums: a mirror could tamper with both the file and its checksum.
-        val sums = (probes.first { it.first == DIRECT }.second ?: ranked.first().second!!).body
-        val expected = parseSha256Sums(sums)[assetName]
-            ?: throw UpdateFailedException("SHA256SUMS.txt 里没有 $assetName。")
-
+    fun download(release: Release, assetName: String, dest: File): String {
+        val expected = release.sha256[assetName] ?: throw UpdateFailedException("版本 ${release.version} 里没有 $assetName。")
+        val root = "https://github.com/$REPO/releases/download/v${release.version}/"
         val failures = mutableListOf<String>()
-        for ((source, _) in ranked) {
-            val url = source + release + assetName
-            try {
-                transport.download(url, dest)
-                if (sha256Hex(dest) == expected) return url
-                failures += "${sourceName(source)}：SHA256 校验失败"
-            } catch (e: Exception) {
-                failures += "${sourceName(source)}：${e.message}"
+        // 测速: a small file through every source at once. Those that do not answer are not waited for while another works.
+        asked({ source -> transport.fetchText(source + root + LIST_ASSET) }) { next ->
+            while (true) {
+                val source = (next(Long.MAX_VALUE) ?: break).first
+                val url = source + root + assetName
+                try {
+                    transport.download(url, dest)
+                    if (sha256Hex(dest) == expected) return url
+                    failures += "${sourceName(source)}：SHA256 校验失败"
+                } catch (e: Exception) {
+                    failures += "${sourceName(source)}：${e.message}"
+                }
+                dest.delete()
             }
-            dest.delete()
         }
-        throw UpdateFailedException("所有来源都下载失败：\n" + failures.joinToString("\n"))
+        throw UpdateFailedException(
+            if (failures.isEmpty()) "GitHub 和所有镜像都连不上。" else "所有来源都下载失败：\n" + failures.joinToString("\n"),
+        )
+    }
+
+    /**
+     * Asks every source at once. [use] gets a function that waits, at most so many nanoseconds, for the next one that answers
+     * and gives it with its answer; null when no more will come, or none in time.
+     */
+    private inline fun <T : Any, R> asked(crossinline ask: (String) -> T, use: ((Long) -> Pair<String, T>?) -> R): R {
+        val pool = Executors.newFixedThreadPool(sources.size)
+        try {
+            val answers = ExecutorCompletionService<Pair<String, T>?>(pool)
+            for (source in sources) answers.submit { runCatching { source to ask(source) }.getOrNull() }
+            var left = sources.size
+            return use { nanos ->
+                var answer: Pair<String, T>? = null
+                while (answer == null && left > 0) {
+                    val done = answers.poll(nanos, TimeUnit.NANOSECONDS) ?: break
+                    left--
+                    answer = done.get()
+                }
+                answer
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun isSigned(list: String, signature: String): Boolean = runCatching {
+        val der = Base64.getMimeDecoder().decode(key.lines().filterNot { it.startsWith("-----") }.joinToString(""))
+        Signature.getInstance("SHA256withRSA").run {
+            initVerify(KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der)))
+            update(list.toByteArray())
+            verify(Base64.getDecoder().decode(signature.trim()))
+        }
+    }.getOrDefault(false)
+
+    /** The names of its files say which version it is, so that the signature covers that too. */
+    private fun read(list: String): Release {
+        val files = parseSha256Sums(list)
+        return Release(AppVersion.parse(files.keys.firstNotNullOf { FILE_OF_RELEASE.find(it)?.groupValues?.get(1) }), files)
     }
 
     companion object {
         const val REPO = "bilixuesheng/mouse-sar"
-        const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO/releases/latest"
-        const val CHECKSUMS_ASSET = "SHA256SUMS.txt"
+        const val LIST_ASSET = "SHA256SUMS.txt"
+        const val LATEST_LIST = "https://github.com/$REPO/releases/latest/download/$LIST_ASSET"
+
+        /** After the URL of the list: that of its signature (RSA with SHA-256, in Base64). */
+        const val SIGNATURE_SUFFIX = ".sig"
 
         /** Public GitHub download accelerators, used unless the user sets their own list. */
-        val BUILT_IN_MIRRORS = listOf("https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/")
+        val BUILT_IN_MIRRORS = listOf(
+            "https://gh-proxy.com/",
+            "https://gh-proxy.org/",
+            "https://cdn.gh-proxy.org/",
+            "https://edgeone.gh-proxy.org/",
+            "https://hk.gh-proxy.org/",
+            "https://gh.monlor.com/",
+            "https://gitproxy.mrhjx.cn/",
+            "https://fastgit.cc/",
+            "https://github.ednovas.xyz/",
+            "https://ghproxy.monkeyray.net/",
+            "https://gh.nxnow.top/",
+            "https://ghfile.geekertao.top/",
+            "https://ghproxy.net/",
+        )
 
         private const val DIRECT = ""
+        private const val PATIENCE_NS = 2_000_000_000L
+        private val FILE_OF_RELEASE = Regex("""^MouseSar-(\d+\.\d+\.\d+)-""")
+
+        /** protocol/release-key.pem: the public half of the key that the APK is signed with. */
+        private fun releaseKey() = Updater::class.java.getResource("/release-key.pem")!!.readText()
 
         /** The 手机端 asset name of a release, as produced by the release pipeline. */
         fun apkAssetName(version: AppVersion) = "MouseSar-$version-android.apk"

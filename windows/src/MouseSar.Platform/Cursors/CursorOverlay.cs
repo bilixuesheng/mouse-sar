@@ -123,6 +123,9 @@ public sealed class CursorOverlay : IDisposable
     /// <summary>One cursor's window and its drawing surface (a 32-bit premultiplied DIB).</summary>
     private sealed class CursorWindow : IDisposable
     {
+        /// <summary>The windows of all cursors, which do not have to be in front of each other.</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, bool> s_all = new();
+
         private readonly nint _hwnd;
         private nint _dc;
         private nint _bitmap;
@@ -134,6 +137,7 @@ public sealed class CursorOverlay : IDisposable
         private readonly CursorPainter _painter = new();
         private nint _above;
         private long _placedAt;
+        private nint _front;
         private bool _hidden;
         private bool _leftOut;
 
@@ -141,6 +145,7 @@ public sealed class CursorOverlay : IDisposable
         {
             _hwnd = CreateWindowExW(WsExLayered | WsExTransparent | WsExTopmost | WsExToolWindow | WsExNoActivate,
                 ClassName, "Mouse SAR 独立光标", WsPopup, 0, 0, 1, 1, 0, 0, GetModuleHandleW(null), 0);
+            s_all[_hwnd] = true;
             ShowWindow(_hwnd, SwShowNoActivate);
         }
 
@@ -176,7 +181,7 @@ public sealed class CursorOverlay : IDisposable
             // The capture of a single window has nothing of this one anyway.
             LeaveOut(v.LeftOut && v.Window == 0);
             if (v.Window != 0) StayAbove((nint)v.Window);
-            else if (reassertTopmost || _above != 0)
+            else if (reassertTopmost || _above != 0 || IsNewlyCovered())
             {
                 Hide(false);
                 SetWindowPos(_hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
@@ -189,6 +194,23 @@ public sealed class CursorOverlay : IDisposable
             if (leaveOut == _leftOut) return true;
             _leftOut = leaveOut;
             return SetWindowDisplayAffinity(_hwnd, leaveOut ? WdaExcludeFromCapture : WdaNone);
+        }
+
+        /// <summary>
+        /// Whether a window has come in front that was not there when this one was last put on top. Some stay in front of any
+        /// ordinary program (the Start menu, Task Manager when it is always on top): there is no use in trying each frame.
+        /// </summary>
+        private bool IsNewlyCovered()
+        {
+            var front = WindowNative.GetWindow(_hwnd, WindowNative.GwHwndPrev);
+            // The limit: the order can change meanwhile, and then it could go round in circles.
+            for (var i = 0; i < 100 && front != 0 && (!WindowNative.IsWindowVisible(front) || s_all.ContainsKey(front)); i++)
+            {
+                front = WindowNative.GetWindow(front, WindowNative.GwHwndPrev);
+            }
+            var isNew = front != 0 && front != _front;
+            _front = front;
+            return isNew;
         }
 
         /// <summary>Goes right above a window, or above the menu or dialog it has open.</summary>
@@ -246,6 +268,7 @@ public sealed class CursorOverlay : IDisposable
         {
             FreeSurface();
             _painter.Dispose();
+            s_all.TryRemove(_hwnd, out _);
             DestroyWindow(_hwnd);
         }
     }

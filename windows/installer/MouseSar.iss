@@ -51,6 +51,11 @@ Name: "{autodesktop}\Mouse SAR"; Filename: "{app}\MouseSar.exe"; Tasks: desktopi
 ; runascurrentuser: the app only runs with administrator rights, and the user that started Setup may not have them yet.
 Filename: "{app}\MouseSar.exe"; Description: "{cm:LaunchProgram,Mouse SAR}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
+[UninstallDelete]
+; What an update from inside the app may have left, which Setup does not know of.
+Type: filesandordirs; Name: "{app}\.update"
+Type: files; Name: "{app}\MouseSar.*"
+
 [UninstallRun]
 ; Remove the autostart task (SchtasksAutostartPort) so it does not point at a deleted exe.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Mouse SAR"" /F"; Flags: runhidden; RunOnceId: "DeleteAutostartTask"

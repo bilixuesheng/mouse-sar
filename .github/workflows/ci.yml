@@ -53,10 +53,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: ./scripts/ci/try-config-folder.ps1 -Exe smoke/MouseSar/MouseSar.exe -Shots dist
-      - name: Go through the installer page by page, update the running app with it, and uninstall
+      - name: Go through the installer page by page, update the running app with it and from inside, and uninstall
         shell: pwsh
         timeout-minutes: 8
-        run: ./scripts/ci/try-installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Shots dist
+        run: ./scripts/ci/try-installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Portable smoke/MouseSar -Shots dist
       - uses: actions/upload-artifact@v5
         if: always()
         with:

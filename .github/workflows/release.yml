@@ -1,7 +1,8 @@
 # Push a tag like v1.2.3, or run this by hand on main (Actions, Release, Run workflow: the version is the one in VERSION,
 # and the tag is made with the release), to build and publish a GitHub Release with:
-#   MouseSar-<version>-win-x64-setup.exe, MouseSar-<version>-win-x64-portable.zip,
-#   MouseSar-<version>-android.apk and SHA256SUMS.txt.
+#   MouseSar-<version>-win-x64-setup.exe, MouseSar-<version>-win-x64-portable.zip, MouseSar-<version>-win-x64-update.zip,
+#   MouseSar-<version>-android.apk, SHA256SUMS.txt and its signature.
+# Then an old version updates itself to it, with GitHub and through the mirrors alone.
 # Required secrets and the local equivalent of every step: docs/release.md.
 name: Release
 
@@ -141,8 +142,46 @@ jobs:
             echo '```'
           } > notes.md
           cat notes.md
+      # The apps take this list from any mirror, because they check that it is signed with the key of the APK.
+      - name: Sign SHA256SUMS.txt
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: scripts/release/sign-list.sh dist/SHA256SUMS.txt
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Mouse SAR ${{ needs.version.outputs.name }}" --notes-file notes.md
+
+  try-update:
+    needs: [version, release]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the same as a version 0.0.1
+        shell: pwsh
+        run: |
+          ./scripts/release/build-windows.ps1 -Version 0.0.1 -OutDir dist -SkipInstaller
+          Expand-Archive dist/MouseSar-0.0.1-win-x64-portable.zip -DestinationPath direct
+          Copy-Item direct mirrors -Recurse
+          New-Item -ItemType Directory shots | Out-Null
+      - name: Let it update itself
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./scripts/ci/try-update.ps1 -Program direct/MouseSar -Version "${{ needs.version.outputs.name }}" -Shots shots
+      - name: Let it update itself where GitHub cannot be reached
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./scripts/ci/try-update.ps1 -Program mirrors/MouseSar -Version "${{ needs.version.outputs.name }}" -Shots shots -Mirrors
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: update-shots
+          path: shots

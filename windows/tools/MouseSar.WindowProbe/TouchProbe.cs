@@ -84,6 +84,20 @@ internal static class TouchProbe
                 }
             }
 
+            Console.WriteLine("=== Another window that is always on top comes in front of the cursor");
+            var other = (nint)windows[0].Id;
+            var slowest = 0L;
+            for (var i = 0; i < 10; i++)
+            {
+                SetWindowPos(other, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x13 /* no move, no size, no activation */);
+                var covered = Stopwatch.StartNew();
+                while (!IsCursorInFrontOf(other) && covered.ElapsedMilliseconds < 2000) Thread.Sleep(1);
+                slowest = Math.Max(slowest, covered.ElapsedMilliseconds);
+                Thread.Sleep(130);
+            }
+            SetWindowPos(other, -2 /* HWND_NOTOPMOST */, 0, 0, 0, 0, 0x13);
+            Check($"the cursor is in front again within {slowest} ms", slowest < 200);
+
             Console.WriteLine("=== 单独控制窗口, 触屏");
             foreach (var inFront in new[] { false, true })
             {
@@ -225,6 +239,17 @@ internal static class TouchProbe
         return found;
     }
 
+    private static bool IsCursorInFrontOf(nint window)
+    {
+        for (var w = FindWindowExW(0, 0, "MouseSarCursor", null); w != 0; w = FindWindowExW(0, w, "MouseSarCursor", null))
+        {
+            if (!IsWindowVisible(w)) continue;
+            for (var behind = w; behind != 0; behind = GetWindow(behind, 2 /* GW_HWNDNEXT */))
+                if (behind == window) return true;
+        }
+        return false;
+    }
+
     /// <summary>The screen, with a cross where the finger landed and a ring where it is.</summary>
     private static void Shoot(string file, Point from, Point finger)
     {
@@ -351,6 +376,9 @@ internal static class TouchProbe
     [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CursorInfo info);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nint extra);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out MenuRect rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowExW(nint parent, nint after, string? className, string? title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, [Out] char[] text, int size);

@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xueshg.mousesar.core.update.AppVersion
+import top.xueshg.mousesar.core.update.Release
 import top.xueshg.mousesar.core.update.Updater
 import java.io.File
 import top.xueshg.mousesar.ui.ListRow
@@ -36,7 +37,7 @@ fun UpdateSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val current = remember { currentVersion(context) }
-    var available by remember { mutableStateOf<AppVersion?>(null) }
+    var available by remember { mutableStateOf<Release?>(null) }
     var downloaded by remember { mutableStateOf<File?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("当前版本 $current") }
@@ -50,7 +51,7 @@ fun UpdateSection() {
         scope.launch {
             try {
                 available = withContext(Dispatchers.IO) { updater().checkForUpdate(current) }
-                available?.let { status = "发现新版本 $it（当前 $current）" }
+                available?.let { status = "发现新版本 ${it.version}（当前 $current）" }
                     ?: run { if (!quiet) status = "已是最新版本（$current）" }
             } catch (e: Exception) {
                 if (!quiet) status = "检查更新失败：${e.message}"
@@ -60,14 +61,14 @@ fun UpdateSection() {
         }
     }
 
-    fun downloadAndInstall(version: AppVersion) {
+    fun downloadAndInstall(release: Release) {
         busy = true
         status = "正在给 GitHub 和镜像测速并下载…"
         scope.launch {
             try {
-                val asset = Updater.apkAssetName(version)
+                val asset = Updater.apkAssetName(release.version)
                 val apk = File(File(context.cacheDir, "updates").apply { mkdirs() }, asset)
-                val source = withContext(Dispatchers.IO) { updater().download(version, asset, apk) }
+                val source = withContext(Dispatchers.IO) { updater().download(release, asset, apk) }
                 downloaded = apk
                 status = "下载完成，SHA256 校验通过（来自 ${Uri.parse(source).host}）"
                 install(context, apk)?.let { status = it }
@@ -81,16 +82,16 @@ fun UpdateSection() {
 
     LaunchedEffect(Unit) { check(quiet = true) }
 
-    val version = available
+    val release = available
     val apk = downloaded
     ListRow("Mouse SAR", status) {
         when {
             apk != null -> FilledTonalButton(onClick = { install(context, apk)?.let { status = it } }, shapes = ButtonDefaults.shapes()) { Text("安装") }
-            version != null -> FilledTonalButton(onClick = { downloadAndInstall(version) }, enabled = !busy, shapes = ButtonDefaults.shapes()) { Text("下载并安装") }
+            release != null -> FilledTonalButton(onClick = { downloadAndInstall(release) }, enabled = !busy, shapes = ButtonDefaults.shapes()) { Text("下载并安装") }
             else -> FilledTonalButton(onClick = { check(quiet = false) }, enabled = !busy, shapes = ButtonDefaults.shapes()) { Text("检查更新") }
         }
     }
-    ListRow("更新镜像", "连不上 GitHub 时从这些地址下载", onClick = { editingMirrors = true })
+    ListRow("更新镜像", "连不上 GitHub 时从这些地址检查和下载", onClick = { editingMirrors = true })
 
     if (editingMirrors) {
         MirrorsDialog(
@@ -121,11 +122,13 @@ private fun MirrorsDialog(initial: String, onDismiss: () -> Unit, onSave: (List<
                 supportingText = invalid?.let { { Text("必须以 https:// 开头：$it") } },
                 isError = invalid != null,
                 minLines = 4,
+                maxLines = 8,
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
-            TextButton(onClick = { onSave(mirrors.ifEmpty { null }) }, enabled = invalid == null, shapes = ButtonDefaults.shapes()) { Text("保存") }
+            // Left as it was, it stays the built-in one, which later versions keep up to date.
+            TextButton(onClick = { onSave(mirrors.takeUnless { it.isEmpty() || it == Updater.BUILT_IN_MIRRORS }) }, enabled = invalid == null, shapes = ButtonDefaults.shapes()) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("取消") } },
     )
