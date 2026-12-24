@@ -21,17 +21,18 @@ internal static class SystemCursorProbe
         var (shown, _) = Cast(source, display, _ => false);
         var (leftOut, _) = Cast(source, display, _ => true);
         // Put away and shown again while it rests: each time a picture has to come that says so.
-        var (_, changes) = Cast(source, display, at => at.TotalSeconds is > 2.5 and < 3.5, moves: false);
+        var (_, changes) = Cast(source, display, at => at.TotalSeconds is > 3 and < 5, moves: false, seconds: 7, record: Path.Combine(Path.GetDirectoryName(sheet)!, "cast-probe-system-cursor.h264"));
         var copies = Copies(sheet);
         Console.WriteLine($"The system cursor moving on a still screen: {shown:0} kbps, left out of the picture {leftOut:0} kbps; "
             + $"put away while it rests, a picture says so after {Text(changes.Away)}, back after {Text(changes.Back)}; {copies.Text}");
-        return leftOut < shown / 1.5 && changes is { Away: < 400, Back: < 400 } && copies.Good;
+        return leftOut < shown / 1.5 && changes is { Away: < 200, Back: < 200 } && copies.Good;
 
         static string Text(double? ms) => ms is { } some ? $"{some:0} ms" : "never";
     }
 
     /// <param name="leftOut">At which times it is to be left out.</param>
-    private static (double Kbps, (double? Away, double? Back) Changes) Cast(ICastSource source, DisplayInfo display, Func<TimeSpan, bool> leftOut, bool moves = true)
+    private static (double Kbps, (double? Away, double? Back) Changes) Cast(
+        ICastSource source, DisplayInfo display, Func<TimeSpan, bool> leftOut, bool moves = true, double seconds = 4.5, string? record = null)
     {
         var clock = Stopwatch.StartNew();
         var network = new PaceProbe.Network(clock);
@@ -42,7 +43,7 @@ internal static class SystemCursorProbe
             sender.ShowSystemCursor(!now);
             SetCursorPos(display.Width / 2, display.Height / 2);
             sender.Start();
-            while (clock.Elapsed < TimeSpan.FromSeconds(4.5))
+            while (clock.Elapsed < TimeSpan.FromSeconds(seconds))
             {
                 if (moves)
                 {
@@ -60,12 +61,19 @@ internal static class SystemCursorProbe
             }
         }
         var pictures = network.Pictures().ToList();
+        if (record is not null) File.WriteAllBytes(record, [.. pictures.SelectMany(p => p.Frame.Data)]);
         // Left out, there is still what repeats the last picture. The first two seconds are starting up, and making the first picture clear.
         return (pictures.Where(p => p.At > TimeSpan.FromSeconds(2)).Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / 2.5, (After(away), After(back)));
 
-        // One that only repeats the last is far smaller than one with even a small change.
-        double? After(TimeSpan? change) =>
-            change is { } at && pictures.FirstOrDefault(p => p.At > at && p.Frame.Data.Length > 400) is { Frame: not null } picture ? (picture.At - at).TotalMilliseconds : null;
+        // What the screen had last is sent again every 500 ms while nothing changes, but every 100 ms right after a new one.
+        double? After(TimeSpan? change)
+        {
+            if (change is not { } at) return null;
+            Console.WriteLine($"  Pictures around {at.TotalMilliseconds:0} ms: "
+                + string.Join(", ", pictures.Where(p => p.At > at - TimeSpan.FromSeconds(1) && p.At < at + TimeSpan.FromSeconds(1.2)).Select(p => $"{(p.At - at).TotalMilliseconds:0} ({p.Frame.Data.Length} B)")));
+            var after = pictures.Where(p => p.At > at && p.At < at + TimeSpan.FromSeconds(1)).ToList();
+            return after.Count >= 6 ? (after[0].At - at).TotalMilliseconds : null;
+        }
     }
 
     private static (bool Good, string Text) Copies(string path)

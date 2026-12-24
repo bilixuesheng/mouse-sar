@@ -151,17 +151,20 @@ def check_picture(name, whole=True):
     return box
 
 
-def check_cursor(box, name="cast-cursor", find=Screen.cursor):
+def check_cursor(box, name="cast-cursor", find=Screen.cursor, back=False):
     """It has to be there, go with a finger, and still be there when the 电脑端 has said where it is."""
     before = until(f"手机画的光标（{name}）", lambda: find(Screen(), box), 20)
     x, y = (box[0] + box[2]) // 2, box[3] + 60
-    shell(f"input swipe {x} {y} {x + 100} {y + 50} 600")
+    way = [(x, y), (x + 100, y + 50)]
+    (x0, y0), (x1, y1) = reversed(way) if back else way
+    shell(f"input swipe {x0} {y0} {x1} {y1} 600")
     time.sleep(2 * PATIENCE)
     screen = Screen()
     screen.save(name)
     after = find(screen, box)
     print(f"{name}: 光标从 {before} 到 {after}")
-    assert after and after[0] > before[0] + 15 and after[1] > before[1] + 5, "手指划过后光标应该往右下走"
+    sign = -1 if back else 1
+    assert after and (after[0] - before[0]) * sign > 15 and (after[1] - before[1]) * sign > 5, "手指划过后光标应该跟着走"
 
 
 def check_touch(name, box, to):
@@ -226,7 +229,7 @@ def run(devpc_log):
     start("--es", f"{APP}.TAB", "Touchpad")
     until("离开投屏页", lambda: any('text="接管光标"' in n for n in nodes()), 20)
     start("--es", f"{APP}.TAB", "Cast")
-    check_cursor(check_picture("cast-system-again"), "cast-system-cursor-again", Screen.system_cursor)
+    check_cursor(check_picture("cast-system-again"), "cast-system-cursor-again", Screen.system_cursor, back=True)
     assert "画面里没有系统光标" in log(), "电脑端应该把系统光标留在画面外"
 
     # With a cursor of its own, which is drawn on the phone too.
