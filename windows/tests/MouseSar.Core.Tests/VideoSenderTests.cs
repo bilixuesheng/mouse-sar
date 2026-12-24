@@ -66,6 +66,37 @@ public sealed class VideoSenderTests : IDisposable
     }
 
     [Fact]
+    public void A_running_cast_starts_again_when_the_system_cursor_goes_in_or_out_of_its_picture()
+    {
+        var sender = Start();
+        Assert.True(_source.Specs.Single().SystemCursor);
+
+        sender.ShowSystemCursor(false);
+        Assert.True(SpinWait.SpinUntil(() => Started() == 2, 5000));
+        sender.ShowSystemCursor(false); // it is out already
+        sender.ShowSystemCursor(true);
+        Assert.True(SpinWait.SpinUntil(() => Started() == 3, 5000));
+        sender.Retarget(new WindowTarget(1, "记事本", 800, 600), new CastSettings(0, 0, 60));
+        sender.ShowSystemCursor(false); // a window has none anyway
+        sender.Retarget(Screen, new CastSettings(0, 0, 60));
+
+        lock (_source.Casters) Assert.Equal([true, false, true, true, false], _source.Specs.Select(s => s.SystemCursor));
+
+        int Started() { lock (_source.Casters) return _source.Casters.Count; }
+    }
+
+    [Fact]
+    public void Told_before_it_starts_it_starts_only_once()
+    {
+        _sender = new VideoSender(_pc, _source, Screen, new CastSettings(0, 0, 60));
+        _sender.ShowSystemCursor(false);
+        _sender.Start();
+        Thread.Sleep(100);
+
+        lock (_source.Casters) Assert.False(_source.Specs.Single().SystemCursor);
+    }
+
+    [Fact]
     public void A_driver_that_breaks_while_running_makes_it_go_the_compatible_way()
     {
         _source.OnStart = caster =>

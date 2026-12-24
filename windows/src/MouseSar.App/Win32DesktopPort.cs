@@ -12,6 +12,7 @@ internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPor
 {
     private readonly TouchInjector _touch = new();
     private readonly CursorStyleProbe _styles = new();
+    private readonly SystemCursorCopier _copier = new();
 
     public void InjectTouch(IReadOnlyList<TouchPoint> points) => _touch.Inject(points);
 
@@ -24,6 +25,8 @@ internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPor
     public (int Left, int Top, int Width, int Height) VirtualScreen() => SystemCursor.VirtualScreen();
 
     public CursorStyle GetSystemCursorStyle() => SystemCursor.CurrentStyle();
+
+    public SystemCursorPicture? GetSystemCursorPicture() => _copier.Current();
 
     public CursorStyle InferCursorStyle(int x, int y) => _styles.Infer(x, y);
 

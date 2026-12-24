@@ -92,14 +92,21 @@ begin
   end;
 end;
 
-{ Straight in the root of any other drive: a Program Files that Setup makes there could be renamed by anyone, and with it
-  the program that then runs with administrator rights. }
+{ The Program Files of the system drive, with nothing but the letter changed. }
+function ProgramFilesOn(Letter: Char): String;
+begin
+  Result := ExpandConstant('{autopf}');
+  Result[1] := Letter;
+end;
+
+function IsProgramFilesElsewhere(Folder: String): Boolean;
+begin
+  Result := (Folder <> '') and SameText(Folder, ProgramFilesOn(Folder[1])) and not SameText(Folder, ExpandConstant('{autopf}'));
+end;
+
 function FolderOn(Letter: Char): String;
 begin
-  if Letter = SystemLetter then
-    Result := ExpandConstant('{autopf}\Mouse SAR')
-  else
-    Result := Letter + ':\Mouse SAR';
+  Result := ProgramFilesOn(Letter) + '\Mouse SAR';
 end;
 
 function DefaultFolder(Param: String): String;
@@ -110,9 +117,18 @@ begin
     Result := FolderOn(SystemLetter);
 end;
 
+{ On the drive it is installed on already it stays where it is, or there would be two of them. }
 procedure DriveButtonClick(Sender: TObject);
+var
+  Letter: Char;
+  Installed: String;
 begin
-  WizardForm.DirEdit.Text := FolderOn(Chr(TNewButton(Sender).Tag));
+  Letter := Chr(TNewButton(Sender).Tag);
+  Installed := WizardForm.PrevAppDir;
+  if (Installed <> '') and SameText(Copy(Installed, 1, 2), Letter + ':') then
+    WizardForm.DirEdit.Text := Installed
+  else
+    WizardForm.DirEdit.Text := FolderOn(Letter);
 end;
 
 procedure InitializeWizard;
@@ -191,7 +207,10 @@ end;
 
 { Outside Program Files anyone who uses this computer could put another program in the place of this one, which runs with
   administrator rights: there only administrators may change it. A folder with another name may hold other things too, and
-  is left as it is. }
+  is left as it is.
+  The Program Files of another drive is a folder like any other: whoever may rename it can put their own in its place, with
+  their own program in it. So nobody but an administrator may, as with the one of the system drive; what else is in it stays
+  as it is. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App: String;
@@ -202,10 +221,18 @@ begin
   if PathStartsWith(App, ExpandConstant('{autopf}\'), True) or not SameText(ExtractFileName(App), 'Mouse SAR') then
     Exit;
   RunHidden('icacls.exe', '"' + App + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX');
+  if IsProgramFilesElsewhere(ExtractFileDir(App)) then
+    RunHidden('icacls.exe', '"' + ExtractFileDir(App) + '" /deny *S-1-5-11:(DE)');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  App: String;
 begin
-  if CurUninstallStep = usUninstall then
-    StopProgram;
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  StopProgram;
+  App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if IsProgramFilesElsewhere(ExtractFileDir(App)) then
+    RunHidden('icacls.exe', '"' + ExtractFileDir(App) + '" /remove:d *S-1-5-11');
 end;

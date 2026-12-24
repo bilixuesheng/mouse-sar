@@ -1,7 +1,7 @@
 """Pairs the real app on a running emulator with the fake 电脑端, opens 投屏 and looks at the screen: is the picture there,
 at its place and whole? Also with the keyboard panel open, sideways, and after leaving the app and coming back. And does
-the cursor, which the phone draws over it, go with a finger: on the 触控板, and on the picture as a touch screen, which
-the app has to remember when it is started again?
+the cursor, which the phone draws over it (the system's in 接管光标, its own otherwise), go with a finger: on the 触控板, and on
+the picture as a touch screen, which the app has to remember when it is started again?
 
 Decoders draw straight onto the screen, beside everything Android's tests can see, so only a screenshot of a running
 system shows a black picture.
@@ -80,6 +80,16 @@ class Screen:
         white = [(x, y) for y in range(top, bottom) for x in range(left, right) if min(self.pixels[(y * self.width + x) * 4:][:3]) > 200]
         return (min(x for x, _ in white), min(y for _, y in white)) if white else None
 
+    def system_cursor(self, box):
+        """The tip of the one the fake 电脑端 has, which is pink, in the picture or out of it."""
+        left, top, right, bottom = box
+        pink = []
+        for y in range(top, bottom):
+            for x in range(left, right):
+                r, g, b = self.pixels[(y * self.width + x) * 4:][:3]
+                if r > 200 and g < 60 and 150 < b < 230: pink.append((x, y))
+        return (min(x for x, _ in pink), min(y for _, y in pink)) if pink else None
+
     def save(self, name):
         rows = b"".join(b"\0" + bytes(self.pixels[y * self.width * 4:(y + 1) * self.width * 4]) for y in range(self.height))
         chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
@@ -141,17 +151,20 @@ def check_picture(name, whole=True):
     return box
 
 
-def check_cursor(box):
+def check_cursor(box, name="cast-cursor", find=Screen.cursor, back=False):
     """It has to be there, go with a finger, and still be there when the 电脑端 has said where it is."""
-    before = until("手机画的独立光标", lambda: Screen().cursor(box), 20)
+    before = until(f"手机画的光标（{name}）", lambda: find(Screen(), box), 20)
     x, y = (box[0] + box[2]) // 2, box[3] + 60
-    shell(f"input swipe {x} {y} {x + 100} {y + 50} 600")
+    way = [(x, y), (x + 100, y + 50)]
+    (x0, y0), (x1, y1) = reversed(way) if back else way
+    shell(f"input swipe {x0} {y0} {x1} {y1} 600")
     time.sleep(2 * PATIENCE)
     screen = Screen()
-    screen.save("cast-cursor")
-    after = screen.cursor(box)
-    print(f"cast-cursor: 光标从 {before} 到 {after}")
-    assert after and after[0] > before[0] + 15 and after[1] > before[1] + 5, "手指划过后光标应该往右下走"
+    screen.save(name)
+    after = find(screen, box)
+    print(f"{name}: 光标从 {before} 到 {after}")
+    sign = -1 if back else 1
+    assert after and (after[0] - before[0]) * sign > 15 and (after[1] - before[1]) * sign > 5, "手指划过后光标应该跟着走"
 
 
 def check_touch(name, box, to):
@@ -210,7 +223,16 @@ def run(devpc_log):
     tap(*pair)
     until("手机连上电脑端", lambda: re.search(r"已连接：\S", log()), 30)
 
-    # With a cursor of its own, which is drawn on the phone.
+    # 接管光标: the phone draws the system's cursor, which the fake 电脑端 has not in its picture.
+    start("--es", f"{APP}.TAB", "Cast")
+    check_cursor(check_picture("cast-system"), "cast-system-cursor", Screen.system_cursor)
+    start("--es", f"{APP}.TAB", "Touchpad")
+    until("离开投屏页", lambda: any('text="接管光标"' in n for n in nodes()), 20)
+    start("--es", f"{APP}.TAB", "Cast")
+    check_cursor(check_picture("cast-system-again"), "cast-system-cursor-again", Screen.system_cursor, back=True)
+    assert "画面里没有系统光标" in log(), "电脑端应该把系统光标留在画面外"
+
+    # With a cursor of its own, which is drawn on the phone too.
     start("--es", f"{APP}.TAB", "Touchpad")
     tap_text("接管光标")
     until("换成独立光标", lambda: any('text="独立光标"' in n for n in nodes()), 20)

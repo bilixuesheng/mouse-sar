@@ -36,6 +36,12 @@ public interface IScreenCastPort
     void StopCast(int deviceId);
 
     /// <summary>
+    /// Whether the system cursor is in this device's picture of a display (it is unless told otherwise), also in casts it
+    /// starts later. Must not block for long.
+    /// </summary>
+    void ShowSystemCursor(int deviceId, bool shown);
+
+    /// <summary>
     /// Streams to a device's video connection until the cast stops or the connection drops. Blocks the calling
     /// (connection) thread.
     /// </summary>
@@ -58,7 +64,8 @@ public interface ICastSource
 /// <param name="Compatible">
 /// Avoid everything that depends on the graphics driver (GPU conversion, hardware encoding): slower, but works everywhere.
 /// </param>
-public sealed record CastSpec(CastTarget Target, int Width, int Height, int Fps, int BitrateKbps, bool Compatible);
+/// <param name="SystemCursor">Whether the system cursor is in the picture of a display; a window's never has it.</param>
+public sealed record CastSpec(CastTarget Target, int Width, int Height, int Fps, int BitrateKbps, bool Compatible, bool SystemCursor);
 
 /// <summary>Captures and encodes one display or window to H.264 until disposed.</summary>
 public interface ICaster : IDisposable

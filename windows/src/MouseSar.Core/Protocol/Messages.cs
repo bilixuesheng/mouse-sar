@@ -172,6 +172,37 @@ public sealed record OwnCursor(int X, int Y, int Width, int Height, int Moves, i
     public const int NothingToDraw = 255;
 }
 
+/// <summary>
+/// Whether this 手机端 draws the system cursor itself while it casts a display in 接管光标. The 电脑端 then leaves it out of
+/// the picture and sends <see cref="SystemCursorAt"/> and <see cref="SystemCursorShape"/>. Sent before the cast starts,
+/// each time: the looks sent before then no longer count as known.
+/// </summary>
+public sealed record DrawSystemCursor(bool On) : Message;
+
+/// <summary>The system cursor, in pixels of the display that is cast (<paramref name="Width"/> × <paramref name="Height"/>).</summary>
+/// <param name="Moves">As in <see cref="OwnCursor"/>.</param>
+/// <param name="Shape">Which <see cref="SystemCursorShape"/>, or 0: nothing to draw.</param>
+public sealed record SystemCursorAt(int X, int Y, int Width, int Height, int Moves, int Shape) : Message;
+
+/// <summary>What a system cursor looks like. The 手机端 keeps the last <see cref="Kept"/>.</summary>
+/// <param name="HotX">The spot it points with, in its picture.</param>
+/// <param name="Percent">How big one of its pixels is on the screen, in percent of one there.</param>
+/// <param name="Packed">zlib: its pixels from the top left, 4 bytes each, ARGB, the colour not multiplied with the alpha.</param>
+public sealed record SystemCursorShape(int Id, int Width, int Height, int HotX, int HotY, int Percent, byte[] Packed) : Message
+{
+    public const int Kept = 64, MaxSize = 512;
+
+    /// <summary>The most <see cref="Packed"/> bytes one frame can hold.</summary>
+    public const int MaxPacked = ushort.MaxValue - 13;
+
+    // Records compare arrays by reference; messages are compared by value.
+    public bool Equals(SystemCursorShape? other) => other is not null
+        && (Id, Width, Height, HotX, HotY, Percent) == (other.Id, other.Width, other.Height, other.HotX, other.HotY, other.Percent)
+        && Packed.AsSpan().SequenceEqual(other.Packed);
+
+    public override int GetHashCode() => HashCode.Combine(Id, Width, Height, HotX, HotY, Percent, Packed.Length);
+}
+
 /// <summary>Asks for a <see cref="Pong"/> with the same number, to see how long that takes.</summary>
 public sealed record Ping(int Id) : Message;
 

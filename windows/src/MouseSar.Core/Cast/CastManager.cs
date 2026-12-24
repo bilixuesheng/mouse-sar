@@ -13,6 +13,9 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
     private readonly Dictionary<int, (CastTarget Target, CastSettings Settings)> _requests = [];
     private readonly Dictionary<int, VideoSender> _senders = [];
 
+    /// <summary>The devices whose picture has no system cursor.</summary>
+    private readonly HashSet<int> _withoutCursor = [];
+
     /// <summary>Once a graphics driver let a cast down here, later casts do not try it again (until the app restarts).</summary>
     private volatile bool _compatible;
 
@@ -49,6 +52,16 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
         if (sender is not null) ThreadPool.QueueUserWorkItem(_ => sender.Dispose());
     }
 
+    public void ShowSystemCursor(int deviceId, bool shown)
+    {
+        lock (_lock)
+        {
+            if (shown) _withoutCursor.Remove(deviceId);
+            else _withoutCursor.Add(deviceId);
+            if (_senders.TryGetValue(deviceId, out var sender)) sender.ShowSystemCursor(shown);
+        }
+    }
+
     public void ServeVideo(int deviceId, Stream stream)
     {
         VideoSender sender;
@@ -58,6 +71,7 @@ public sealed class CastManager(ICastSource source) : IScreenCastPort, IDisposab
             if (!_requests.TryGetValue(deviceId, out var request)) return;
             _senders.Remove(deviceId, out old);
             sender = new VideoSender(stream, source, request.Target, request.Settings, _compatible);
+            sender.ShowSystemCursor(!_withoutCursor.Contains(deviceId));
             _senders[deviceId] = sender;
         }
         old?.Dispose();

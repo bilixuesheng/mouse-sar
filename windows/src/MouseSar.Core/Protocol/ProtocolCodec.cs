@@ -49,6 +49,9 @@ public static class ProtocolCodec
     private const byte TypePing = 0x76;
     private const byte TypePong = 0x77;
     private const byte TypeCursorLabel = 0x78;
+    private const byte TypeDrawSystemCursor = 0x79;
+    private const byte TypeSystemCursorAt = 0x7A;
+    private const byte TypeSystemCursorShape = 0x7B;
     private const byte TypeClipboardText = 0x80;
     private const byte TypeRequestClipboard = 0x81;
     private const byte TypeSetClipboardSync = 0x82;
@@ -75,7 +78,8 @@ public static class ProtocolCodec
         TypePopupRejected, TypeScroll, TypeZoom, TypeHeartbeat, TypePairRequest, TypePairResult, TypeWelcome, TypeSetDeviceName,
         TypeDisconnected, TypeAnnounce, TypeDisplayList, TypeRequestDisplays, TypeStartCast, TypeStopCast, TypeCastStarted,
         TypeVideoHello, TypeCastStopped, TypeTouchFrame, TypeSetCursorMode, TypeCursorAppearance, TypeFollowCursor,
-        TypeCursorPosition, TypeDrawOwnCursor, TypeOwnCursor, TypePing, TypePong, TypeCursorLabel, TypeClipboardText,
+        TypeCursorPosition, TypeDrawOwnCursor, TypeOwnCursor, TypePing, TypePong, TypeCursorLabel, TypeDrawSystemCursor,
+        TypeSystemCursorAt, TypeSystemCursorShape, TypeClipboardText,
         TypeRequestClipboard, TypeSetClipboardSync, TypeFileOffer, TypeSendFile, TypeFetchFile, TypeFileAccepted, TypeFileRefused,
         TypeFileDone, TypeRequestWindows, TypeWindowList, TypeStartWindowCast, TypeWindowCastStarted, TypeWindowState,
         TypeSetWindowInFront, TypeListFolder, TypeFolderEntries, TypeFetchPath,
@@ -128,6 +132,10 @@ public static class ProtocolCodec
             FollowCursor f => [TypeFollowCursor, f.On ? (byte)1 : (byte)0],
             CursorPosition p => [TypeCursorPosition, .. UInt16(p.X), .. UInt16(p.Y)],
             DrawOwnCursor d => [TypeDrawOwnCursor, d.On ? (byte)1 : (byte)0],
+            DrawSystemCursor d => [TypeDrawSystemCursor, d.On ? (byte)1 : (byte)0],
+            SystemCursorAt c => [TypeSystemCursorAt, .. UInt16(c.X), .. UInt16(c.Y), .. UInt16(c.Width), .. UInt16(c.Height), .. UInt16(c.Moves), .. UInt16(c.Shape)],
+            SystemCursorShape c => [TypeSystemCursorShape, .. UInt16(c.Id), .. UInt16(c.Width), .. UInt16(c.Height), .. UInt16(c.HotX), .. UInt16(c.HotY),
+                .. UInt16(c.Percent), .. c.Packed],
             OwnCursor c => [TypeOwnCursor, .. UInt16(c.X), .. UInt16(c.Y), .. UInt16(c.Width), .. UInt16(c.Height), .. UInt16(c.Moves), checked((byte)c.Style)],
             Ping p => [TypePing, checked((byte)p.Id)],
             Pong p => [TypePong, checked((byte)p.Id)],
@@ -233,6 +241,16 @@ public static class ProtocolCodec
                 BinaryPrimitives.ReadUInt16BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[2..]),
                 BinaryPrimitives.ReadUInt16BigEndian(payload[4..]), BinaryPrimitives.ReadUInt16BigEndian(payload[6..]),
                 BinaryPrimitives.ReadUInt16BigEndian(payload[8..]), payload[10]),
+            TypeDrawSystemCursor when payload.Length == 1 && payload[0] <= 1 => new DrawSystemCursor(payload[0] == 1),
+            TypeSystemCursorAt when payload.Length == 12 => new SystemCursorAt(
+                BinaryPrimitives.ReadUInt16BigEndian(payload), BinaryPrimitives.ReadUInt16BigEndian(payload[2..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[4..]), BinaryPrimitives.ReadUInt16BigEndian(payload[6..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[8..]), BinaryPrimitives.ReadUInt16BigEndian(payload[10..])),
+            TypeSystemCursorShape when payload.Length > 12
+                && BinaryPrimitives.ReadUInt16BigEndian(payload[2..]) is >= 1 and <= SystemCursorShape.MaxSize and var width
+                && BinaryPrimitives.ReadUInt16BigEndian(payload[4..]) is >= 1 and <= SystemCursorShape.MaxSize and var height => new SystemCursorShape(
+                BinaryPrimitives.ReadUInt16BigEndian(payload), width, height, BinaryPrimitives.ReadUInt16BigEndian(payload[6..]),
+                BinaryPrimitives.ReadUInt16BigEndian(payload[8..]), BinaryPrimitives.ReadUInt16BigEndian(payload[10..]), payload[12..].ToArray()),
             TypePing when payload.Length == 1 => new Ping(payload[0]),
             TypePong when payload.Length == 1 => new Pong(payload[0]),
             TypeCursorLabel when payload.Length == 5

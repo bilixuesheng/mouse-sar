@@ -1,5 +1,9 @@
 package top.xueshg.mousesar.core.protocol
 
+import java.nio.ByteBuffer
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
+
 /** A protocol message between 手机端 and 电脑端. Byte layout: protocol/golden-samples.txt. */
 sealed interface Message
 
@@ -131,6 +135,61 @@ data class OwnCursor(val x: Int, val y: Int, val width: Int, val height: Int, va
     companion object {
         /** It is on another display, or in the picture after all (others watch as well). */
         const val NOTHING_TO_DRAW = 255
+    }
+}
+
+/**
+ * Whether this 手机端 draws the system cursor itself while it casts a display in 接管光标. The 电脑端 then leaves it out of the
+ * picture and sends [SystemCursorAt] and [SystemCursorShape]. Sent before the cast starts, each time: the 电脑端 then sends the looks
+ * anew.
+ */
+data class DrawSystemCursor(val on: Boolean) : Message
+
+/**
+ * The system cursor, in pixels of the display that is cast ([width] × [height]). [moves]: as in [OwnCursor]. [shape]: which
+ * [SystemCursorShape], or 0: nothing to draw.
+ */
+data class SystemCursorAt(val x: Int, val y: Int, val width: Int, val height: Int, val moves: Int, val shape: Int) : Message
+
+/**
+ * What a system cursor looks like; the last [KEPT] are kept here. [hotX], [hotY]: the spot it points with, in its picture.
+ * [percent]: how big one of its pixels is on the screen, in percent of one there. [packed]: zlib, its pixels from the top
+ * left, 4 bytes each, ARGB, the colour not multiplied with the alpha.
+ */
+class SystemCursorShape(
+    val id: Int, val width: Int, val height: Int, val hotX: Int, val hotY: Int, val percent: Int, val packed: ByteArray,
+) : Message {
+    /** Its pixels as Android's colours, row by row; null when they are not what was announced. */
+    fun pixels(): IntArray? {
+        val bytes = ByteArray(width * height * 4)
+        val inflater = Inflater()
+        try {
+            inflater.setInput(packed)
+            var at = 0
+            while (at < bytes.size) {
+                val read = inflater.inflate(bytes, at, bytes.size - at)
+                if (read == 0) return null
+                at += read
+            }
+        } catch (_: DataFormatException) {
+            return null
+        } finally {
+            inflater.end()
+        }
+        return IntArray(width * height).also { ByteBuffer.wrap(bytes).asIntBuffer().get(it) }
+    }
+
+    private val all get() = listOf(id, width, height, hotX, hotY, percent, packed.asList())
+
+    override fun equals(other: Any?) = other is SystemCursorShape && all == other.all
+
+    override fun hashCode() = all.hashCode()
+
+    override fun toString() = "SystemCursorShape($all)"
+
+    companion object {
+        const val KEPT = 64
+        const val MAX_SIZE = 512
     }
 }
 

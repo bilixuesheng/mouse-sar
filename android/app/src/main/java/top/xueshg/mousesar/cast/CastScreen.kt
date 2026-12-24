@@ -113,6 +113,7 @@ import top.xueshg.mousesar.core.protocol.CursorPosition
 import top.xueshg.mousesar.core.protocol.DisplayInfo
 import top.xueshg.mousesar.core.protocol.DisplayList
 import top.xueshg.mousesar.core.protocol.DrawOwnCursor
+import top.xueshg.mousesar.core.protocol.DrawSystemCursor
 import top.xueshg.mousesar.core.protocol.FollowCursor
 import top.xueshg.mousesar.core.protocol.OwnCursor
 import top.xueshg.mousesar.core.protocol.RequestDisplays
@@ -121,6 +122,8 @@ import top.xueshg.mousesar.core.protocol.SetWindowInFront
 import top.xueshg.mousesar.core.protocol.StartCast
 import top.xueshg.mousesar.core.protocol.StartWindowCast
 import top.xueshg.mousesar.core.protocol.StopCast
+import top.xueshg.mousesar.core.protocol.SystemCursorAt
+import top.xueshg.mousesar.core.protocol.SystemCursorShape
 import top.xueshg.mousesar.core.protocol.WindowCastStarted
 import top.xueshg.mousesar.core.protocol.WindowCondition
 import top.xueshg.mousesar.core.protocol.WindowInfo
@@ -186,6 +189,8 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
     var cursor by remember { mutableStateOf<CursorPosition?>(null) }
     /** The 独立光标, which this phone draws over the picture itself; the 电脑端 leaves it out there. */
     val ownCursor = remember(connected?.connection) { CastCursor(connected?.connection?.moves ?: MoveLog()) }
+    /** The system's in 接管光标, likewise. */
+    val systemCursor = remember(connected?.connection) { CastSystemCursor(connected?.connection?.moves ?: MoveLog()) }
     var touching by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showTargets by remember { mutableStateOf(false) }
@@ -197,13 +202,13 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
         player.fps = settings.castFps
         window?.let {
             refused = null
-            ConnectionManager.send(listOf(StartWindowCast(it.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
+            ConnectionManager.send(listOf(DrawSystemCursor(true), StartWindowCast(it.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
             return
         }
         val display = list.firstOrNull { it.id == settings.castDisplayId } ?: list.firstOrNull { it.primary } ?: list.firstOrNull()
         refused = if (display == null) "电脑端没有可投屏的显示器" else null
         if (display == null) return
-        ConnectionManager.send(listOf(StartCast(display.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
+        ConnectionManager.send(listOf(DrawSystemCursor(true), StartCast(display.id, settings.castMaxHeight, settings.castBitrateKbps, settings.castFps)))
     }
 
     /** Another display or window. The picture's place and size are for the old one. */
@@ -250,6 +255,8 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                     }
                     is CursorPosition -> cursor = message
                     is OwnCursor -> ownCursor.report(message)
+                    is SystemCursorShape -> systemCursor.learn(message)
+                    is SystemCursorAt -> systemCursor.report(message)
                     else -> Unit
                 }
             }
@@ -377,7 +384,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                             }
                         },
                     )
-                    input == CastInput.Touchpad -> TouchpadArea({ ConnectionManager.send(it); ownCursor.sent(it) }, Modifier.fillMaxSize())
+                    input == CastInput.Touchpad -> TouchpadArea({ ConnectionManager.send(it); ownCursor.sent(it); systemCursor.sent(it) }, Modifier.fillMaxSize())
                     else -> started?.let {
                         TouchscreenInput(
                             it,
@@ -391,6 +398,7 @@ fun CastScreen(contentPadding: PaddingValues, sideways: Boolean, full: Boolean, 
                 if (refused == null && player.state == VideoState.Playing) {
                     val label = if (settings.cursorShowLabel) ConnectionManager.deviceName(context) else null
                     CastCursorLayer(ownCursor, settings.cursorAppearance, label, settings.cursorLabel, pictureRect, Modifier.fillMaxSize())
+                    CastSystemCursorLayer(systemCursor, pictureRect, Modifier.fillMaxSize())
                     if (settings.castReadout && connected != null) {
                         CastReadout(player, connected.connection, Modifier.align(Alignment.TopStart).padding(8.dp).padding(top = if (windowBarShown && windowBarOpen) 52.dp else 0.dp))
                     }

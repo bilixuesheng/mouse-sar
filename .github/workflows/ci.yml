@@ -97,7 +97,7 @@ jobs:
           name: MouseSar-windows-probes
           path: |
             dist/cast-probe*.h264
-            dist/cursors.png
+            dist/*cursors.png
             dist/window-*
             dist/touch-*
           if-no-files-found: error

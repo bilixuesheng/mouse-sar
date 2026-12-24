@@ -56,6 +56,11 @@ public sealed class RecordingDesktopPort : IDesktopPort
 
     public CursorStyle GetSystemCursorStyle() => SystemCursorStyle;
 
+    /// <summary>What the system cursor looks like; none until a test says so.</summary>
+    public SystemCursorPicture? Picture { get; set; }
+
+    public SystemCursorPicture? GetSystemCursorPicture() => Picture;
+
     public CursorStyle InferCursorStyle(int x, int y)
     {
         Inferred.Add((x, y));

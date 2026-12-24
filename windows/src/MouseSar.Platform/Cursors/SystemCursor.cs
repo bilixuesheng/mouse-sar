@@ -6,7 +6,7 @@ namespace MouseSar.Platform.Cursors;
 /// <summary>The real system cursor: where it is, moving it (瞬移点击), and which standard shape it shows.</summary>
 public static class SystemCursor
 {
-    private const uint CursorShowing = 0x1;
+    internal const uint CursorShowing = 0x1;
     private const int SmXVirtualScreen = 76, SmYVirtualScreen = 77, SmCxVirtualScreen = 78, SmCyVirtualScreen = 79;
 
     private static readonly (int Id, CursorStyle Style)[] StandardCursors =
@@ -24,6 +24,12 @@ public static class SystemCursor
             .Where(c => c.Handle != 0)
             .GroupBy(c => c.Handle)
             .ToDictionary(g => g.Key, g => g.First().Style));
+
+    /// <summary>Whether it is one of the standard cursors of Windows.</summary>
+    public static bool IsStandard(nint cursor) => Handles.Value.ContainsKey(cursor);
+
+    /// <summary>The standard cursors of Windows, as the user has set them.</summary>
+    public static IReadOnlyDictionary<nint, CursorStyle> Standard => Handles.Value;
 
     public static (int X, int Y) Position()
     {
@@ -73,7 +79,7 @@ public static class SystemCursor
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct CURSORINFO
+    internal struct CURSORINFO
     {
         public uint cbSize;
         public uint flags;
@@ -84,6 +90,6 @@ public static class SystemCursor
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
-    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO info);
+    [DllImport("user32.dll")] internal static extern bool GetCursorInfo(ref CURSORINFO info);
     [DllImport("user32.dll")] private static extern nint LoadCursorW(nint instance, nint cursorName);
 }

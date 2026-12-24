@@ -2,6 +2,7 @@ package top.xueshg.mousesar.core.protocol
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
@@ -114,6 +115,16 @@ class ProtocolGoldenSampleTest {
             "CursorPosition" -> CursorPosition(fields.getValue("x").toInt(), fields.getValue("y").toInt())
             "CursorLabel" -> CursorLabel(fields.getValue("size").toInt(), fields.getValue("fill").toInt(16))
             "DrawOwnCursor" -> DrawOwnCursor(fields.getValue("on").toBooleanStrict())
+            "DrawSystemCursor" -> DrawSystemCursor(fields.getValue("on").toBooleanStrict())
+            "SystemCursorAt" -> fields.mapValues { it.value.toIntOrNull() ?: 0 }.let { f ->
+                SystemCursorAt(f.getValue("x"), f.getValue("y"), f.getValue("width"), f.getValue("height"), f.getValue("moves"), f.getValue("shape"))
+            }
+            "SystemCursorShape" -> fields.mapValues { it.value.toIntOrNull() ?: 0 }.let { f ->
+                SystemCursorShape(
+                    f.getValue("id"), f.getValue("width"), f.getValue("height"), f.getValue("hotX"), f.getValue("hotY"), f.getValue("percent"),
+                    fields.getValue("packed").chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+                )
+            }
             "OwnCursor" -> fields.mapValues { it.value.toIntOrNull() ?: 0 }.let { f ->
                 OwnCursor(f.getValue("x"), f.getValue("y"), f.getValue("width"), f.getValue("height"), f.getValue("moves"), f.getValue("style"))
             }
@@ -156,5 +167,18 @@ class ProtocolGoldenSampleTest {
             "FetchPath" -> FetchPath(fields.getValue("path"))
             else -> error("Unknown message in golden sample: $text")
         }
+    }
+
+    @Test
+    fun `the pixels of a cursor are unpacked, and rubbish is not`() {
+        val packed = "78DAFBFFFFFFFF060608F82F37E13F00464B0729".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        fun shape(width: Int, packed: ByteArray) = SystemCursorShape(1, width, 2, 1, 0, 100, packed)
+
+        val pixels = shape(2, packed).pixels()!!
+
+        assertEquals(listOf(0xFFFFFFFF, 0x80000000, 0x00000000, 0xFF1E90FF), pixels.map { it.toLong() and 0xFFFFFFFF })
+        assertNull(shape(3, packed).pixels())
+        assertNull(shape(2, byteArrayOf(1, 2, 3)).pixels())
+        assertNull(shape(2, packed.copyOf(12)).pixels())
     }
 }

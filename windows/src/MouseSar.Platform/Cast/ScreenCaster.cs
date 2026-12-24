@@ -189,7 +189,7 @@ public sealed class ScreenCaster : ICaster
         }
         _framePool.FrameArrived += OnFrameArrived;
         _session = _framePool.CreateCaptureSession(_item);
-        _session.IsCursorCaptureEnabled = window == 0; // a controlled window has a cursor of its own
+        _session.IsCursorCaptureEnabled = spec.SystemCursor && window == 0; // a controlled window has a cursor of its own
         CaptureInterop.HideBorder(_session);
         CaptureInterop.TakeEveryPicture(_session);
     }

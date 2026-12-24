@@ -13,8 +13,14 @@ trap { if (Test-Path $log) { Get-Content $log -Tail 40 }; break }
 $letters = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { $_.Name[0] })
 Write-Host "Drives: $letters"
 if ($letters -notcontains 'D') { throw 'This computer has no D: to install on.' }
-$folder = 'D:\Mouse SAR'
 $usual = Join-Path $env:ProgramFiles 'Mouse SAR'
+$folder = 'D' + $usual.Substring(1)
+$around = Split-Path $folder
+if (-not (Test-Path $around)) { New-Item -ItemType Directory $around | Out-Null }
+# As on a drive that Windows has formatted, where anyone may change what others made. That of CI is stricter.
+icacls $around /grant '*S-1-5-11:(OI)(CI)M' | Out-Null
+function Get-Rights { (Get-Acl $around).Access | Format-Table IdentityReference, AccessControlType, FileSystemRights, IsInherited, InheritanceFlags -AutoSize | Out-String -Width 200 }
+$rights = Get-Rights
 
 function Get-Wizard { Get-TopWindow $automation::ClassNameProperty 'TWizardForm' }
 
@@ -88,6 +94,32 @@ $others = $rules | Where-Object {
 }
 if ($others) { throw "Others may change the program: $($others.IdentityReference -join ', ')" }
 
+# Nor put a folder of their own in the place of the one around it. Another folder, which all may change, shows that the
+# account can rename one at all.
+$name = 'mouse-sar-other'
+$password = "Aa1!$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+$account = New-Object pscredential $name, (ConvertTo-SecureString $password -AsPlainText -Force)
+New-LocalUser $name -Password $account.Password | Out-Null
+Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
+$open = 'D:\open to all'
+New-Item -ItemType Directory $open | Out-Null
+try {
+    icacls $open /grant '*S-1-5-11:(OI)(CI)M' | Out-Null
+    icacls $around | Out-String | Write-Host
+    foreach ($path in $open, $around) {
+        Start-Process cmd.exe -ArgumentList "/c ren `"$path`" taken" -Credential $account -WorkingDirectory $env:SystemRoot -Wait -WindowStyle Hidden
+        Write-Host "Another account renames ${path}: $(-not (Test-Path $path))"
+        if (Test-Path 'D:\taken') {
+            if ($path -eq $around) { throw "Anyone may rename $path and put another program in the place of this one." }
+            Remove-Item 'D:\taken' -Recurse
+        }
+    }
+}
+finally {
+    Remove-Item $open -Recurse -ErrorAction SilentlyContinue
+    Remove-LocalUser $name
+}
+
 # 3. The installer over the one that runs, into the same folder.
 $took = Measure-Command { $update = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -PassThru -Wait }
 if ($update.ExitCode) { throw "The update ended with $($update.ExitCode)" }
@@ -138,4 +170,5 @@ Wait-Until 'its firewall rule is there' { (Get-App $folder) -and (Test-Rule) } |
 Start-Process (Join-Path $folder 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
 Wait-Until 'all of it is gone' { -not (Test-Path $folder) } | Out-Null
 Wait-Until 'its firewall rule is gone' { -not (Test-Rule) } | Out-Null
+if ((Get-Rights) -ne $rights) { throw "Before, $around had these rights: $rights Now: $(Get-Rights)" }
 Write-Host 'Uninstalled while it ran; nothing is left.'

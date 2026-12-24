@@ -287,6 +287,7 @@ public sealed partial class SessionCore
                     break;
                 case RelativeMove m:
                     _desktop.MoveCursorBy(m.Dx, m.Dy);
+                    _systemCursorMoved = _options.Clock();
                     break;
                 case ButtonDown d:
                     _desktop.PressButton(d.Button);
@@ -331,6 +332,12 @@ public sealed partial class SessionCore
                     device.DrawsOwnCursor = d.On;
                     device.LastOwnCursor = null;
                     break;
+                case DrawSystemCursor d:
+                    device.DrawsSystemCursor = d.On;
+                    // It may have forgotten the looks since the last cast.
+                    device.LastSystemCursor = null;
+                    device.SystemCursors.Clear();
+                    break;
                 case StopCast:
                     if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
                     device.Casting = false;
@@ -345,6 +352,7 @@ public sealed partial class SessionCore
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }
+            if (message is not (RelativeMove or Heartbeat or Ping)) DecideSystemCursor(device);
             stirs = _cursors.Has(device.Id) && message is not (Heartbeat or Ping);
         }
         if (stirs) CursorsStirred?.Invoke();
@@ -387,6 +395,7 @@ public sealed partial class SessionCore
             if (device is null) return;
             device.Casting = false;
             LeaveWindow(device, ref events);
+            DecideSystemCursor(device);
         }
         device.Send(new CastStopped(reason));
         events.Raise(this);
@@ -484,9 +493,57 @@ public sealed partial class SessionCore
         var nothing = new OwnCursor(0, 0, Pixels(area.Width), Pixels(area.Height), 0, OwnCursor.NothingToDraw);
         if (!LeavesOut(device) || _cursors.Position(device.Id) is not var (x, y) || !area.Contains(x, y)) return nothing;
         return nothing with { X = Pixels(x - area.Left), Y = Pixels(y - area.Top), Moves = device.Moves, Style = (int)_cursors.Style(device.Id) };
-
-        static int Pixels(double value) => (int)Math.Clamp(Math.Round(value), 0, ushort.MaxValue);
     }
+
+    /// <summary>
+    /// Whether this 手机端 draws the system cursor itself, which is then not in its picture: in 接管光标, when it asked to.
+    /// Call whenever that may have changed, with the lock held.
+    /// </summary>
+    private void DecideSystemCursor(DeviceConnection device)
+    {
+        var leftOut = device is { DrawsSystemCursor: true, Casting: true, Window: null } && !_cursors.Has(device.Id);
+        if (leftOut == device.SystemCursorLeftOut) return;
+        device.SystemCursorLeftOut = leftOut;
+        _options.ScreenCast?.ShowSystemCursor(device.Id, !leftOut);
+    }
+
+    private SystemCursorAt SystemCursorOf(DeviceConnection device, WindowPlace area, SystemCursorPicture? picture, ref List<(DeviceConnection, Message)>? news)
+    {
+        var nothing = new SystemCursorAt(0, 0, Pixels(area.Width), Pixels(area.Height), 0, 0);
+        var (x, y) = _desktop.GetCursorPosition();
+        if (picture is null || !device.SystemCursorLeftOut || !area.Contains(x, y)) return nothing;
+        var known = device.SystemCursors.Find(c => c.Picture == picture);
+        if (known.Picture is null)
+        {
+            // The 手机端 forgets the oldest at the same time.
+            if (device.SystemCursors.Count == SystemCursorShape.Kept) device.SystemCursors.RemoveAt(0);
+            device.LastShape = device.LastShape % ushort.MaxValue + 1;
+            device.SystemCursors.Add(known = (picture, device.LastShape));
+            (news ??= []).Add((device, picture.As(known.Id)));
+        }
+        return nothing with { X = Pixels(x - area.Left), Y = Pixels(y - area.Top), Moves = device.Moves, Shape = known.Id };
+    }
+
+    private static int Pixels(double value) => (int)Math.Clamp(Math.Round(value), 0, ushort.MaxValue);
+
+    /// <summary>
+    /// Windows moves its cursor a moment after it is told to. A report in between would count a move that is not in the
+    /// position yet, and the cursor on the 手机端 would twitch: waits for a gap between two moves, if there is one soon.
+    /// </summary>
+    private void AwaitSystemCursor()
+    {
+        for (var tries = 0; tries < 5; tries++)
+        {
+            lock (_lock)
+            {
+                if (_options.Clock() - _systemCursorMoved >= SystemCursorSettles || !_ready.Exists(d => d.SystemCursorLeftOut)) return;
+            }
+            Thread.Sleep(1);
+        }
+    }
+
+    private static readonly TimeSpan SystemCursorSettles = TimeSpan.FromMilliseconds(2);
+    private TimeSpan _systemCursorMoved = -SystemCursorSettles;
 
     /// <summary>
     /// Tells every 手机端 that follows or draws its cursor where that is now, if it has moved, and brings the system
@@ -496,6 +553,11 @@ public sealed partial class SessionCore
     {
         WatchWindows();
         List<(DeviceConnection Device, Message News)>? news = null;
+        bool drawn;
+        lock (_lock) drawn = _ready.Exists(d => d.SystemCursorLeftOut);
+        // Not under the lock: a new one takes a moment to copy.
+        var picture = drawn ? _desktop.GetSystemCursorPicture() : null;
+        if (drawn) AwaitSystemCursor();
         lock (_lock)
         {
             _cursors.BringMouseBack();
@@ -506,6 +568,11 @@ public sealed partial class SessionCore
                 {
                     device.LastOwnCursor = own;
                     (news ??= []).Add((device, own));
+                }
+                if (device.DrawsSystemCursor && SystemCursorOf(device, area, picture, ref news) is var system && system != device.LastSystemCursor)
+                {
+                    device.LastSystemCursor = system;
+                    (news ??= []).Add((device, system));
                 }
                 if (!device.FollowsCursor) continue;
                 var (x, y) = _cursors.Position(device.Id) ?? _desktop.GetCursorPosition();
@@ -668,6 +735,7 @@ public sealed partial class SessionCore
             _ready.Remove(device);
             if (device.Casting) _options.ScreenCast?.StopCast(device.Id);
             device.Casting = false;
+            DecideSystemCursor(device);
             LiftTouches(device);
             LeaveWindow(device, ref events);
             LetGoOfPointed(device);
@@ -776,6 +844,15 @@ public sealed class DeviceConnection
     /// <summary>During 投屏: whether it draws its 独立光标 itself, and what it was told about it last.</summary>
     internal bool DrawsOwnCursor { get; set; }
     internal OwnCursor? LastOwnCursor { get; set; }
+
+    /// <summary>Whether it draws the system cursor itself in 接管光标, and whether that is so now, for what it casts.</summary>
+    internal bool DrawsSystemCursor { get; set; }
+    internal bool SystemCursorLeftOut { get; set; }
+
+    /// <summary>What it was told about the system cursor last, and the looks of it that it knows, by their number.</summary>
+    internal SystemCursorAt? LastSystemCursor { get; set; }
+    internal List<(SystemCursorPicture Picture, int Id)> SystemCursors { get; } = [];
+    internal int LastShape { get; set; }
 
     /// <summary>How many <see cref="RelativeMove"/> it has sent, modulo 65536: it counts along to know which are in <see cref="LastOwnCursor"/>.</summary>
     internal int Moves { get; set; }

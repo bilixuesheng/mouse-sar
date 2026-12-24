@@ -83,6 +83,12 @@ public interface IDesktopPort
     CursorStyle GetSystemCursorStyle();
 
     /// <summary>
+    /// What the system cursor looks like right now, or null while there is none to see (a program hid it, or somebody
+    /// touches the screen). Asked about 30 times a second while a 手机端 draws it; an animated one is another each time.
+    /// </summary>
+    SystemCursorPicture? GetSystemCursorPicture();
+
+    /// <summary>
     /// The cursor the system would show at a point (UI Automation and hit testing), without moving the mouse;
     /// <see cref="CursorStyle.Unknown"/> when it cannot tell. May take a few milliseconds.
     /// </summary>

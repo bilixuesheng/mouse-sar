@@ -239,6 +239,129 @@ public class CastTests
         Assert.Equal(OwnCursor.NothingToDraw, Assert.IsType<OwnCursor>(_replies[^1]).Style);
     }
 
+    private static SystemCursorPicture Picture(uint color) => new([color, 0, color, color], 2, 2, 1, 0, 100);
+
+    [Fact]
+    public void In_takeover_the_phone_that_asked_to_draws_the_system_cursor_itself()
+    {
+        var device = Connect();
+        var (arrow, hand) = (Picture(0xFFFFFFFF), Picture(0xFF000000));
+        _desktop.Picture = arrow;
+        _desktop.SystemCursor = (30, 40);
+
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        Assert.Equal($"cursor left out {device.Id}", _cast.Log[^1]);
+        _replies.Clear();
+        _session.ReportCursors();
+        _session.ReportCursors(); // nothing new
+        device.Receive(new RelativeMove(5, 0));
+        _desktop.SystemCursor = (33, 40); // Windows makes its own of it
+        _desktop.Picture = hand;
+        _session.ReportCursors();
+        _desktop.Picture = arrow; // which it still has
+        _session.ReportCursors();
+        _desktop.Picture = null; // hidden by a program
+        _session.ReportCursors();
+
+        Assert.Equal(
+        [
+            arrow.As(1), new SystemCursorAt(30, 40, 2560, 1440, 0, 1), hand.As(2), new SystemCursorAt(33, 40, 2560, 1440, 1, 2),
+            new SystemCursorAt(33, 40, 2560, 1440, 1, 1), new SystemCursorAt(0, 0, 2560, 1440, 0, 0),
+        ], _replies);
+    }
+
+    [Fact]
+    public void With_an_independent_cursor_the_system_one_stays_in_the_picture()
+    {
+        var device = Connect();
+        _desktop.Picture = Picture(0xFFFFFFFF);
+        device.Receive(new SetCursorMode(CursorMode.Independent));
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        _session.ReportCursors();
+        Assert.Equal(0, Assert.IsType<SystemCursorAt>(_replies[^1]).Shape);
+
+        device.Receive(new SetCursorMode(CursorMode.Takeover));
+        _session.ReportCursors();
+        Assert.Equal(1, Assert.IsType<SystemCursorAt>(_replies[^1]).Shape);
+        device.Receive(new SetCursorMode(CursorMode.Independent));
+        device.Receive(new SetCursorMode(CursorMode.Takeover));
+        device.Receive(new StopCast());
+
+        Assert.Equal(["start", "cursor left out", "cursor shown", "cursor left out", "stop", "cursor shown"],
+            _cast.Log.Select(l => l[..l.IndexOf($" {device.Id}")]));
+    }
+
+    [Fact]
+    public void Nobody_asks_what_the_system_cursor_looks_like_unless_a_phone_draws_it()
+    {
+        var device = Connect();
+        _desktop.Picture = Picture(0xFFFFFFFF);
+        device.Receive(new StartCast(0, 0, 0, 60));
+        _replies.Clear();
+
+        _session.ReportCursors();
+
+        Assert.Empty(_replies);
+        Assert.DoesNotContain(_cast.Log, l => l.StartsWith("cursor"));
+    }
+
+    [Fact]
+    public void The_phone_forgets_old_looks_and_gets_them_again()
+    {
+        var device = Connect();
+        var pictures = Enumerable.Range(0, SystemCursorShape.Kept + 1).Select(i => Picture(0xFF000000u + (uint)i)).ToList();
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+
+        foreach (var picture in pictures) Show(picture);
+        _replies.Clear();
+        Show(pictures[^2]);
+        Show(pictures[0]);
+
+        Assert.Equal([SystemCursorShape.Kept, SystemCursorShape.Kept + 2], _replies.OfType<SystemCursorAt>().Select(c => c.Shape));
+        Assert.Equal([pictures[0].As(SystemCursorShape.Kept + 2)], _replies.OfType<SystemCursorShape>());
+
+        void Show(SystemCursorPicture picture)
+        {
+            _desktop.Picture = picture;
+            _session.ReportCursors();
+        }
+    }
+
+    [Fact]
+    public void Each_cast_begins_with_the_look_since_the_phone_may_have_forgotten_it()
+    {
+        var device = Connect();
+        _desktop.Picture = Picture(0xFF102030);
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        _session.ReportCursors();
+        device.Receive(new StopCast());
+        _replies.Clear();
+
+        device.Receive(new DrawSystemCursor(true));
+        device.Receive(new StartCast(0, 0, 0, 60));
+        _session.ReportCursors();
+
+        Assert.Equal([_desktop.Picture.As(2)], _replies.OfType<SystemCursorShape>());
+        Assert.Equal([2], _replies.OfType<SystemCursorAt>().Select(c => c.Shape));
+    }
+
+    [Fact]
+    public void A_look_that_does_not_fit_in_a_message_becomes_coarser_but_stays_as_big()
+    {
+        var random = new Random(1);
+        var photo = new SystemCursorPicture([.. Enumerable.Range(0, 256 * 200).Select(_ => (uint)random.NextInt64(uint.MaxValue))], 256, 200, 100, 199, 150);
+
+        var shape = photo.As(7);
+
+        Assert.True(shape.Packed.Length <= SystemCursorShape.MaxPacked);
+        Assert.Equal((128, 100, 50, 99, 300), (shape.Width, shape.Height, shape.HotX, shape.HotY, shape.Percent));
+        ProtocolCodec.Encode(shape);
+    }
+
     [Fact]
     public void A_ping_is_answered_with_its_number()
     {
@@ -367,6 +490,7 @@ public class CastTests
         public void StartCast(int deviceId, CastTarget target, CastSettings s) =>
             Log.Add($"start {deviceId} {((DisplayTarget)target).Display.Id} {s.MaxHeight} {s.BitrateKbps} {s.Fps}");
         public void StopCast(int deviceId) => Log.Add($"stop {deviceId}");
+        public void ShowSystemCursor(int deviceId, bool shown) => Log.Add($"cursor {(shown ? "shown" : "left out")} {deviceId}");
         public void ServeVideo(int deviceId, Stream stream) { }
         public event Action<int, string>? CastFailed;
         public void Fail(int deviceId, string reason) => CastFailed?.Invoke(deviceId, reason);
