@@ -330,6 +330,9 @@ public sealed class ScreenCaster : ICaster
     /// <summary>The cursor and menus move while the window itself does not change, and then no frame comes: makes one.</summary>
     private void WatchExtras()
     {
+        // By a timetable, however long each time takes: evenly, and never more pictures than were asked for.
+        var step = TimeSpan.FromSeconds(1.0 / _pace.Rate);
+        var next = _clock.Elapsed;
         while (!_stop.IsCancellationRequested)
         {
             try
@@ -358,7 +361,9 @@ public sealed class ScreenCaster : ICaster
                 Failed?.Invoke(e);
             }
             catch (Exception) { /* stopping */ }
-            _stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(0.85 / _pace.Rate));
+            var now = _clock.Elapsed;
+            next = next + step > now ? next + step : now;
+            _stop.Token.WaitHandle.WaitOne(next - now);
         }
     }
 
