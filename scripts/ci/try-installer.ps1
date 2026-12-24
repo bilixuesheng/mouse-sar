@@ -17,6 +17,8 @@ $usual = Join-Path $env:ProgramFiles 'Mouse SAR'
 $folder = 'D' + $usual.Substring(1)
 $around = Split-Path $folder
 if (-not (Test-Path $around)) { New-Item -ItemType Directory $around | Out-Null }
+# As on a drive that Windows has formatted, where anyone may change what others made. That of CI is stricter.
+icacls $around /grant '*S-1-5-11:(OI)(CI)M' | Out-Null
 function Get-Rights { (Get-Acl $around).Access | Format-Table IdentityReference, AccessControlType, FileSystemRights, IsInherited, InheritanceFlags -AutoSize | Out-String -Width 200 }
 $rights = Get-Rights
 
@@ -103,7 +105,6 @@ $open = 'D:\open to all'
 New-Item -ItemType Directory $open | Out-Null
 try {
     icacls $open /grant '*S-1-5-11:(OI)(CI)M' | Out-Null
-    icacls 'D:\' | Out-String | Write-Host
     icacls $around | Out-String | Write-Host
     foreach ($path in $open, $around) {
         Start-Process cmd.exe -ArgumentList "/c ren `"$path`" taken" -Credential $account -WorkingDirectory $env:SystemRoot -Wait -WindowStyle Hidden
