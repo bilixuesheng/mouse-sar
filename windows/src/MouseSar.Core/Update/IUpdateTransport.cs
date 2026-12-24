@@ -7,6 +7,8 @@ public interface IUpdateTransport
     Task<string> FetchTextAsync(string url, CancellationToken ct);
 
     /// <summary>Downloads <paramref name="url"/> to <paramref name="path"/>, overwriting it. Throws on any failure.</summary>
-    /// <param name="progress">Told how much of it is there, from 0 to 1, when that is known.</param>
-    Task DownloadAsync(string url, string path, IProgress<double>? progress, CancellationToken ct);
+    Task DownloadAsync(string url, string path, IProgress<DownloadProgress>? progress, CancellationToken ct);
 }
+
+/// <summary>How many bytes of a download are there, and of how many if that is known.</summary>
+public readonly record struct DownloadProgress(long Done, long? Size);

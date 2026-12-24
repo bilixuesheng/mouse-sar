@@ -48,7 +48,11 @@ public static class Swap
                 break;
             }
             // A virus scanner looks at new files, and at those of a program that has just ended.
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < 10) { Thread.Sleep(200); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (tries == 10) throw new IOException($"{Path.GetFileName(to)}：{e.Message}", e);
+                Thread.Sleep(200);
+            }
         }
         done.Push((from, to));
     }

@@ -30,8 +30,8 @@ interface UpdateTransport {
     /** GETs a small text resource. */
     fun fetchText(url: String): String
 
-    /** Downloads [url] to [dest], overwriting it. */
-    fun download(url: String, dest: File)
+    /** Downloads [url] to [dest], overwriting it. [progress] is told how many bytes are there, and of how many (-1: not known). */
+    fun download(url: String, dest: File, progress: (done: Long, size: Long) -> Unit)
 }
 
 class UpdateFailedException(message: String) : Exception(message)
@@ -81,8 +81,9 @@ class Updater(private val transport: UpdateTransport, mirrors: List<String>? = n
     /**
      * Downloads [assetName] of [release] to [dest] and returns the URL it came from.
      * Throws [UpdateFailedException] if no source gives the right file (it is then not left behind).
+     * [progress] starts anew with each source that is tried.
      */
-    fun download(release: Release, assetName: String, dest: File): String {
+    fun download(release: Release, assetName: String, dest: File, progress: (done: Long, size: Long) -> Unit = { _, _ -> }): String {
         val expected = release.sha256[assetName] ?: throw UpdateFailedException("版本 ${release.version} 里没有 $assetName。")
         val root = "https://github.com/$REPO/releases/download/v${release.version}/"
         val failures = mutableListOf<String>()
@@ -92,7 +93,7 @@ class Updater(private val transport: UpdateTransport, mirrors: List<String>? = n
                 val source = (next(Long.MAX_VALUE) ?: break).first
                 val url = source + root + assetName
                 try {
-                    transport.download(url, dest)
+                    transport.download(url, dest, progress)
                     if (sha256Hex(dest) == expected) return url
                     failures += "${sourceName(source)}：SHA256 校验失败"
                 } catch (e: Exception) {

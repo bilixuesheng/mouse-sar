@@ -174,7 +174,7 @@ fun SettingGroup(title: String? = null, note: String? = null, content: @Composab
 
 /**
  * A row of a [SettingGroup]: icon, title and subtitle, and something at the end. One that can be tapped grows round
- * corners while the finger is on it and springs back after.
+ * corners while the finger is on it and springs back after. [detail] goes below the subtitle.
  */
 @Composable
 fun ListRow(
@@ -185,12 +185,20 @@ fun ListRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     titleLines: Int = Int.MAX_VALUE,
+    detail: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
     val text = @Composable { Text(title, maxLines = titleLines, overflow = TextOverflow.Ellipsis) }
-    val supporting = subtitle?.let { @Composable { Text(it) } }
+    val supporting = subtitle?.let {
+        @Composable {
+            Column {
+                Text(it)
+                detail?.invoke()
+            }
+        }
+    }
     val leading = icon?.let {
         @Composable {
             Box(Modifier.size(40.dp).background(colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {

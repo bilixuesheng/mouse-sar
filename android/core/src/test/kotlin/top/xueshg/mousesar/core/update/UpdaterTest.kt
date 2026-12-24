@@ -21,6 +21,7 @@ import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 
 class UpdaterTest {
     private val latest = "https://github.com/bilixuesheng/mouse-sar/releases/latest/download/SHA256SUMS.txt"
@@ -39,8 +40,8 @@ class UpdaterTest {
     /** Says that [version] is the latest, through [source]. */
     private fun announce(version: String, source: String = "", afterMs: Long = 0, by: KeyPair = keys) {
         val list = "0000  MouseSar-$version-android.apk\n"
-        net.texts[source + latest] = list to afterMs
-        net.texts["$source$latest.sig"] = sign(list, by) to afterMs
+        net.texts[source + latest] = list to { Thread.sleep(afterMs) }
+        net.texts["$source$latest.sig"] = sign(list, by) to { Thread.sleep(afterMs) }
     }
 
     private fun updater(vararg mirrors: String) = Updater(net, mirrors.toList(), pem(keys))
@@ -104,9 +105,12 @@ class UpdaterTest {
         ))) as RSAPublicKey).modulus.bitLength())
     }
 
-    /** Serves the release from [source] ("" = GitHub 直连, else a mirror prefix). */
-    private fun serve(source: String, probeMs: Long, apk: ByteArray = good) {
-        net.texts[source + release + "SHA256SUMS.txt"] = "" to probeMs
+    /**
+     * Serves the release from [source] ("" = GitHub 直连, else a mirror prefix). It answers the [place]th: once so many others
+     * have been downloaded from, however slow the machine is.
+     */
+    private fun serve(source: String, place: Int, apk: ByteArray = good) {
+        net.texts[source + release + "SHA256SUMS.txt"] = "" to { if (place > 0) net.tried[place - 1].await() }
         net.files[source + release + asset] = apk
     }
 
@@ -114,9 +118,9 @@ class UpdaterTest {
 
     @Test
     fun `the fastest source is used for the download`() {
-        serve("", probeMs = 250)
-        serve("https://slow.example/", probeMs = 120)
-        serve("https://fast.example/", probeMs = 50)
+        serve("", place = 2)
+        serve("https://slow.example/", place = 1)
+        serve("https://fast.example/", place = 0)
 
         val used = download("https://slow.example/", "https://fast.example/")
 
@@ -127,20 +131,22 @@ class UpdaterTest {
 
     @Test
     fun `a tampered download fails verification and the next fastest source is used`() {
-        serve("", probeMs = 250)
-        serve("https://evil.example/", probeMs = 10, apk = "malware".toByteArray())
-        serve("https://ok.example/", probeMs = 80)
+        serve("", place = 2)
+        serve("https://evil.example/", place = 0, apk = "malware".toByteArray())
+        serve("https://ok.example/", place = 1)
 
-        val used = download("https://evil.example/", "https://ok.example/")
+        val told = mutableListOf<Pair<Long, Long>>()
+        val used = updater("https://evil.example/", "https://ok.example/").download(published, asset, dest) { done, size -> told += done to size }
 
         assertEquals("https://ok.example/$release$asset", used)
         assertEquals(listOf("https://evil.example/$release$asset", "https://ok.example/$release$asset"), net.downloads)
+        assertEquals(listOf(7L to 7L, 12L to 12L), told)
         assertArrayEquals(good, dest.readBytes())
     }
 
     @Test
     fun `unreachable sources are skipped and mirror prefixes need no trailing slash`() {
-        serve("https://ok.example/", probeMs = 300) // GitHub 直连 is unreachable
+        serve("https://ok.example/", place = 0) // GitHub 直连 is unreachable
 
         val used = download("https://down.example/", "https://ok.example")
 
@@ -150,8 +156,8 @@ class UpdaterTest {
 
     @Test
     fun `when every source gives a bad file the update fails and nothing is left behind`() {
-        serve("", probeMs = 100, apk = "truncated".toByteArray())
-        serve("https://evil.example/", probeMs = 10, apk = "malware".toByteArray())
+        serve("", place = 1, apk = "truncated".toByteArray())
+        serve("https://evil.example/", place = 0, apk = "malware".toByteArray())
 
         assertThrows<UpdateFailedException> { download("https://evil.example/") }
 
@@ -184,21 +190,27 @@ class UpdaterTest {
     }
 
     private class FakeTransport : UpdateTransport {
-        val texts = mutableMapOf<String, Pair<String, Long>>()
+        val texts = mutableMapOf<String, Pair<String, () -> Unit>>()
         val files = mutableMapOf<String, ByteArray>()
         val downloads = mutableListOf<String>()
+
+        /** Open with the first download, the second and so on. */
+        val tried = List(3) { CountDownLatch(1) }
         val fetched: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override fun fetchText(url: String): String {
             fetched += url
-            val (body, ms) = texts[url] ?: throw IOException(url)
-            Thread.sleep(ms)
+            val (body, wait) = texts[url] ?: throw IOException(url)
+            wait()
             return body
         }
 
-        override fun download(url: String, dest: File) {
+        override fun download(url: String, dest: File, progress: (Long, Long) -> Unit) {
             downloads += url
-            dest.writeBytes(files[url] ?: throw IOException(url))
+            tried.getOrNull(downloads.size - 1)?.countDown()
+            val bytes = files[url] ?: throw IOException(url)
+            dest.writeBytes(bytes)
+            progress(bytes.size.toLong(), bytes.size.toLong())
         }
     }
 }

@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
@@ -76,6 +78,7 @@ import top.xueshg.mousesar.transfer.SendPage
 import top.xueshg.mousesar.transfer.Transfer
 import top.xueshg.mousesar.transfer.TransferRow
 import top.xueshg.mousesar.transfer.TransferState
+import top.xueshg.mousesar.update.UpdateRow
 
 /**
  * Renders the main pages on the JVM (Paparazzi) to look at the layout without a phone. Run
@@ -144,6 +147,17 @@ class ScreenshotsTest {
 
     @Test
     fun cursorSettings() = paparazzi.snapshot { Page { CursorSettings {} } }
+
+    @Test
+    fun updateDownload() = paparazzi.snapshot {
+        Page {
+            SettingGroup {
+                UpdateRow("正在给 GitHub 和镜像测速…", downloading = true, part = null) { FilledTonalButton({}, enabled = false) { Text("下载并安装") } }
+                UpdateRow("正在下载 0.8.6：12.4 MB / 26.4 MB", downloading = true, part = 0.47f) { FilledTonalButton({}, enabled = false) { Text("下载并安装") } }
+                UpdateRow("下载完成，SHA256 校验通过（来自 gh-proxy.com）", downloading = false, part = 1f) { FilledTonalButton({}) { Text("安装") } }
+            }
+        }
+    }
 
     @Test
     fun connectionSettings() = paparazzi.snapshot { Page { ConnectionSettings {} } }

@@ -91,17 +91,18 @@ public sealed partial class MainWindow
         UpdateText.Text = "正在给 GitHub 和镜像测速…";
         UpdateProgress.IsIndeterminate = true;
         UpdateProgress.Visibility = Visibility.Visible;
-        var progress = new Progress<double>(part =>
+        var progress = new Progress<DownloadProgress>(now =>
         {
-            UpdateProgress.IsIndeterminate = false;
-            UpdateProgress.Value = part;
-            UpdateText.Text = $"正在下载 {release.Version}：{part:P0}";
+            UpdateProgress.IsIndeterminate = now.Size is not > 0;
+            if (now.Size is > 0) UpdateProgress.Value = (double)now.Done / now.Size.Value;
+            UpdateText.Text = $"正在下载 {release.Version}：{Size(now.Done)}{(now.Size is > 0 ? $" / {Size(now.Size.Value)}" : "")}";
         });
         try
         {
             var (updater, program) = (NewUpdater(), AppContext.BaseDirectory);
             var stage = Path.Combine(program, Updater.StageFolder);
             await Task.Run(() => updater.StageAsync(release, program, progress));
+            UpdateText.Text = "下载好了，正在重新打开…";
             var swap = Path.Combine(stage, Updater.SwapProgram);
             File.Copy(Path.Combine(program, Updater.SwapProgram), swap);
             Process.Start(new ProcessStartInfo(swap, [Environment.ProcessId.ToString()]) { UseShellExecute = false });

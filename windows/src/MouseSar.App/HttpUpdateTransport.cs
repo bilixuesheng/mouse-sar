@@ -6,6 +6,7 @@ namespace MouseSar.App;
 public sealed class HttpUpdateTransport : IUpdateTransport
 {
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10), StallTimeout = TimeSpan.FromSeconds(20);
+    private const int TellEvery = 100;
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -30,7 +31,7 @@ public sealed class HttpUpdateTransport : IUpdateTransport
         }
     }
 
-    public async Task DownloadAsync(string url, string path, IProgress<double>? progress, CancellationToken ct)
+    public async Task DownloadAsync(string url, string path, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(StallTimeout);
@@ -42,18 +43,18 @@ public sealed class HttpUpdateTransport : IUpdateTransport
             await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
             var size = response.Content.Headers.ContentLength;
             var buffer = new byte[1 << 16];
-            var (done, told) = (0L, -1L);
+            var (done, told) = (0L, Environment.TickCount64);
+            progress?.Report(new DownloadProgress(0, size));
             for (int read; (read = await body.ReadAsync(buffer, timeout.Token)) > 0;)
             {
                 timeout.CancelAfter(StallTimeout);
                 await file.WriteAsync(buffer.AsMemory(0, read), ct);
                 done += read;
-                if (size is not > 0) continue;
-                var percent = done * 100 / size.Value;
-                if (percent == told) continue;
-                told = percent;
-                progress?.Report(percent / 100.0);
+                if (Environment.TickCount64 - told < TellEvery) continue;
+                told = Environment.TickCount64;
+                progress?.Report(new DownloadProgress(done, size));
             }
+            progress?.Report(new DownloadProgress(done, size));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

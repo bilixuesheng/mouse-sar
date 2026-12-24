@@ -12,7 +12,6 @@ namespace MouseSar.Platform.Windowing;
 /// </summary>
 public sealed class WindowPreviews : IDisposable
 {
-    private const string WindowClass = "MouseSarWindowPreview";
     private const uint WsExNoActivateTool = 0x08000000 | 0x80 | 0x8; // no activate, tool window, topmost
     private const uint WmDestroy = 0x2, WmPaint = 0xF, WmNcHitTest = 0x84, WmMouseActivate = 0x21, WmLButtonUp = 0x202, WmMouseMove = 0x200;
     private const uint WmMouseLeave = 0x2A3, WmApp = 0x8000, WmTimer = 0x113;
@@ -22,6 +21,7 @@ public sealed class WindowPreviews : IDisposable
     private readonly Lock _lock = new();
     private readonly Dictionary<int, Preview> _previews = []; // by 手机端; changed on the window thread only, under the lock
     private readonly WndProc _wndProc;
+    private readonly string _windowClass = $"MouseSarWindowPreview{Guid.NewGuid():N}"; // its own, as a class keeps the procedure it began with
     private readonly ManualResetEventSlim _ready = new();
     private IReadOnlyList<WindowControl> _wanted = [];
     private nint _host;
@@ -90,10 +90,10 @@ public sealed class WindowPreviews : IDisposable
         var wc = new WNDCLASSEXW
         {
             cbSize = (uint)Marshal.SizeOf<WNDCLASSEXW>(), lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
-            hInstance = GetModuleHandleW(null), hCursor = LoadCursorW(0, 32512 /* IDC_ARROW */), lpszClassName = WindowClass,
+            hInstance = GetModuleHandleW(null), hCursor = LoadCursorW(0, 32512 /* IDC_ARROW */), lpszClassName = _windowClass,
         };
         RegisterClassExW(ref wc);
-        _host = CreateWindowExW(0, WindowClass, "", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, wc.hInstance, 0);
+        _host = CreateWindowExW(0, _windowClass, "", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, wc.hInstance, 0);
         _ready.Set();
         while (GetMessageW(out var msg, 0, 0, 0) > 0) DispatchMessageW(ref msg);
     }
@@ -180,7 +180,7 @@ public sealed class WindowPreviews : IDisposable
     private Preview Open(WindowControl control)
     {
         var scale = GetDpiForSystem() / 96f;
-        var handle = CreateWindowExW(WsExNoActivateTool, WindowClass, "Mouse SAR 单独控制预览", 0x80000000 /* WS_POPUP */, 0, 0, 1, 1, 0, 0, GetModuleHandleW(null), 0);
+        var handle = CreateWindowExW(WsExNoActivateTool, _windowClass, "Mouse SAR 单独控制预览", 0x80000000 /* WS_POPUP */, 0, 0, 1, 1, 0, 0, GetModuleHandleW(null), 0);
         var round = 2; // DWMWCP_ROUND, on Windows 11
         DwmSetWindowAttribute(handle, 33, ref round, sizeof(int));
         var preview = new Preview(control, handle, scale);
