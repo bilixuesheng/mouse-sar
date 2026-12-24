@@ -75,6 +75,7 @@ void Whole()
         using (Moving(phone)) Measure(app, "独立光标, moving");
         phone.StartCast();
         using (Moving(phone)) Measure(app, "casting, 独立光标 moving");
+        Measure(app, "casting, nothing moves");
         if (phone.VideoBytes < 20_000) problems.Add($"only {phone.VideoBytes} bytes of video");
         phone.StopCast();
         var once = Measure(app, "cast ended");

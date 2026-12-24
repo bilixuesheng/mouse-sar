@@ -17,6 +17,7 @@ internal static class PaceProbe
         var timed = new TimedSource(source, clock);
         var network = new Network(clock);
         string? failure = null;
+        var used = "";
         var stop = false;
         var mouse = new Thread(() =>
         {
@@ -32,7 +33,10 @@ internal static class PaceProbe
             sender.Failed += reason => failure = reason;
             mouse.Start();
             sender.Start();
-            for (var i = 0; i < Length.TotalSeconds * 10 && failure is null; i++) Thread.Sleep(100);
+            Thread.Sleep(1000);
+            var cost = Cost.Start();
+            for (var i = 0; i < (Length.TotalSeconds - 1) * 10 && failure is null; i++) Thread.Sleep(100);
+            used = cost.SoFar();
         }
         Volatile.Write(ref stop, true);
         mouse.Join();
@@ -48,11 +52,11 @@ internal static class PaceProbe
         var ages = pictures.Select(p => (p.At - timed.Created).TotalMilliseconds - p.Frame.PtsMicros / 1000.0).Order().ToList();
         Console.WriteLine($"Pace {fps} fps{(compatible ? ", compatible" : "")}: {pictures.Count / (Length.TotalSeconds - 1):0.0} pictures/s, "
             + $"{pictures.Count(p => p.Frame.Keyframe)} keyframes; between them {Spread(gaps)} ms; encoded and handed over after {Spread(ages)} ms; "
-            + $"{pictures.Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / (Length.TotalSeconds - 1):0} kbps");
+            + $"{pictures.Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / (Length.TotalSeconds - 1):0} kbps; {used}");
         return true;
     }
 
-    private static string Spread(List<double> sorted) =>
+    public static string Spread(List<double> sorted) =>
         $"{sorted[sorted.Count / 2]:0.0} (5% {sorted[sorted.Count / 20]:0.0}, 95% {sorted[sorted.Count * 95 / 100]:0.0}, worst {sorted[^1]:0.0})";
 
     [DllImport("user32.dll")]
