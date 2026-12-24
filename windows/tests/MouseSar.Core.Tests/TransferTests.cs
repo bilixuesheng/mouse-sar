@@ -137,6 +137,41 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task Lines_from_a_phone_do_not_come_back_with_the_line_ends_of_Windows()
+    {
+        var (a, sent) = Connect();
+        a.Receive(new SetClipboardSync(true));
+
+        a.Receive(new ClipboardText("一\n二"));
+        _clipboard.Change(_clipboard.Content); // what the write above causes on a real clipboard
+        _clipboard.Change(new ClipboardContent("三\r\n四"));
+
+        Assert.Equal("三\n四", (await Next<ClipboardText>(sent)).Text);
+        Assert.Single(sent);
+    }
+
+    [Fact]
+    public async Task Text_from_a_phone_is_not_overtaken_by_what_the_clipboard_had_before()
+    {
+        var (a, sent) = Connect();
+        a.Receive(new SetClipboardSync(true));
+        _clipboard.Change(new ClipboardContent("一"));
+        await Next<ClipboardText>(sent);
+
+        using var slow = new ManualResetEventSlim();
+        _clipboard.Slow = slow;
+        _clipboard.Change(new ClipboardContent("一")); // copied again, and still being read when the phone's text comes
+        var receiving = Task.Run(() => a.Receive(new ClipboardText("来自手机")));
+        await Task.Delay(50);
+        slow.Set();
+        await receiving;
+        await Task.Delay(100);
+
+        Assert.Single(sent);
+        Assert.Equal("来自手机", _clipboard.Content.Text);
+    }
+
+    [Fact]
     public async Task A_phone_that_stopped_following_gets_nothing()
     {
         var (a, sent) = Connect();
@@ -522,9 +557,21 @@ public sealed class TransferTests : IDisposable
         public List<string> Written { get; } = [];
         public event Action? Changed;
 
-        public ClipboardContent Read() => Content;
+        /// <summary>Reading takes until this is set.</summary>
+        public ManualResetEventSlim? Slow { get; set; }
 
-        public void WriteText(string text) => Written.Add(text);
+        public ClipboardContent Read()
+        {
+            var content = Content;
+            Slow?.Wait();
+            return content;
+        }
+
+        public void WriteText(string text)
+        {
+            Written.Add(text);
+            Content = new ClipboardContent(text.ReplaceLineEndings("\r\n")); // as Windows has it
+        }
 
         public void Change(ClipboardContent content)
         {
