@@ -24,3 +24,6 @@ Thumbs.db
 artifacts/
 dist/
 dist-preview/
+
+# Python
+__pycache__/

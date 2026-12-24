@@ -1,80 +1,222 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using MouseSar.Core.Update;
+using MouseSar.Update;
 
 namespace MouseSar.Core.Tests;
 
 public sealed class UpdaterTests : IDisposable
 {
-    private const string Api = "https://api.github.com/repos/bilixuesheng/mouse-sar/releases/latest";
+    private const string Latest = "https://github.com/bilixuesheng/mouse-sar/releases/latest/download/SHA256SUMS.txt";
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "MouseSarTests", Guid.NewGuid().ToString("N"));
     private readonly FakeTransport _net = new();
+    private readonly RSA _key = RSA.Create(2048);
 
     public UpdaterTests() => Directory.CreateDirectory(_dir);
 
     public void Dispose()
     {
+        _key.Dispose();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
     }
 
-    [Theory]
-    [InlineData("v1.3.0", "1.2.9", "1.3.0")]
-    [InlineData("v1.10.0", "1.9.0", "1.10.0")]
-    [InlineData("v2.0.0", "1.99.99", "2.0.0")]
-    public async Task A_newer_release_is_reported(string tag, string current, string expected)
+    /// <summary>Says that this version is the latest, through a source ("" = GitHub 直连, else a mirror prefix).</summary>
+    private void Announce(string version, string source = "", int afterMs = 0, RSA? by = null)
     {
-        _net.Texts[Api] = ($$"""{"url":"x","tag_name":"{{tag}}","assets":[{"name":"a"}]}""", TimeSpan.Zero);
+        var list = $"0000  MouseSar-{version}-win-x64-update.zip\n";
+        _net.Texts[source + Latest] = (list, afterMs);
+        _net.Texts[source + Latest + ".sig"] = (Convert.ToBase64String(
+            (by ?? _key).SignData(Encoding.UTF8.GetBytes(list), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) + "\n", afterMs);
+    }
 
-        var latest = await new Updater(_net).CheckForUpdateAsync(AppVersion.Parse(current));
+    private Updater NewUpdater(params string[] mirrors) => new(_net, mirrors, _key.ExportSubjectPublicKeyInfoPem());
 
-        Assert.Equal(expected, latest?.ToString());
+    [Theory]
+    [InlineData("1.3.0", "1.2.9")]
+    [InlineData("1.10.0", "1.9.0")]
+    [InlineData("2.0.0", "1.99.99")]
+    public async Task A_newer_release_is_reported(string released, string current)
+    {
+        Announce(released);
+
+        Assert.Equal(released, (await NewUpdater().CheckForUpdateAsync(AppVersion.Parse(current)))?.Version.ToString());
     }
 
     [Theory]
-    [InlineData("v1.2.3", "1.2.3")]
-    [InlineData("v1.2.3", "1.2.4")]
-    public async Task The_same_or_an_older_release_is_not_an_update(string tag, string current)
+    [InlineData("1.2.3", "1.2.3")]
+    [InlineData("1.2.3", "1.2.4")]
+    public async Task The_same_or_an_older_release_is_not_an_update(string released, string current)
     {
-        _net.Texts[Api] = ($$"""{"tag_name":"{{tag}}"}""", TimeSpan.Zero);
+        Announce(released);
 
-        Assert.Null(await new Updater(_net).CheckForUpdateAsync(AppVersion.Parse(current)));
+        Assert.Null(await NewUpdater().CheckForUpdateAsync(AppVersion.Parse(current)));
+    }
+
+    [Fact]
+    public async Task A_mirror_is_enough_where_github_cannot_be_reached()
+    {
+        Announce("1.3.0", "https://ok.example/");
+
+        Assert.Equal("1.3.0", (await NewUpdater("https://ok.example/").CheckForUpdateAsync(AppVersion.Parse("1.2.3")))?.Version.ToString());
+    }
+
+    [Fact]
+    public async Task A_mirror_that_still_has_an_older_release_does_not_hide_the_new_one()
+    {
+        Announce("1.3.0", afterMs: 300);
+        Announce("1.2.3", "https://stale.example/");
+
+        Assert.Equal("1.3.0", (await NewUpdater("https://stale.example/").CheckForUpdateAsync(AppVersion.Parse("1.2.3")))?.Version.ToString());
+    }
+
+    [Fact]
+    public async Task A_list_that_somebody_else_has_signed_is_not_taken()
+    {
+        using var other = RSA.Create(2048);
+        Announce("9.9.9", "https://evil.example/", by: other);
+
+        var e = await Assert.ThrowsAsync<UpdateFailedException>(() =>
+            NewUpdater("https://evil.example/").CheckForUpdateAsync(AppVersion.Parse("1.2.3")));
+
+        Assert.Contains("签名不对", e.Message);
+    }
+
+    [Fact]
+    public async Task With_neither_github_nor_a_mirror_the_user_is_told_so()
+    {
+        var e = await Assert.ThrowsAsync<UpdateFailedException>(() =>
+            NewUpdater("https://down.example/").CheckForUpdateAsync(AppVersion.Parse("1.2.3")));
+
+        Assert.Contains("都连不上", e.Message);
+    }
+
+    [Fact]
+    public async Task The_key_of_the_releases_is_one_that_lists_can_be_checked_with()
+    {
+        Announce("9.9.9");
+
+        var e = await Assert.ThrowsAsync<UpdateFailedException>(() => new Updater(_net, []).CheckForUpdateAsync(AppVersion.Parse("1.2.3")));
+
+        Assert.Contains("签名不对", e.Message); // it is signed for the key of this test
+    }
+
+    /// <summary>A program folder of version 1.2.9, and the packages of 1.3.0 for it.</summary>
+    private (string Program, Release Release) Publish(Dictionary<string, string> before, Dictionary<string, string> after, params string[] own)
+    {
+        var program = Path.Combine(_dir, "Mouse SAR");
+        foreach (var (name, content) in before)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(program, name))!);
+            File.WriteAllText(Path.Combine(program, name), content);
+        }
+        var list = string.Concat(after.Select(file => $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(file.Value)))}  {file.Key}\n"));
+        var packages = new Dictionary<string, byte[]>
+        {
+            ["MouseSar-1.3.0-win-x64-update.zip"] = Zip(own.Select(name => (name, after[name])).Append(("files.txt", list))),
+            ["MouseSar-1.3.0-win-x64-portable.zip"] = Zip(after.Select(file => ("MouseSar/" + file.Key, file.Value))),
+        };
+        _net.Texts[Release + "SHA256SUMS.txt"] = ("", 0);
+        foreach (var (name, bytes) in packages) _net.Files[Release + name] = bytes;
+        return (program, new Release(AppVersion.Parse("1.3.0"),
+            packages.ToDictionary(p => p.Key, p => Convert.ToHexStringLower(SHA256.HashData(p.Value)))));
+    }
+
+    private static byte[] Zip(IEnumerable<(string Name, string Content)> files)
+    {
+        using var bytes = new MemoryStream();
+        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create))
+        {
+            foreach (var (name, content) in files)
+            {
+                using var entry = new StreamWriter(zip.CreateEntry(name).Open());
+                entry.Write(content);
+            }
+        }
+        return bytes.ToArray();
+    }
+
+    private static Dictionary<string, string> Files(string folder) => Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
+        .ToDictionary(file => Path.GetRelativePath(folder, file).Replace('\\', '/'), File.ReadAllText);
+
+    private static void SwapIn(string program) =>
+        Swap.Into(program, Path.Combine(program, ".update", "new"), Path.Combine(program, ".update", "old"));
+
+    [Fact]
+    public async Task An_update_only_downloads_and_swaps_what_has_changed()
+    {
+        var (program, release) = Publish(
+            before: new() { ["MouseSar.exe"] = "1.2.9", ["Assets/a.png"] = "a", ["runtime.dll"] = "same", ["mine.txt"] = "of the user" },
+            after: new() { ["MouseSar.exe"] = "1.3.0", ["Assets/a.png"] = "a", ["Assets/b.png"] = "b", ["runtime.dll"] = "same" },
+            own: ["MouseSar.exe", "Assets/a.png", "Assets/b.png"]);
+
+        await NewUpdater().StageAsync(release, program);
+
+        Assert.Equal(["Assets/b.png", "MouseSar.exe"], Files(Path.Combine(program, ".update", "new")).Keys.Order(StringComparer.Ordinal));
+        Assert.Equal([Release + "MouseSar-1.3.0-win-x64-update.zip"], _net.Downloads);
+        Assert.Equal("1.2.9", File.ReadAllText(Path.Combine(program, "MouseSar.exe"))); // it still runs
+
+        SwapIn(program);
+        Directory.Delete(Path.Combine(program, ".update"), recursive: true);
+        Assert.Equal(new() { ["MouseSar.exe"] = "1.3.0", ["Assets/a.png"] = "a", ["Assets/b.png"] = "b", ["runtime.dll"] = "same", ["mine.txt"] = "of the user" },
+            Files(program));
+    }
+
+    [Fact]
+    public async Task What_the_small_package_does_not_have_comes_from_the_whole_one()
+    {
+        var (program, release) = Publish(
+            before: new() { ["MouseSar.exe"] = "1.2.9", ["runtime.dll"] = "old" },
+            after: new() { ["MouseSar.exe"] = "1.3.0", ["runtime.dll"] = "new" },
+            own: ["MouseSar.exe"]);
+
+        await NewUpdater().StageAsync(release, program);
+        SwapIn(program);
+
+        Assert.Equal("new", File.ReadAllText(Path.Combine(program, "runtime.dll")));
+        Assert.Equal("1.3.0", File.ReadAllText(Path.Combine(program, "MouseSar.exe")));
+    }
+
+    [Fact]
+    public async Task When_one_file_cannot_be_swapped_all_stay_as_they_were()
+    {
+        var before = new Dictionary<string, string> { ["a.dll"] = "old", ["c.dll"] = "old" };
+        var (program, release) = Publish(before, after: new() { ["a.dll"] = "new", ["b.dll"] = "new", ["c.dll"] = "new" }, own: ["a.dll", "b.dll", "c.dll"]);
+        await NewUpdater().StageAsync(release, program);
+        Directory.CreateDirectory(Path.Combine(program, "b.dll")); // in the way
+
+        Assert.ThrowsAny<IOException>(() => SwapIn(program));
+
+        Directory.Delete(Path.Combine(program, "b.dll"));
+        Directory.Delete(Path.Combine(program, ".update"), recursive: true);
+        Assert.Equal(before, Files(program));
     }
 
     private const string Release = "https://github.com/bilixuesheng/mouse-sar/releases/download/v1.3.0/";
     private const string Asset = "MouseSar-1.3.0-win-x64-setup.exe";
     private static readonly byte[] Good = Encoding.UTF8.GetBytes("the real installer");
-    private static readonly string Sums =
-        $"{Convert.ToHexStringLower(SHA256.HashData(Good))}  {Asset}\n0000  MouseSar-1.3.0-android.apk\n";
+    private static readonly Release Published =
+        new(AppVersion.Parse("1.3.0"), new Dictionary<string, string> { [Asset] = Convert.ToHexStringLower(SHA256.HashData(Good)) });
 
     private string Dest => Path.Combine(_dir, Asset);
 
     /// <summary>Serves the release from <paramref name="source"/> ("" = GitHub 直连, else a mirror prefix).</summary>
     private void Serve(string source, int probeMs, byte[]? asset = null)
     {
-        _net.Texts[source + Release + "SHA256SUMS.txt"] = (Sums, TimeSpan.FromMilliseconds(probeMs));
+        _net.Texts[source + Release + "SHA256SUMS.txt"] = ("", probeMs);
         _net.Files[source + Release + Asset] = asset ?? Good;
-    }
-
-    [Fact]
-    public async Task Before_the_first_release_the_user_is_told_so_instead_of_an_http_error()
-    {
-        _net.Missing.Add(Updater.LatestReleaseApi);
-
-        var e = await Assert.ThrowsAsync<UpdateFailedException>(() => new Updater(_net).CheckForUpdateAsync(AppVersion.Parse("1.2.3")));
-
-        Assert.Contains("还没有发布过", e.Message);
     }
 
     [Fact]
     public async Task The_fastest_source_is_used_for_the_download()
     {
-        Serve("", probeMs: 500);
-        Serve("https://slow.example/", probeMs: 200);
+        Serve("", probeMs: 250);
+        Serve("https://slow.example/", probeMs: 120);
         Serve("https://fast.example/", probeMs: 50);
 
         var used = await new Updater(_net, ["https://slow.example/", "https://fast.example/"])
-            .DownloadAsync(AppVersion.Parse("1.3.0"), Asset, Dest);
+            .DownloadAsync(Published, Asset, Dest);
 
         Assert.Equal("https://fast.example/" + Release + Asset, used);
         Assert.Equal(["https://fast.example/" + Release + Asset], _net.Downloads);
@@ -84,30 +226,15 @@ public sealed class UpdaterTests : IDisposable
     [Fact]
     public async Task A_tampered_download_fails_verification_and_the_next_fastest_source_is_used()
     {
-        Serve("", probeMs: 500);
+        Serve("", probeMs: 250);
         Serve("https://evil.example/", probeMs: 10, asset: Encoding.UTF8.GetBytes("malware"));
         Serve("https://ok.example/", probeMs: 80);
 
         var used = await new Updater(_net, ["https://evil.example/", "https://ok.example/"])
-            .DownloadAsync(AppVersion.Parse("1.3.0"), Asset, Dest);
+            .DownloadAsync(Published, Asset, Dest);
 
         Assert.Equal("https://ok.example/" + Release + Asset, used);
         Assert.Equal(["https://evil.example/" + Release + Asset, "https://ok.example/" + Release + Asset], _net.Downloads);
-        Assert.Equal(Good, File.ReadAllBytes(Dest));
-    }
-
-    [Fact]
-    public async Task A_mirror_cannot_vouch_for_its_own_tampered_file_when_github_is_reachable()
-    {
-        var malware = Encoding.UTF8.GetBytes("malware");
-        Serve("", probeMs: 900);
-        Serve("https://evil.example/", probeMs: 10, asset: malware);
-        _net.Texts["https://evil.example/" + Release + "SHA256SUMS.txt"] =
-            ($"{Convert.ToHexStringLower(SHA256.HashData(malware))}  {Asset}\n", TimeSpan.FromMilliseconds(10));
-
-        var used = await new Updater(_net, ["https://evil.example/"]).DownloadAsync(AppVersion.Parse("1.3.0"), Asset, Dest);
-
-        Assert.Equal(Release + Asset, used);
         Assert.Equal(Good, File.ReadAllBytes(Dest));
     }
 
@@ -117,7 +244,7 @@ public sealed class UpdaterTests : IDisposable
         Serve("https://ok.example/", probeMs: 300); // GitHub 直连 is unreachable
 
         var used = await new Updater(_net, ["https://down.example/", "https://ok.example"])
-            .DownloadAsync(AppVersion.Parse("1.3.0"), Asset, Dest);
+            .DownloadAsync(Published, Asset, Dest);
 
         Assert.Equal("https://ok.example/" + Release + Asset, used);
         Assert.Equal(["https://ok.example/" + Release + Asset], _net.Downloads);
@@ -130,7 +257,7 @@ public sealed class UpdaterTests : IDisposable
         Serve("https://evil.example/", probeMs: 10, asset: Encoding.UTF8.GetBytes("malware"));
 
         await Assert.ThrowsAsync<UpdateFailedException>(() =>
-            new Updater(_net, ["https://evil.example/"]).DownloadAsync(AppVersion.Parse("1.3.0"), Asset, Dest));
+            new Updater(_net, ["https://evil.example/"]).DownloadAsync(Published, Asset, Dest));
 
         Assert.Equal(2, _net.Downloads.Count);
         Assert.False(File.Exists(Dest));
@@ -140,7 +267,7 @@ public sealed class UpdaterTests : IDisposable
     public async Task Without_custom_mirrors_github_and_the_built_in_mirrors_are_all_tried()
     {
         await Assert.ThrowsAsync<UpdateFailedException>(() =>
-            new Updater(_net).DownloadAsync(AppVersion.Parse("1.3.0"), Asset, Dest));
+            new Updater(_net).DownloadAsync(Published, Asset, Dest));
 
         Assert.Equal(
             new[] { "" }.Concat(Updater.BuiltInMirrors).Select(m => m + Release + "SHA256SUMS.txt").Order(),
@@ -149,22 +276,20 @@ public sealed class UpdaterTests : IDisposable
 
     private sealed class FakeTransport : IUpdateTransport
     {
-        public Dictionary<string, (string Body, TimeSpan Elapsed)> Texts { get; } = new();
+        public Dictionary<string, (string Body, int AfterMs)> Texts { get; } = new();
         public Dictionary<string, byte[]> Files { get; } = new();
         public List<string> Downloads { get; } = new();
         public List<string> Fetched { get; } = new();
-        public HashSet<string> Missing { get; } = new();
 
-        public Task<TimedText> FetchTextAsync(string url, CancellationToken ct)
+        public async Task<string> FetchTextAsync(string url, CancellationToken ct)
         {
             lock (Fetched) Fetched.Add(url);
-            if (Missing.Contains(url)) throw new FileNotFoundException(url);
-            return Texts.TryGetValue(url, out var t)
-                ? Task.FromResult(new TimedText(t.Body, t.Elapsed))
-                : throw new HttpRequestException(url);
+            if (!Texts.TryGetValue(url, out var text)) throw new HttpRequestException(url);
+            await Task.Delay(text.AfterMs, ct);
+            return text.Body;
         }
 
-        public async Task DownloadAsync(string url, string path, CancellationToken ct)
+        public async Task DownloadAsync(string url, string path, IProgress<double>? progress, CancellationToken ct)
         {
             Downloads.Add(url);
             if (!Files.TryGetValue(url, out var bytes)) throw new HttpRequestException(url);

@@ -12,6 +12,11 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+// The 更新器 only takes lists of files that are signed for this key.
+tasks.processResources {
+    from(rootDir.resolve("../protocol/release-key.pem"))
+}
+
 tasks.test {
     useJUnitPlatform()
     systemProperty("mousesar.goldenSamples", rootDir.resolve("../protocol/golden-samples.txt").absolutePath)

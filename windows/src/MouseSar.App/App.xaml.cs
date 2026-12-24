@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using MouseSar.Core.Settings;
+using MouseSar.Core.Update;
 
 namespace MouseSar.App;
 
@@ -38,7 +39,10 @@ public partial class App : Application
         {
             _background = new Background(ShowMainWindow, ExitApp);
             // 开机自启 starts quietly in the tray; a manual launch shows the window, unless the user does not want that either.
-            if (!Environment.GetCommandLineArgs().Contains(Autostart.LaunchArgument) && !_background.Settings.StartInTray) ShowMainWindow();
+            var arguments = Environment.GetCommandLineArgs();
+            var updated = arguments.Contains(Updater.LaunchArgument); // then it was open a moment ago
+            if (updated || !arguments.Contains(Autostart.LaunchArgument) && !_background.Settings.StartInTray) ShowMainWindow();
+            if (updated) _window!.ShowUpdated();
         }
         catch (Exception e)
         {
