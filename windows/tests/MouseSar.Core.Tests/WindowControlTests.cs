@@ -396,6 +396,8 @@ public class WindowControlTests
         public IReadOnlyList<CastDisplay> GetDisplays() => [new(new DisplayInfo(0, "显示器", 1920, 1080, true), 0, 0)];
         public void StartCast(int deviceId, CastTarget target, CastSettings settings) => Started.Add((deviceId, target, settings));
         public void StopCast(int deviceId) => Stopped.Add(deviceId);
+        public void ShowSystemCursor(int deviceId, bool shown) => CursorShown.Add(shown);
+        public List<bool> CursorShown { get; } = [];
         public void ServeVideo(int deviceId, Stream stream) { }
         public event Action<int, string>? CastFailed { add { } remove { } }
     }

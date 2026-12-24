@@ -57,6 +57,9 @@ object ProtocolCodec {
     private const val TYPE_PING: Byte = 0x76
     private const val TYPE_PONG: Byte = 0x77
     private const val TYPE_CURSOR_LABEL: Byte = 0x78
+    private const val TYPE_DRAW_SYSTEM_CURSOR: Byte = 0x79
+    private const val TYPE_SYSTEM_CURSOR_AT: Byte = 0x7A
+    private const val TYPE_SYSTEM_CURSOR_SHAPE: Byte = 0x7B
     private const val TYPE_CLIPBOARD_TEXT: Byte = 0x80.toByte()
     private const val TYPE_REQUEST_CLIPBOARD: Byte = 0x81.toByte()
     private const val TYPE_SET_CLIPBOARD_SYNC: Byte = 0x82.toByte()
@@ -81,7 +84,7 @@ object ProtocolCodec {
     private val KNOWN_TYPES = setOf(
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
         0x24, 0x30, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x60, 0x70, 0x71,
-        0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+        0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
         0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0xA0, 0xA1, 0xA2,
     )
     private val MAGIC = "MSAR".toByteArray(Charsets.US_ASCII)
@@ -133,6 +136,9 @@ object ProtocolCodec {
             is OwnCursor -> ByteBuffer.allocate(12).put(TYPE_OWN_CURSOR)
                 .putShort(message.x.toShort()).putShort(message.y.toShort()).putShort(message.width.toShort()).putShort(message.height.toShort())
                 .putShort(message.moves.toShort()).put(message.style.toByte()).array()
+            is DrawSystemCursor -> byteArrayOf(TYPE_DRAW_SYSTEM_CURSOR, if (message.on) 1 else 0)
+            is SystemCursorAt -> message.run { shorts(TYPE_SYSTEM_CURSOR_AT, x, y, width, height, moves, shape) }
+            is SystemCursorShape -> message.run { shorts(TYPE_SYSTEM_CURSOR_SHAPE, id, width, height, hotX, hotY, percent) + packed }
             is CursorLabel -> ByteBuffer.allocate(3).put(TYPE_CURSOR_LABEL)
                 .putShort(message.sizePercent.coerceIn(CursorLabel.MIN_SIZE_PERCENT, CursorLabel.MAX_SIZE_PERCENT).toShort()).array() + rgb(message.fillRgb)
             is Ping -> byteArrayOf(TYPE_PING, message.id.toByte())
@@ -263,6 +269,15 @@ object ProtocolCodec {
                 fun next() = payload.getShort().toInt() and 0xFFFF
                 OwnCursor(next(), next(), next(), next(), next(), payload.get().toInt() and 0xFF)
             }
+            body[0] == TYPE_DRAW_SYSTEM_CURSOR && size == 1 && body[1] in 0..1 -> DrawSystemCursor(body[1].toInt() == 1)
+            body[0] == TYPE_SYSTEM_CURSOR_AT && size == 12 ->
+                SystemCursorAt(payload.readU16(), payload.readU16(), payload.readU16(), payload.readU16(), payload.readU16(), payload.readU16())
+            body[0] == TYPE_SYSTEM_CURSOR_SHAPE && size > 12 -> {
+                val id = payload.readU16()
+                val (width, height) = payload.readU16() to payload.readU16()
+                if (width !in 1..SystemCursorShape.MAX_SIZE || height !in 1..SystemCursorShape.MAX_SIZE) throw ProtocolException("Malformed cursor shape")
+                SystemCursorShape(id, width, height, payload.readU16(), payload.readU16(), payload.readU16(), ByteArray(payload.remaining()).also { payload.get(it) })
+            }
             body[0] == TYPE_CURSOR_LABEL && size == 5 && payload.getShort(payload.position()) in CursorLabel.MIN_SIZE_PERCENT..CursorLabel.MAX_SIZE_PERCENT ->
                 CursorLabel(payload.getShort().toInt(), rgbAt(body, 3))
             body[0] == TYPE_PING && size == 1 -> Ping(body[1].toInt() and 0xFF)
@@ -348,6 +363,9 @@ object ProtocolCodec {
         if (flags and WELCOME_FLAG_PAIRED.inv() != 0 || payload.hasRemaining()) throw ProtocolException("Malformed welcome")
         Welcome(flags == WELCOME_FLAG_PAIRED, name)
     }
+
+    private fun shorts(type: Byte, vararg values: Int): ByteArray =
+        ByteBuffer.allocate(1 + values.size * 2).put(type).also { buffer -> values.forEach { buffer.putShort(it.toU16Checked()) } }.array()
 
     private fun rgb(value: Int) = byteArrayOf((value shr 16).toByte(), (value shr 8).toByte(), value.toByte())
 

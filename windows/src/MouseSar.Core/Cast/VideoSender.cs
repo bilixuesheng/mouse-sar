@@ -37,6 +37,7 @@ public sealed class VideoSender : IDisposable
     private volatile bool _pictureCame;
     private TimeSpan _startedAt;
     private volatile bool _ended;
+    private volatile bool _cursorShown = true;
 
     /// <param name="compatible">Start in the compatible way right away.</param>
     /// <param name="patience">How long a caster may take to produce its first picture (default 3 s).</param>
@@ -81,6 +82,19 @@ public sealed class VideoSender : IDisposable
             _settings = settings;
         }
         Restart(resetRate: true);
+    }
+
+    /// <summary>Whether the system cursor is in the picture of a display. Does not wait, not even for a caster that is starting.</summary>
+    public void ShowSystemCursor(bool shown)
+    {
+        _cursorShown = shown;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            lock (_lock)
+            {
+                if (_caster is { } caster) caster.SystemCursorShown = _cursorShown;
+            }
+        });
     }
 
     public void RequestKeyframe()
@@ -129,6 +143,7 @@ public sealed class VideoSender : IDisposable
                 caster = _source.Create(new CastSpec(_target, width, height, fps, _rate.BitrateKbps, _compatible));
                 caster.Failed += e => ThreadPool.QueueUserWorkItem(_ => OnCasterFailed(generation, e));
                 caster.Resized += (w, h) => ThreadPool.QueueUserWorkItem(_ => OnResized(generation, w, h));
+                caster.SystemCursorShown = _cursorShown;
                 _caster = caster;
                 var parameterSets = new H264ParameterSets();
                 caster.Start((data, keyframe, pts) => OnEncoded(generation, caster, parameterSets, data, keyframe, pts), Ready);

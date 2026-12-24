@@ -352,6 +352,7 @@ internal static class TouchProbe
         public void ShowSystemCursor(bool visible) => SystemCursor.Show(visible);
         public (int Left, int Top, int Width, int Height) VirtualScreen() => SystemCursor.VirtualScreen();
         public CursorStyle GetSystemCursorStyle() => SystemCursor.CurrentStyle();
+        public SystemCursorPicture? GetSystemCursorPicture() => null;
         public CursorStyle InferCursorStyle(int x, int y) => CursorStyle.Arrow;
         public void MoveCursorBy(int dx, int dy) => mouse_event(1 /* MOVE */, dx, dy, 0, 0);
         public void PressButton(MouseButton button) { }

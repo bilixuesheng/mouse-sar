@@ -3,13 +3,20 @@ package top.xueshg.mousesar.core.cast
 import top.xueshg.mousesar.core.protocol.OwnCursor
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
 
 /**
- * Where this 手机端's 独立光标 is in the 投屏 picture right now: what the 电脑端 reported last, and the moves since then on
+ * Where this 手机端's cursor is in the 投屏 picture right now: what the 电脑端 reported last, and the moves since then on
  * top. In 触屏输入 it is under the finger. When a report says something else than expected, it glides over. In pixels of the
  * display or window that is cast.
+ *
+ * The 独立光标 goes as far as it is told. The system's ([ofTheSystem]) goes further or less far, as its user has set the mouse
+ * in Windows, which also lets it go further the faster it is moved: how far, the reports tell.
  */
-class OwnCursorTrack(private val moves: MoveLog) {
+class OwnCursorTrack(private val moves: MoveLog, private val ofTheSystem: Boolean = false) {
+    /** How many pixels a move of one came to, lately. */
+    private var speed = 1f
+
     /** The last report; null while there is no cursor to draw. */
     var last: OwnCursor? = null
         private set
@@ -36,7 +43,23 @@ class OwnCursorTrack(private val moves: MoveLog) {
         }
         val same = before != null && before.width == message.width && before.height == message.height
         if (!same) letGo()
-        retarget(glide = same) { last = message }
+        retarget(glide = same) {
+            if (ofTheSystem && same) learnSpeed(before, message)
+            last = message
+        }
+    }
+
+    private fun learnSpeed(before: OwnCursor, now: OwnCursor) {
+        val (askedX, askedY) = moves.between(before.moves, now.moves)
+        val asked = hypot(askedX.toFloat(), askedY.toFloat())
+        if (asked < ENOUGH_TO_LEARN || now.x <= 0 || now.y <= 0 || now.x >= now.width - 1 || now.y >= now.height - 1) return
+        val wentX = now.x - before.x
+        val wentY = now.y - before.y
+        val along = (askedX * wentX + askedY * wentY) / asked
+        val across = abs(askedX * wentY - askedY * wentX) / asked
+        // Elsewhere than it was told to: somebody moves the mouse there.
+        if (along <= 0f || across > along / 3) return
+        speed += ((along / asked).coerceIn(SLOWEST, FASTEST) - speed) / 2
     }
 
     /**
@@ -86,8 +109,7 @@ class OwnCursorTrack(private val moves: MoveLog) {
     private fun target(): Pair<Float, Float>? {
         val report = last ?: return null
         finger?.let { (u, v) -> return u * report.width to v * report.height }
-        val (x, y) = moves.after(report.moves, report.x, report.y, report.width, report.height)
-        return x.toFloat() to y.toFloat()
+        return moves.after(report.moves, report.x, report.y, report.width, report.height, speed)
     }
 
     private fun letGo() {
@@ -98,6 +120,13 @@ class OwnCursorTrack(private val moves: MoveLog) {
     private companion object {
         /** Time constant of the glide: most of the way in about the time the 电脑端 lets the cursor fly to a touch. */
         const val GLIDE_SECONDS = 0.07f
+
+        /** So many pixels asked for since the last report, or rounding says more than the speed does. */
+        const val ENOUGH_TO_LEARN = 8f
+
+        /** Windows' slowest and fastest setting, the latter with its acceleration. */
+        const val SLOWEST = 1 / 32f
+        const val FASTEST = 14f
 
         /** Longer than the way there and back over a slow Wi-Fi, with the time between two reports. */
         const val AFTER_LIFTING_SECONDS = 0.25f

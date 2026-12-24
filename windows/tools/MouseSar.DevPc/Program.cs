@@ -107,6 +107,12 @@ internal sealed class PrintingDesktop : IDesktopPort
     public void ShowSystemCursor(bool visible) { }
     public (int Left, int Top, int Width, int Height) VirtualScreen() => (0, 0, 1920, 1080);
     public CursorStyle GetSystemCursorStyle() => CursorStyle.Arrow;
+
+    /// <summary>A plain arrow in a colour nothing else has.</summary>
+    private readonly SystemCursorPicture _arrow = new(
+        [.. Enumerable.Range(0, 32 * 32).Select(i => (X: i % 32, Y: i / 32) is var (x, y) && y < 28 && x <= y && x + y / 2 < 28 ? 0xFFFF00C8u : 0u)], 32, 32, 0, 0, 100);
+
+    public SystemCursorPicture? GetSystemCursorPicture() => _arrow;
     public CursorStyle InferCursorStyle(int x, int y) => CursorStyle.Arrow;
 }
 
@@ -189,6 +195,7 @@ internal sealed class FileCastSource(string? path, (int Width, int Height) size)
         }
 
         public void SetBitrate(int kbps) { }
+        public bool SystemCursorShown { set => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} 画面里{(value ? "有" : "没有")}系统光标"); }
         public void RequestKeyframe() { }
         public void Dispose() => _stop.Cancel();
 

@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import top.xueshg.mousesar.core.protocol.OwnCursor
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 class OwnCursorTrackTest {
     private val moves = MoveLog()
@@ -112,6 +114,47 @@ class OwnCursorTrackTest {
         report(100, 100, moves = 1) // that is 65537
 
         assertEquals(102f to 100f, at())
+    }
+
+    @Test
+    fun `the system's cursor goes as far as Windows lets it, which it learns`() {
+        for (speed in listOf(0.5f, 1f, 1.75f, 3f)) {
+            val moves = MoveLog()
+            val track = OwnCursorTrack(moves, ofTheSystem = true)
+            fun move(dx: Int, dy: Int) {
+                moves.asked(dx, dy)
+                moves.sent(dx, dy)
+            }
+            var worst = 0f
+            for (i in 0..100) {
+                if (i > 0) move(6, 2)
+                val toX = 100 + 6 * i * speed
+                val toY = 100 + 2 * i * speed
+                track.step(0.008f)
+                if (i > 60) worst = maxOf(worst, hypot(track.x - toX, track.y - toY))
+                if (i % 4 == 0) track.report(OwnCursor(toX.roundToInt(), toY.roundToInt(), 1920, 1080, i, 0))
+            }
+            assertTrue(worst < 1.5f, "$speed: $worst")
+        }
+    }
+
+    @Test
+    fun `somebody else's hand on the mouse, an edge and little moves say nothing about the speed`() {
+        val track = OwnCursorTrack(moves, ofTheSystem = true)
+        fun report(x: Int, y: Int, moves: Int) = track.report(OwnCursor(x, y, 1000, 500, moves, 0))
+        report(100, 100, 0)
+
+        move(20, 0)
+        report(110, 300, 1) // elsewhere
+        move(-500, 0)
+        report(0, 300, 2) // the edge
+        move(1, 0)
+        report(3, 300, 3)
+        track.step(1f)
+        move(100, 0)
+
+        track.step(0f)
+        assertEquals(103f, track.x, 0.01f)
     }
 
     @Test

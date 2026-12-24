@@ -189,7 +189,7 @@ public sealed class ScreenCaster : ICaster
         }
         _framePool.FrameArrived += OnFrameArrived;
         _session = _framePool.CreateCaptureSession(_item);
-        _session.IsCursorCaptureEnabled = window == 0; // a controlled window has a cursor of its own
+        SystemCursorShown = true;
         CaptureInterop.HideBorder(_session);
         CaptureInterop.TakeEveryPicture(_session);
     }
@@ -241,6 +241,11 @@ public sealed class ScreenCaster : ICaster
     {
         _much = MuchAt(kbps);
         _encoder.SetBitrate(kbps);
+    }
+
+    public bool SystemCursorShown
+    {
+        set => _session.IsCursorCaptureEnabled = value && _window == 0; // a controlled window has a cursor of its own
     }
 
     private int MuchAt(int kbps) => kbps * 1000 / 8 / _pace.Rate / 2;

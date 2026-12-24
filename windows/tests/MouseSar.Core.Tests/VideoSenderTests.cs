@@ -259,6 +259,7 @@ public sealed class VideoSenderTests : IDisposable
         public void Resize(int width, int height) => Resized?.Invoke(width, height);
         public void Start(Action<byte[], bool, long> output, Func<bool> ready) { (Output, Ready) = (output, ready); onStart(this); }
         public void SetBitrate(int kbps) { }
+        public bool SystemCursorShown { get; set; }
         public void RequestKeyframe() => KeyframesRequested++;
         public void Dispose() => Disposed = true;
     }
