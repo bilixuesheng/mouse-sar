@@ -219,7 +219,7 @@ public sealed class CursorOverlay : IDisposable
             var now = Environment.TickCount64;
             if (_above == window && now - _placedAt < 100) return;
             (_above, _placedAt) = (window, now);
-            Hide(WindowNative.IsIconic(window));
+            Hide(WindowNative.IsIconic(window) || WindowNative.Cloaked(window)); // cloaked: its virtual desktop is not the one that is shown
             if (_hidden) return;
             var top = WindowFinder.InFrontOf(window).FirstOrDefault(window);
             var next = WindowNative.GetWindow(top, WindowNative.GwHwndPrev);

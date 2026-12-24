@@ -20,12 +20,16 @@ internal static class WindowFinder
     /// <summary>What belongs to Windows itself and looks like a window but is none.</summary>
     private static readonly HashSet<string> Shell = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"];
 
-    public static IReadOnlyList<WindowInfo> List() =>
-        [.. TopLevel().Where(IsOpenWindow).Take(MostWindows).Select(Describe)];
-
-    private static bool IsOpenWindow(nint hwnd)
+    /// <summary>Those on every virtual desktop.</summary>
+    public static IReadOnlyList<WindowInfo> List()
     {
-        if (!IsWindowVisible(hwnd) || Cloaked(hwnd)) return false;
+        var desktops = new VirtualDesktops();
+        return [.. TopLevel().Where(hwnd => IsOpenWindow(hwnd, desktops)).Take(MostWindows).Select(Describe)];
+    }
+
+    private static bool IsOpenWindow(nint hwnd, VirtualDesktops desktops)
+    {
+        if (!IsWindowVisible(hwnd) || Cloaked(hwnd) && !desktops.IsOnAnother(hwnd)) return false;
         var style = (long)GetWindowLongPtr(hwnd, GwlExStyle);
         if ((style & WsExToolWindow) != 0) return false;
         // What a window owns (dialogs, palettes) belongs to it, unless it asks for a taskbar button of its own.
@@ -90,10 +94,11 @@ internal static class WindowFinder
     /// <summary>Menus, drop-downs and dialogs the window has open in front of it, front to back.</summary>
     public static IEnumerable<nint> InFrontOf(nint window)
     {
+        var elsewhere = Cloaked(window); // on another virtual desktop, and what belongs to it with it
         foreach (var hwnd in TopLevel())
         {
             if (hwnd == window) yield break;
-            if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && !Cloaked(hwnd) && BelongsTo(hwnd, window)) yield return hwnd;
+            if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && (elsewhere || !Cloaked(hwnd)) && BelongsTo(hwnd, window)) yield return hwnd;
         }
     }
 

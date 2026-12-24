@@ -57,7 +57,10 @@ internal static class WindowNative
     }
 
     /// <summary>Whether it is "visible" but shown nowhere: on another virtual desktop, or a suspended store app.</summary>
-    public static bool Cloaked(nint hwnd) => DwmGetWindowAttribute(hwnd, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+    public static bool Cloaked(nint hwnd) => Cloak(hwnd) != 0;
+
+    /// <summary>Who keeps it from being shown (DWM_CLOAKED_…): 2 is Windows' own shell, which does it for both of those.</summary>
+    public static int Cloak(nint hwnd) => DwmGetWindowAttribute(hwnd, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 ? cloaked : 0;
 
     public static string Title(nint hwnd)
     {

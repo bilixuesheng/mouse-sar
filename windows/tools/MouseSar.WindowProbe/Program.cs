@@ -13,7 +13,8 @@ using MouseSar.WindowProbe;
 // Usage: MouseSar.WindowProbe [touch] <out folder>; with "touch": see TouchProbe.
 // 单独控制窗口 on a real Windows: controls a Windows Forms, a WPF, a file and three browser windows while another window covers them
 // all and has the keyboard, and checks that the real mouse and the window in front stay as they are. Saves the 投屏 of a
-// covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png).
+// covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png). Then the same for windows
+// on another virtual desktop (…-desktop).
 // Exit code 0 when all of it works.
 System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
 if (args is ["fixture", var kind])
@@ -99,6 +100,36 @@ try
     port.BringToFront(forms.Id);
     Thread.Sleep(500);
     Check("can be brought to the front", GetForegroundWindow() == (nint)forms.Id);
+
+    Console.WriteLine("--- on another virtual desktop");
+    PressRealKeys(0x5B /* Win */, 0x11 /* Ctrl */, (byte)'D'); // makes a new one and goes there
+    Check("a new desktop hides all of them", Until(() => new[] { forms, wpf, folder }.Concat(pages.Select(p => p.Window)).All(w => IsHidden(w.Id))));
+    var listed = port.GetWindows();
+    foreach (var window in new[] { forms, wpf, folder }.Concat(pages.Select(p => p.Window)))
+        Check($"is on the list: {window.Title}", listed.Any(w => w.Id == window.Id && w.Width == window.Width && w.Height == window.Height));
+    Console.WriteLine("Windows: " + string.Join(" | ", listed.Select(w => $"{w.Title} [{w.Program}] {w.Width}x{w.Height}")));
+    var clicks = int.Parse(Fixtures.State("forms")["clicks"]);
+    Click(forms.Id, "forms", "button");
+    Check("forms: a click presses a button", Is("forms", "clicks", $"{clicks + 1}"));
+    Click(forms.Id, "forms", "ask");
+    Check("forms: a dialog opens", Until(() => Fixtures.State("forms")["dialogButton"] != ""));
+    Click(forms.Id, "forms", "dialogButton");
+    Check("forms: and its button closes it", Is("forms", "dialogs", "2"));
+    Click(wpf.Id, "wpf", "check");
+    Check("wpf: a click ticks the box", Is("wpf", "checked", "True"));
+    foreach (var (name, page) in pages)
+    {
+        using var cast = Casting(page.Id);
+        ClickPage(page.Id, 0.25);
+        Check($"{name}: a click presses a button", Until(() => Title(page.Id).Contains("clicks=3")), Title(page.Id));
+        ScrollPage(name, page.Id);
+    }
+    Cast(forms.Id, "-desktop");
+    foreach (var (name, page) in pages) CastPage(name, page.Id, "-desktop");
+    Preview(forms.Id, "-desktop");
+    Check("all that did not change the desktop", IsHidden(forms.Id));
+    port.BringToFront(forms.Id);
+    Check("bringing one to the front goes to its desktop", Until(() => !IsHidden(forms.Id) && GetForegroundWindow() == (nint)forms.Id));
 }
 finally
 {
@@ -247,13 +278,13 @@ void ScrollPage(string name, uint window)
 }
 
 // Whether the page goes on drawing while it is cast, though nobody at the PC can see it.
-void CastPage(string name, uint window)
+void CastPage(string name, uint window, string suffix = "")
 {
     Thread.Sleep(1500);
     var (before, during) = (PageValue(window, "frames"), 0);
     Thread.Sleep(1500);
     Console.WriteLine($"{name}: {PageValue(window, "frames") - before} pictures in 1.5 s while covered and not cast");
-    Cast(window, $"-{name}", () => during = PageValue(window, "frames"));
+    Cast(window, $"-{name}{suffix}", () => during = PageValue(window, "frames"));
     var drawn = PageValue(window, "frames") - during;
     Check($"{name}: goes on drawing while covered: {drawn} pictures", drawn >= 15, Title(window));
 }
@@ -324,7 +355,7 @@ void Cast(uint window, string suffix, Action? started = null)
     }
 }
 
-void Preview(uint window)
+void Preview(uint window, string suffix = "")
 {
     var place = port.Locate(window)!;
     using var previews = new WindowPreviews();
@@ -334,7 +365,7 @@ void Preview(uint window)
     var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
     using var shot = new Bitmap(screen.Width, screen.Height);
     using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(screen.Location, Point.Empty, screen.Size);
-    shot.Save(Path.Combine(output, "window-preview.png"));
+    shot.Save(Path.Combine(output, $"window-preview{suffix}.png"));
 }
 
 static CursorVisual Cursor(uint window, WindowPlace place) =>
@@ -466,6 +497,15 @@ static void PressRealKey(byte key)
     keybd_event(key, 0, 2 /* up */, 0);
 }
 
+static void PressRealKeys(params byte[] keys)
+{
+    foreach (var key in keys) keybd_event(key, 0, 0, 0);
+    foreach (var key in keys.Reverse()) keybd_event(key, 0, 2 /* up */, 0);
+}
+
+// Visible as far as the program knows, but not shown: what Windows does with those on another virtual desktop.
+static bool IsHidden(uint window) => DwmGetWindowAttribute((nint)window, 14 /* DWMWA_CLOAKED */, out var cloaked, sizeof(int)) == 0 && cloaked != 0;
+
 static Point? SelectAllItem()
 {
     var popup = FindWindowW("#32768", null);
@@ -485,6 +525,7 @@ static VideoPacket? Next(Stream stream)
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
+[DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
 [DllImport("user32.dll")] static extern nint GetForegroundWindow();
 [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint hwnd);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint hwnd, [Out] char[] text, int size);

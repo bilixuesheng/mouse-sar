@@ -26,9 +26,9 @@ public sealed class UpdaterTests : IDisposable
     private void Announce(string version, string source = "", int afterMs = 0, RSA? by = null)
     {
         var list = $"0000  MouseSar-{version}-win-x64-update.zip\n";
-        _net.Texts[source + Latest] = (list, afterMs);
+        _net.Texts[source + Latest] = (list, () => Task.Delay(afterMs));
         _net.Texts[source + Latest + ".sig"] = (Convert.ToBase64String(
-            (by ?? _key).SignData(Encoding.UTF8.GetBytes(list), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) + "\n", afterMs);
+            (by ?? _key).SignData(Encoding.UTF8.GetBytes(list), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) + "\n", () => Task.Delay(afterMs));
     }
 
     private Updater NewUpdater(params string[] mirrors) => new(_net, mirrors, _key.ExportSubjectPublicKeyInfoPem());
@@ -117,7 +117,7 @@ public sealed class UpdaterTests : IDisposable
             ["MouseSar-1.3.0-win-x64-update.zip"] = Zip(own.Select(name => (name, after[name])).Append(("files.txt", list))),
             ["MouseSar-1.3.0-win-x64-portable.zip"] = Zip(after.Select(file => ("MouseSar/" + file.Key, file.Value))),
         };
-        _net.Texts[Release + "SHA256SUMS.txt"] = ("", 0);
+        _net.Texts[Release + "SHA256SUMS.txt"] = ("", () => Task.CompletedTask);
         foreach (var (name, bytes) in packages) _net.Files[Release + name] = bytes;
         return (program, new Release(AppVersion.Parse("1.3.0"),
             packages.ToDictionary(p => p.Key, p => Convert.ToHexStringLower(SHA256.HashData(p.Value)))));
@@ -201,19 +201,22 @@ public sealed class UpdaterTests : IDisposable
 
     private string Dest => Path.Combine(_dir, Asset);
 
-    /// <summary>Serves the release from <paramref name="source"/> ("" = GitHub 直连, else a mirror prefix).</summary>
-    private void Serve(string source, int probeMs, byte[]? asset = null)
+    /// <summary>
+    /// Serves the release from <paramref name="source"/> ("" = GitHub 直连, else a mirror prefix). It answers the
+    /// <paramref name="place"/>th: once so many others have been downloaded from, however slow the machine is.
+    /// </summary>
+    private void Serve(string source, int place, byte[]? asset = null)
     {
-        _net.Texts[source + Release + "SHA256SUMS.txt"] = ("", probeMs);
+        _net.Texts[source + Release + "SHA256SUMS.txt"] = ("", () => place == 0 ? Task.CompletedTask : _net.Tried[place - 1].Task);
         _net.Files[source + Release + Asset] = asset ?? Good;
     }
 
     [Fact]
     public async Task The_fastest_source_is_used_for_the_download()
     {
-        Serve("", probeMs: 250);
-        Serve("https://slow.example/", probeMs: 120);
-        Serve("https://fast.example/", probeMs: 50);
+        Serve("", place: 2);
+        Serve("https://slow.example/", place: 1);
+        Serve("https://fast.example/", place: 0);
 
         var used = await new Updater(_net, ["https://slow.example/", "https://fast.example/"])
             .DownloadAsync(Published, Asset, Dest);
@@ -226,9 +229,9 @@ public sealed class UpdaterTests : IDisposable
     [Fact]
     public async Task A_tampered_download_fails_verification_and_the_next_fastest_source_is_used()
     {
-        Serve("", probeMs: 250);
-        Serve("https://evil.example/", probeMs: 10, asset: Encoding.UTF8.GetBytes("malware"));
-        Serve("https://ok.example/", probeMs: 80);
+        Serve("", place: 2);
+        Serve("https://evil.example/", place: 0, asset: Encoding.UTF8.GetBytes("malware"));
+        Serve("https://ok.example/", place: 1);
 
         var used = await new Updater(_net, ["https://evil.example/", "https://ok.example/"])
             .DownloadAsync(Published, Asset, Dest);
@@ -241,7 +244,7 @@ public sealed class UpdaterTests : IDisposable
     [Fact]
     public async Task Unreachable_sources_are_skipped_and_mirror_prefixes_need_no_trailing_slash()
     {
-        Serve("https://ok.example/", probeMs: 300); // GitHub 直连 is unreachable
+        Serve("https://ok.example/", place: 0); // GitHub 直连 is unreachable
 
         var used = await new Updater(_net, ["https://down.example/", "https://ok.example"])
             .DownloadAsync(Published, Asset, Dest);
@@ -253,8 +256,8 @@ public sealed class UpdaterTests : IDisposable
     [Fact]
     public async Task When_every_source_gives_a_bad_file_the_update_fails_and_nothing_is_left_behind()
     {
-        Serve("", probeMs: 100, asset: Encoding.UTF8.GetBytes("truncated"));
-        Serve("https://evil.example/", probeMs: 10, asset: Encoding.UTF8.GetBytes("malware"));
+        Serve("", place: 1, asset: Encoding.UTF8.GetBytes("truncated"));
+        Serve("https://evil.example/", place: 0, asset: Encoding.UTF8.GetBytes("malware"));
 
         await Assert.ThrowsAsync<UpdateFailedException>(() =>
             new Updater(_net, ["https://evil.example/"]).DownloadAsync(Published, Asset, Dest));
@@ -276,22 +279,28 @@ public sealed class UpdaterTests : IDisposable
 
     private sealed class FakeTransport : IUpdateTransport
     {
-        public Dictionary<string, (string Body, int AfterMs)> Texts { get; } = new();
+        public Dictionary<string, (string Body, Func<Task> After)> Texts { get; } = new();
         public Dictionary<string, byte[]> Files { get; } = new();
         public List<string> Downloads { get; } = new();
+
+        /// <summary>Done with the first download, the second and so on.</summary>
+        public TaskCompletionSource[] Tried { get; } =
+            [.. Enumerable.Range(0, 3).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))];
+
         public List<string> Fetched { get; } = new();
 
         public async Task<string> FetchTextAsync(string url, CancellationToken ct)
         {
             lock (Fetched) Fetched.Add(url);
             if (!Texts.TryGetValue(url, out var text)) throw new HttpRequestException(url);
-            await Task.Delay(text.AfterMs, ct);
+            await text.After().WaitAsync(ct);
             return text.Body;
         }
 
         public async Task DownloadAsync(string url, string path, IProgress<double>? progress, CancellationToken ct)
         {
             Downloads.Add(url);
+            if (Downloads.Count <= Tried.Length) Tried[Downloads.Count - 1].SetResult();
             if (!Files.TryGetValue(url, out var bytes)) throw new HttpRequestException(url);
             await File.WriteAllBytesAsync(path, bytes, ct);
         }
