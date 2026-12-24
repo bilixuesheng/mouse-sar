@@ -67,6 +67,8 @@ internal sealed class H264Encoder : IDisposable
 
         _codec = TryCodecApi(_transform);
         _codec?.TrySet(CodecApi.LowLatencyMode, true);
+        // On the processor, which the programs people use need too: a little less sharp for its bits, for much less work.
+        if (!IsHardware) _codec?.TrySet(CodecApi.QualityVsSpeed, 0u);
         _codec?.TrySet(CodecApi.RateControlMode, CodecApi.RateControlCbr);
         SetBitrate(bitrateKbps);
         _codec?.TrySet(CodecApi.GopSize, (uint)(fps * (_codec.Supports(CodecApi.ForceKeyFrame) ? 10 : 2)));
@@ -160,7 +162,7 @@ internal sealed class H264Encoder : IDisposable
             catch (Exception) when (ending.IsCancellationRequested) { }
             catch (Exception e)
             {
-                feedFailure = e;
+                feedFailure = e is SharpGenException ? new InvalidOperationException($"编码器不接受画面：{e.Message}", e) : e;
                 ending.Cancel();
             }
         }) { IsBackground = true, Name = "Mouse SAR encoder input", Priority = ThreadPriority.AboveNormal };
@@ -184,7 +186,7 @@ internal sealed class H264Encoder : IDisposable
             ending.Cancel();
             feeder.Join(TimeSpan.FromSeconds(2));
         }
-        if (feedFailure is not null) throw new InvalidOperationException($"编码器不接受画面：{feedFailure.Message}", feedFailure);
+        if (feedFailure is not null) throw feedFailure;
     }
 
     private void RunSync(Func<EncoderInput?> nextFrame, Action<byte[], bool, long> output, CancellationToken stop)

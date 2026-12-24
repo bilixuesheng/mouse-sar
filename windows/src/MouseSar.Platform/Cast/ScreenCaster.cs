@@ -20,7 +20,7 @@ namespace MouseSar.Platform.Cast;
 /// conversion on the CPU and encodes with Microsoft's software encoder instead. The screen only yields a frame when it
 /// changes; while it does not, the last one is sent again now and then, or it would wait inside encoders and decoders
 /// that release a frame only when another follows. When the encoder, the network or the 手机端 falls behind, the next
-/// frame encoded is the newest one.
+/// frame encoded is the newest one: until one is wanted, nothing is done with those that come but to keep the last.
 ///
 /// A window is captured whatever covers it, but by itself: <see cref="WindowExtras"/> draws its menus and the 独立光标 on.
 /// </summary>
@@ -29,7 +29,15 @@ public sealed class ScreenCaster : ICaster
     /// <summary>Converted frames in flight; hardware encoders keep a few while they work on them.</summary>
     private const int RingSize = 6;
 
+    /// <summary>Captured pictures: the newest one is kept here, and the next two can come meanwhile.</summary>
+    private const int PoolSize = 3;
+
     private static readonly TimeSpan RepeatAfter = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>After that many repeats no decoder has anything left to show: then only as often as shows that the cast goes on.</summary>
+    private const int EnoughRepeats = 12;
+
+    private static readonly TimeSpan RestingRepeat = TimeSpan.FromMilliseconds(500);
 
     /// <summary>
     /// The first repeats come at once: a decoder may hold a picture back until one or two more follow, and what the user
@@ -53,7 +61,7 @@ public sealed class ScreenCaster : ICaster
     private readonly ID3D11DeviceContext _context;
     private readonly ID3D11VideoDevice? _videoDevice;
     private readonly ID3D11VideoContext? _videoContext;
-    private readonly byte[][] _cpuRing = new byte[RingSize][];
+    private readonly Nv12Converter _converter = new();
     private ID3D11Texture2D? _staging;
     private readonly IDirect3DDevice _winRtDevice;
     private readonly GraphicsCaptureItem _item;
@@ -81,10 +89,18 @@ public sealed class ScreenCaster : ICaster
     private ID3D11VideoProcessorEnumerator? _processorEnumerator;
     private ID3D11VideoProcessor? _processor;
     private (int Width, int Height) _inputSize;
-    private int _nextSlot;
-    private int? _pending;
-    private int? _lastSent;
-    private TimeSpan _pendingShown;
+
+    /// <summary>The newest picture of the screen, still the capture's own: it gets it back when the next one comes.</summary>
+    private Captured? _newest;
+
+    /// <summary>When that appeared, or what is on top of it changed.</summary>
+    private TimeSpan _newestShown;
+
+    /// <summary>It has not been sent like that yet.</summary>
+    private bool _waiting;
+
+    /// <summary>The converted frame that was sent last.</summary>
+    private int? _slot;
     private TimeSpan? _lastShown;
     private TimeSpan _lastSentAt;
     private int _repeats;
@@ -97,13 +113,12 @@ public sealed class ScreenCaster : ICaster
     private byte[]? _cpuFrame;
     private bool _conversionChecked;
 
-    // Only for a window: what goes on top of it, the picture without that, and since when it has had another size.
+    // Only for a window: what goes on top of it, and since when it has had another size.
     private readonly nint _window;
     private readonly WindowExtras? _extras;
+    private IReadOnlyList<WindowExtras.Picture> _onTop = [];
     private Thread? _extrasThread;
     private IDisposable? _drawing;
-    private ID3D11Texture2D? _clean;
-    private (int Width, int Height) _contentOfClean;
     private ID3D11Texture2D? _patch;
     private (int Width, int Height) _expectedSize;
     private (int Width, int Height, TimeSpan Since)? _otherSize;
@@ -155,7 +170,7 @@ public sealed class ScreenCaster : ICaster
             _videoDevice = null;
             _videoContext = null;
         }
-        if (_videoDevice is null) for (var i = 0; i < RingSize; i++) _cpuRing[i] = new byte[_width * _height * 3 / 2];
+        if (_videoDevice is null) _cpuFrame = new byte[_width * _height * 3 / 2];
 
         _encoder = new H264Encoder(_device, vendor, _width, _height, _pace.Rate, spec.BitrateKbps, allowHardware: _videoDevice is not null);
         _much = MuchAt(spec.BitrateKbps);
@@ -170,7 +185,7 @@ public sealed class ScreenCaster : ICaster
             _item = window != 0 ? CaptureInterop.ItemForWindow(window) : CaptureInterop.ItemForMonitor(monitor);
             _poolSize = (_item.Size.Width, _item.Size.Height);
             _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-                _winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
+                _winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, PoolSize, _item.Size);
         }
         _framePool.FrameArrived += OnFrameArrived;
         _session = _framePool.CreateCaptureSession(_item);
@@ -251,37 +266,44 @@ public sealed class ScreenCaster : ICaster
 
     private void ProcessFrame(Direct3D11CaptureFramePool pool)
     {
-        using var frame = pool.TryGetNextFrame();
-        if (frame is null || _stop.IsCancellationRequested) return;
-        var size = (frame.ContentSize.Width, frame.ContentSize.Height);
-        if (size.Width <= 0 || size.Height <= 0) return;
-        if (size != _poolSize)
+        var frame = pool.TryGetNextFrame();
+        if (frame is null) return;
+        Captured? unneeded = new Captured(frame, new ID3D11Texture2D(CaptureInterop.Texture(frame)), (frame.ContentSize.Width, frame.ContentSize.Height));
+        try
         {
-            // The display changed resolution: let the pool follow.
-            _poolSize = size;
-            pool.Recreate(_winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, frame.ContentSize);
-        }
-        using var texture = new ID3D11Texture2D(CaptureInterop.Texture(frame));
-        // When it appeared on the screen, not when Windows got round to telling: pictures are chosen by that.
-        var late = Stopwatch.GetElapsedTime(0) - frame.SystemRelativeTime;
-        var shown = _clock.Elapsed - (late > TimeSpan.Zero && late < TimeSpan.FromMilliseconds(100) ? late : TimeSpan.Zero);
-        lock (_frameLock)
-        {
-            if (_stop.IsCancellationRequested) return;
-            _pendingShown = shown;
-            if (_extras is null)
+            var size = unneeded.Size;
+            if (_stop.IsCancellationRequested || size.Width <= 0 || size.Height <= 0) return;
+            if (size != _poolSize)
             {
-                Convert(texture, size);
-                return;
+                // The display changed resolution: let the pool follow.
+                _poolSize = size;
+                pool.Recreate(_winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, PoolSize, frame.ContentSize);
             }
-            KeepClean(texture);
-            _contentOfClean = size;
-            Convert(_clean!, size);
-            NoticeSize(size);
+            // When it appeared on the screen, not when Windows got round to telling: pictures are chosen by that.
+            var late = Stopwatch.GetElapsedTime(0) - frame.SystemRelativeTime;
+            var shown = _clock.Elapsed - (late > TimeSpan.Zero && late < TimeSpan.FromMilliseconds(100) ? late : TimeSpan.Zero);
+            lock (_frameLock)
+            {
+                if (_stop.IsCancellationRequested) return;
+                (_newest, unneeded) = (unneeded, _newest);
+                if (_extras is not null) NoticeSize(size);
+                Announce(shown);
+            }
+        }
+        finally
+        {
+            unneeded?.Dispose();
         }
     }
 
-    /// <summary>Queues a frame for the encoder. Call with <see cref="_frameLock"/> held.</summary>
+    /// <summary>There is something new to send. Call with <see cref="_frameLock"/> held.</summary>
+    private void Announce(TimeSpan shown)
+    {
+        (_newestShown, _waiting) = (shown, true);
+        System.Threading.Monitor.PulseAll(_frameLock);
+    }
+
+    /// <summary>Makes a picture into one for the encoder. Call with <see cref="_frameLock"/> held.</summary>
     private void Convert(ID3D11Texture2D texture, (int Width, int Height) size)
     {
         var description = texture.Description;
@@ -291,58 +313,39 @@ public sealed class ScreenCaster : ICaster
             return;
         }
         EnsureProcessor(((int)description.Width, (int)description.Height), size);
-        // Work on our own copy: the capture pool's textures are not meant to be bound to the video processor,
-        // and go back to the pool as soon as this frame is disposed.
+        // Work on our own copy: the capture pool's textures are not meant to be bound to the video processor.
         _context.CopyResource(_copy!, texture);
-        foreach (var picture in _extras?.Pictures ?? []) Draw(picture, _copy!, size);
-        var slot = FreeSlot();
+        foreach (var picture in _onTop) Draw(picture, _copy!, size);
+        // The one used longest ago, which the encoder is done with.
+        var slot = _slot is { } last ? (last + 1) % RingSize : 0;
         var input = _copyView!;
         var output = _ringViews[slot] ??= _videoDevice!.CreateVideoProcessorOutputView(
             _ring[slot], _processorEnumerator!,
             new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
         _videoContext!.VideoProcessorBlt(_processor!, output, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = input }]);
         if (!_conversionChecked) CheckConversion(slot);
-        _pending = slot;
-        System.Threading.Monitor.PulseAll(_frameLock);
-    }
-
-    private void KeepClean(ID3D11Texture2D texture)
-    {
-        var description = texture.Description;
-        if (_clean is null || (_clean.Description.Width, _clean.Description.Height) != (description.Width, description.Height))
-        {
-            _clean?.Dispose();
-            _clean = _device.CreateTexture2D(new Texture2DDescription
-            {
-                Width = description.Width,
-                Height = description.Height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = Format.B8G8R8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Default,
-                BindFlags = BindFlags.ShaderResource,
-            });
-        }
-        _context.CopyResource(_clean, texture);
+        _slot = slot;
     }
 
     /// <summary>The cursor and menus move while the window itself does not change, and then no frame comes: makes one.</summary>
     private void WatchExtras()
     {
+        // By a timetable, however long each time takes: evenly, and never more pictures than were asked for.
+        var step = TimeSpan.FromSeconds(1.0 / _pace.Rate);
+        var next = _clock.Elapsed;
         while (!_stop.IsCancellationRequested)
         {
             try
             {
-                var changed = _extras!.Update(_clock.Elapsed);
+                var onTop = _extras!.Update(_clock.Elapsed);
                 (int Width, int Height)? resized = null;
                 lock (_frameLock)
                 {
                     if (_stop.IsCancellationRequested) return;
-                    if (changed && _clean is not null)
+                    if (onTop is not null)
                     {
-                        _pendingShown = _clock.Elapsed;
-                        Convert(_clean, _contentOfClean);
+                        _onTop = onTop;
+                        Announce(_clock.Elapsed);
                     }
                     if (_otherSize is { } other && _clock.Elapsed - other.Since > SettleTime && !WindowNative.IsIconic(_window))
                     {
@@ -358,7 +361,9 @@ public sealed class ScreenCaster : ICaster
                 Failed?.Invoke(e);
             }
             catch (Exception) { /* stopping */ }
-            _stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(0.85 / _pace.Rate));
+            var now = _clock.Elapsed;
+            next = next + step > now ? next + step : now;
+            _stop.Token.WaitHandle.WaitOne(next - now);
         }
     }
 
@@ -414,18 +419,6 @@ public sealed class ScreenCaster : ICaster
         }
         CursorCompositor.Blend(spot, width, height, picture.Pixels, picture.Width, picture.Left - left, picture.Top - top);
         _context.UpdateSubresource(spot.AsSpan(), onto, 0, (uint)width * 4, 0, box);
-    }
-
-    /// <summary>
-    /// Where the next converted frame goes: over the one still waiting, if any (it is out of date now), else the slot
-    /// used longest ago, which the encoder is done with.
-    /// </summary>
-    private int FreeSlot()
-    {
-        if (_pending is { } waiting) return waiting;
-        var slot = _nextSlot;
-        _nextSlot = (_nextSlot + 1) % RingSize;
-        return slot;
     }
 
     /// <summary>
@@ -595,7 +588,7 @@ public sealed class ScreenCaster : ICaster
         return false;
     }
 
-    /// <summary>CPU fallback: copies the frame to a readable texture and converts it into the next NV12 buffer.</summary>
+    /// <summary>CPU fallback: copies the frame to a readable texture and converts it.</summary>
     private unsafe void ConvertOnCpu(ID3D11Texture2D texture, Texture2DDescription description, (int Width, int Height) content)
     {
         if (_staging is null || _staging.Description.Width != description.Width || _staging.Description.Height != description.Height)
@@ -615,25 +608,23 @@ public sealed class ScreenCaster : ICaster
         }
         _context.CopyResource(_staging, texture);
         var mapped = _context.Map(_staging, 0, MapMode.ReadWrite, Vortice.Direct3D11.MapFlags.None);
-        var slot = FreeSlot();
         try
         {
-            foreach (var picture in _extras?.Pictures ?? [])
+            foreach (var picture in _onTop)
             {
                 // Rows may be longer than the picture is wide.
                 var canvas = new Span<uint>((void*)mapped.DataPointer, (int)(mapped.RowPitch / 4 * description.Height));
                 CursorCompositor.Blend(canvas, (int)(mapped.RowPitch / 4), (int)description.Height, picture.Pixels, picture.Width, picture.Left, picture.Top);
             }
-            Nv12Converter.Convert((byte*)mapped.DataPointer, (int)mapped.RowPitch,
+            _converter.Convert((byte*)mapped.DataPointer, (int)mapped.RowPitch,
                 Math.Min(content.Width, (int)description.Width), Math.Min(content.Height, (int)description.Height),
-                _cpuRing[slot], _width, _height);
+                _cpuFrame, _width, _height);
         }
         finally
         {
             _context.Unmap(_staging, 0);
         }
-        _pending = slot;
-        System.Threading.Monitor.PulseAll(_frameLock);
+        _slot = 0;
     }
 
     /// <summary>
@@ -648,28 +639,41 @@ public sealed class ScreenCaster : ICaster
             {
                 if (_stop.IsCancellationRequested) return null;
                 // Something new never has to wait because of a repeat.
-                var due = _pending is not null ? _pace.Due(_lastShown, _pendingShown)
-                    : _lastSentAt + (_repeats < (_sharpening ? SharpeningRepeats : QuickRepeats) ? _quickRepeat : RepeatAfter);
-                var wait = _lastSent is not null ? due - _clock.Elapsed : _pending is not null ? TimeSpan.Zero : RepeatAfter;
+                var isNew = _waiting && _newest is not null;
+                var due = isNew ? _pace.Due(_lastShown, _newestShown) : _lastSentAt + NextRepeat();
+                var wait = isNew || _slot is not null ? due - _clock.Elapsed : RepeatAfter;
                 if (wait <= TimeSpan.Zero)
                 {
                     if (_ready()) break;
                     wait = CatchUpCheck;
                 }
-                System.Threading.Monitor.Wait(_frameLock, Math.Clamp((int)Math.Ceiling(wait.TotalMilliseconds), 1, 100));
+                System.Threading.Monitor.Wait(_frameLock, Math.Clamp((int)Math.Ceiling(wait.TotalMilliseconds), 1, 500));
             }
-            var slot = _pending ?? _lastSent!.Value;
             _lastSentAt = _clock.Elapsed;
-            if (_pending is null) _repeats++;
-            else (_repeats, _lastShown) = (0, _pace.CountsAs(_lastShown, _pendingShown));
-            _pending = null;
-            _lastSent = slot;
-            if (_videoDevice is not null) return new EncoderInput(_ring[slot], null, _lastSentAt.Ticks);
-            // A copy, as the slot may get a new picture meanwhile; always the same one, as the encoder is done with it
-            // before it asks again, and megabytes of garbage for every picture make the app stop to clean up.
-            _cpuFrame ??= new byte[_cpuRing[slot].Length];
-            _cpuRing[slot].CopyTo(_cpuFrame, 0);
-            return new EncoderInput(null, _cpuFrame, _lastSentAt.Ticks);
+            if (_waiting && _newest is { } newest)
+            {
+                (_waiting, _repeats, _lastShown) = (false, 0, _pace.CountsAs(_lastShown, _newestShown));
+                Convert(newest.Texture, newest.Size);
+            }
+            else
+            {
+                _repeats++;
+            }
+            // On the CPU always the same memory: the encoder is done with it before it asks again.
+            return _videoDevice is not null ? new EncoderInput(_ring[_slot!.Value], null, _lastSentAt.Ticks) : new EncoderInput(null, _cpuFrame, _lastSentAt.Ticks);
+        }
+    }
+
+    private TimeSpan NextRepeat() =>
+        _repeats < (_sharpening ? SharpeningRepeats : QuickRepeats) ? _quickRepeat : _repeats < EnoughRepeats ? RepeatAfter : RestingRepeat;
+
+    /// <summary>A picture that belongs to the capture until it is disposed.</summary>
+    private sealed record Captured(Direct3D11CaptureFrame Frame, ID3D11Texture2D Texture, (int Width, int Height) Size) : IDisposable
+    {
+        public void Dispose()
+        {
+            Texture.Dispose();
+            Frame.Dispose();
         }
     }
 
@@ -680,6 +684,11 @@ public sealed class ScreenCaster : ICaster
         _drawing?.Dispose();
         _timing?.Dispose();
         _session.Dispose();
+        lock (_frameLock)
+        {
+            _newest?.Dispose();
+            _newest = null;
+        }
         // Windows' pool holds what it calls, which holds the pool: neither .NET nor Windows can see that nobody else does.
         _framePool.FrameArrived -= OnFrameArrived;
         _framePool.Dispose();
@@ -693,7 +702,6 @@ public sealed class ScreenCaster : ICaster
             foreach (var view in _ringViews) view?.Dispose();
             _processor?.Dispose();
             _processorEnumerator?.Dispose();
-            _clean?.Dispose();
             _patch?.Dispose();
         }
         _extras?.Dispose();

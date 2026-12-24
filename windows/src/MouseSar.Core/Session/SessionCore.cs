@@ -102,6 +102,12 @@ public sealed partial class SessionCore
     /// <summary>Raised (on the calling thread) whenever <see cref="PairedDevices"/> changes.</summary>
     public event Action? PairedDevicesChanged;
 
+    /// <summary>
+    /// Raised when a 手机端 that has a 独立光标 sent something: what <see cref="CursorFrame"/> returns may start to change,
+    /// however long it has been the same.
+    /// </summary>
+    public event Action? CursorsStirred;
+
     public int ConnectedDeviceCount
     {
         get { lock (_lock) return _ready.Count; }
@@ -187,6 +193,7 @@ public sealed partial class SessionCore
         Message? reply = null;
         string? askToPair = null;
         ConnectedDevice? transferFrom = null;
+        bool stirs;
         // Looking at every window takes a while: not under the lock.
         var windows = message is RequestWindows && device.State == DeviceState.Ready ? _options.Windows?.GetWindows() ?? [] : null;
         lock (_lock)
@@ -338,7 +345,9 @@ public sealed partial class SessionCore
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }
+            stirs = _cursors.Has(device.Id) && message is not (Heartbeat or Ping);
         }
+        if (stirs) CursorsStirred?.Invoke();
         if (reply is not null) device.Send(reply);
         if (transferFrom is not null) _options.Transfers?.Handle(transferFrom, message);
         if (askToPair is not null) _desktop.AskToPair(askToPair, allowed => Decide(device, allowed));

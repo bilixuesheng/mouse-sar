@@ -9,8 +9,13 @@ using MouseSar.Platform.Cursors;
 // Casts the primary display the way the app does, first with the graphics driver and then the compatible way, and
 // writes what the phone would receive to <out.h264> and <out>-compatible.h264. Then tries the system cursor and the
 // clipboard, and measures how evenly and how soon pictures come while the mouse keeps moving, and what happens when the
-// whole screen changes. Last, whether a 独立光标 can be kept out of the picture.
+// whole screen changes. Then the same for a single window that another one covers. Last, whether a 独立光标 can be kept out of the picture.
 // Exit code 0 when all of it works.
+if (args is ["fixture"])
+{
+    WindowPaceProbe.RunFixture();
+    return 0;
+}
 var output = Path.GetFullPath(args.Length > 0 ? args[0] : "probe.h264");
 var seconds = args.Length > 1 ? int.Parse(args[1]) : 4;
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -36,6 +41,7 @@ foreach (var when in new[] { "at once", "after a second" })
 }
 ok &= ClipboardProbe.Run();
 foreach (var (fps, compatible) in new[] { (60, false), (30, false), (30, true) }) ok &= PaceProbe.Run(source, display, fps, compatible);
+ok &= WindowPaceProbe.Run();
 ok &= SceneProbe.Run(source, display);
 ok &= LeftOutProbe.Run(source, display);
 // Whether this Windows can put the app's packets first (Windows Server comes without that).

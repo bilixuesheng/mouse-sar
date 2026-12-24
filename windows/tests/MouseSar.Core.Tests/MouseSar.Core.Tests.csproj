@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,6 +28,8 @@
   <ItemGroup>
     <!-- The program that it is part of is for the .NET Framework. -->
     <Compile Include="..\..\src\MouseSar.Updater\Swap.cs" Link="Swap.cs" />
+    <!-- Only calculates, but the project that it is part of is for Windows. -->
+    <Compile Include="..\..\src\MouseSar.Platform\Cast\Nv12Converter.cs" Link="Nv12Converter.cs" />
   </ItemGroup>
 
   <ItemGroup>

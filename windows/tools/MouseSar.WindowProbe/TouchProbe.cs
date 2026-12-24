@@ -60,6 +60,7 @@ internal static class TouchProbe
             using var previews = new WindowPreviews();
             session.ControlledWindowsChanged += () => previews.Show(session.ControlledWindows);
             using var overlay = new CursorOverlay(() => previews.WithCursors(session.CursorFrame()));
+            session.CursorsStirred += overlay.Wake;
             using var reports = new System.Threading.Timer(_ => session.ReportCursors(), null, 0, 33);
             var phone = session.Accept(Phone);
             phone.Receive(new Handshake(ProtocolCodec.CurrentVersion));

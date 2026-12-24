@@ -95,16 +95,18 @@ internal static class WindowFinder
     public static IEnumerable<nint> InFrontOf(nint window)
     {
         var elsewhere = Cloaked(window); // on another virtual desktop, and what belongs to it with it
+        var process = ProcessId(window);
         foreach (var hwnd in TopLevel())
         {
             if (hwnd == window) yield break;
-            if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && (elsewhere || !Cloaked(hwnd)) && BelongsTo(hwnd, window)) yield return hwnd;
+            // The cheapest question first: this is asked many times a second, about every window that is open.
+            if (ProcessId(hwnd) == process && IsWindowVisible(hwnd) && !IsIconic(hwnd) && (elsewhere || !Cloaked(hwnd)) && BelongsTo(hwnd, window)) yield return hwnd;
         }
     }
 
+    /// <param name="hwnd">Another window of the same process.</param>
     private static bool BelongsTo(nint hwnd, nint window)
     {
-        if (ProcessId(hwnd) != ProcessId(window)) return false;
         for (var owner = GetWindow(hwnd, GwOwner); owner != 0; owner = GetWindow(owner, GwOwner))
             if (owner == window) return true;
         // Menus and drop-downs often have no owner, but come from the same thread.

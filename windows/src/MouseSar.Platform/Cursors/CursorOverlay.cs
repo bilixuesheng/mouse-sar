@@ -6,7 +6,7 @@ using MouseSar.Platform.Windowing;
 namespace MouseSar.Platform.Cursors;
 
 /// <summary>
-/// 独立光标渲染器: draws every 独立光标 the 会话核心 reports, once per display refresh. Each cursor gets its own small
+/// 独立光标渲染器: draws every 独立光标 the 会话核心 reports, once per display refresh while one of them moves. Each cursor gets its own small
 /// window: layered (per-pixel alpha via UpdateLayeredWindow), topmost, click-through and never activated, so the
 /// person at the PC keeps using their own mouse and keyboard. A cursor that belongs to a window (单独控制窗口) lies just
 /// above that one instead of on top of everything, so whatever covers the window covers it too. The renderer only draws;
@@ -28,6 +28,16 @@ public sealed class CursorOverlay : IDisposable
     private readonly Dictionary<int, CursorWindow> _windows = [];
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly ManualResetEventSlim _awake = new(true);
+    private readonly ManualResetEventSlim _moved = new();
+
+    /// <summary>
+    /// How often to look at cursors that rest: something may have come in front of one, or its style changed. And how often
+    /// when there are none.
+    /// </summary>
+    private static readonly TimeSpan WhileResting = TimeSpan.FromMilliseconds(50), WhileNone = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Frames without a change until a cursor counts as resting.</summary>
+    private const int RestsAfter = 5;
     private volatile bool _stop;
 
     public CursorOverlay(Func<IReadOnlyList<CursorVisual>> frame)
@@ -51,6 +61,9 @@ public sealed class CursorOverlay : IDisposable
         return window.LeaveOut(true);
     }
 
+    /// <summary>Something may have happened to a cursor: a resting one is drawn again at once.</summary>
+    public void Wake() => _moved.Set();
+
     /// <summary>While true, and once the last cursor is gone, it does not even look for new ones.</summary>
     public bool Resting
     {
@@ -65,8 +78,11 @@ public sealed class CursorOverlay : IDisposable
     {
         RegisterWindowClass();
         var lastTopmost = TimeSpan.Zero;
+        IReadOnlyList<CursorVisual> before = [];
+        var still = 0;
         while (!_stop)
         {
+            _moved.Reset(); // before looking: what happens from here on wakes it again
             while (PeekMessageW(out var msg, 0, 0, 0, 1 /* PM_REMOVE */))
             {
                 TranslateMessage(ref msg);
@@ -93,8 +109,12 @@ public sealed class CursorOverlay : IDisposable
             if (visuals.Count == 0)
             {
                 _awake.Wait();
-                Thread.Sleep(50);
+                _moved.Wait(WhileNone);
+                continue;
             }
+            still = visuals.SequenceEqual(before) && !visuals.Any(v => v.Style is CursorStyle.Wait or CursorStyle.AppStarting) ? still + 1 : 0;
+            before = visuals;
+            if (still >= RestsAfter) _moved.Wait(WhileResting);
             else if (DwmFlush() < 0) Thread.Sleep(16); // wait for the next display refresh
         }
         foreach (var window in _windows.Values) window.Dispose();
@@ -105,6 +125,7 @@ public sealed class CursorOverlay : IDisposable
     {
         _stop = true;
         _awake.Set();
+        _moved.Set();
         _thread.Join(TimeSpan.FromSeconds(1));
     }
 

@@ -68,8 +68,9 @@ internal sealed class Background : IDisposable
             Transfers = Transfers,
         });
         ApplySettings();
-        // 独立光标: drawn every display refresh; the style under each resting cursor is worked out a few times a second.
+        // 独立光标: drawn every display refresh while one moves; the style under each resting cursor is worked out a few times a second.
         _cursorOverlay = new CursorOverlay(() => _previews.WithCursors(Session.CursorFrame()));
+        Session.CursorsStirred += _cursorOverlay.Wake;
         _cursorStyles = new System.Threading.Timer(_ => Session.InferCursorStyles());
         // Phones that follow their cursor in the 投屏 picture smooth the way between these.
         _cursorReports = new System.Threading.Timer(_ => Session.ReportCursors());

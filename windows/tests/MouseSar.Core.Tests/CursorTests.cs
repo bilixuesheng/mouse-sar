@@ -343,6 +343,43 @@ public class CursorTests
         Assert.True(Visual(a).Angle < -6);
     }
 
+    [Fact]
+    public void A_cursor_that_stopped_soon_needs_no_more_drawing()
+    {
+        var a = Connect(PhoneA);
+        Sweep(a, dx: 60);
+        for (var ms = 0; ms < 2000; ms += 16)
+        {
+            Wait(16);
+            Visual(a);
+        }
+
+        var resting = Visual(a);
+        Wait(16);
+
+        Assert.Equal(resting, Visual(a));
+        Assert.Equal(0, resting.Angle);
+    }
+
+    [Fact]
+    public void Only_what_a_device_with_a_cursor_sends_wakes_the_drawing()
+    {
+        var a = Connect(PhoneA);
+        var woken = 0;
+        _session.CursorsStirred += () => woken++;
+
+        a.Receive(new Heartbeat());
+        a.Receive(new Ping(1));
+        Assert.Equal(0, woken);
+
+        a.Receive(new RelativeMove(3, 0));
+        Assert.Equal(1, woken);
+
+        a.Receive(new SetCursorMode(CursorMode.Takeover));
+        a.Receive(new RelativeMove(3, 0));
+        Assert.Equal(1, woken);
+    }
+
     private const double CursorTiltMax = 35;
 
     /// <summary>A session that can cast, with one phone in 独立光标 mode: touches need a display to land on.</summary>
