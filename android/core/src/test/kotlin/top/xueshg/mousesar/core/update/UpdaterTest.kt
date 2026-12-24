@@ -135,10 +135,12 @@ class UpdaterTest {
         serve("https://evil.example/", place = 0, apk = "malware".toByteArray())
         serve("https://ok.example/", place = 1)
 
-        val used = download("https://evil.example/", "https://ok.example/")
+        val told = mutableListOf<Pair<Long, Long>>()
+        val used = updater("https://evil.example/", "https://ok.example/").download(published, asset, dest) { done, size -> told += done to size }
 
         assertEquals("https://ok.example/$release$asset", used)
         assertEquals(listOf("https://evil.example/$release$asset", "https://ok.example/$release$asset"), net.downloads)
+        assertEquals(listOf(7L to 7L, 12L to 12L), told)
         assertArrayEquals(good, dest.readBytes())
     }
 
@@ -203,10 +205,12 @@ class UpdaterTest {
             return body
         }
 
-        override fun download(url: String, dest: File) {
+        override fun download(url: String, dest: File, progress: (Long, Long) -> Unit) {
             downloads += url
             tried.getOrNull(downloads.size - 1)?.countDown()
-            dest.writeBytes(files[url] ?: throw IOException(url))
+            val bytes = files[url] ?: throw IOException(url)
+            dest.writeBytes(bytes)
+            progress(bytes.size.toLong(), bytes.size.toLong())
         }
     }
 }

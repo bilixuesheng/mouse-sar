@@ -297,7 +297,7 @@ public sealed class UpdaterTests : IDisposable
             return text.Body;
         }
 
-        public async Task DownloadAsync(string url, string path, IProgress<double>? progress, CancellationToken ct)
+        public async Task DownloadAsync(string url, string path, IProgress<DownloadProgress>? progress, CancellationToken ct)
         {
             Downloads.Add(url);
             if (Downloads.Count <= Tried.Length) Tried[Downloads.Count - 1].SetResult();

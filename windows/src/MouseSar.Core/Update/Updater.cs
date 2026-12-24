@@ -134,7 +134,7 @@ public sealed partial class Updater(IUpdateTransport transport, IEnumerable<stri
     /// (.NET and WinUI, most of it by far) is only downloaded when it has changed too.
     /// </summary>
     /// <exception cref="UpdateFailedException">No source gives what the release has.</exception>
-    public async Task StageAsync(Release release, string program, IProgress<double>? progress = null, CancellationToken ct = default)
+    public async Task StageAsync(Release release, string program, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
     {
         var stage = Path.Combine(program, StageFolder);
         if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
@@ -184,7 +184,7 @@ public sealed partial class Updater(IUpdateTransport transport, IEnumerable<stri
     /// </summary>
     /// <exception cref="UpdateFailedException">None of them does; the file is then not left behind.</exception>
     public async Task<string> DownloadAsync(
-        Release release, string assetName, string destPath, IProgress<double>? progress = null, CancellationToken ct = default)
+        Release release, string assetName, string destPath, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
     {
         if (!release.Sha256.TryGetValue(assetName, out var expected))
             throw new UpdateFailedException($"版本 {release.Version} 里没有 {assetName}。");
