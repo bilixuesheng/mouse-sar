@@ -34,7 +34,7 @@ internal static class PaceProbe
             mouse.Start();
             sender.Start();
             Thread.Sleep(1000);
-            var cost = Cost.Start();
+            var cost = new Cost();
             for (var i = 0; i < (Length.TotalSeconds - 1) * 10 && failure is null; i++) Thread.Sleep(100);
             used = cost.SoFar();
         }

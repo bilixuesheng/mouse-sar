@@ -64,7 +64,6 @@ internal static class WindowPaceProbe
                 CursorStyle.Arrow, 1, 0, 0, 0xFFFFFF, 0x4A9BFF, 80, "Probe", Window: window)];
         }
 
-        Cost cost;
         string used;
         using (var sender = new VideoSender(network, new ScreenCastSource(Cursors), new WindowTarget(window, "", place.Width, place.Height), new CastSettings(0, 6000, fps), compatible))
         {
@@ -72,7 +71,7 @@ internal static class WindowPaceProbe
             sender.Failed += reason => failure = reason;
             sender.Start();
             Thread.Sleep(1000);
-            cost = Cost.Start();
+            var cost = new Cost();
             for (var i = 0; i < (Length.TotalSeconds - 1) * 10 && failure is null; i++) Thread.Sleep(100);
             used = cost.SoFar();
         }
