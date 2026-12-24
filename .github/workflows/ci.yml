@@ -20,9 +20,9 @@ jobs:
       - name: Test core
         working-directory: windows
         run: dotnet test tests/MouseSar.Core.Tests
-      - name: Build portable app (x64)
+      - name: Build portable app and installer (x64)
         shell: pwsh
-        run: ./scripts/release/build-windows.ps1 -OutDir dist -SkipInstaller
+        run: ./scripts/release/build-windows.ps1 -OutDir dist
       - name: Smoke test (the portable app starts and keeps running)
         shell: pwsh
         run: |
@@ -53,6 +53,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: ./scripts/ci/try-config-folder.ps1 -Exe smoke/MouseSar/MouseSar.exe -Shots dist
+      - name: Go through the installer page by page, update the running app with it, and uninstall
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./scripts/ci/try-installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Shots dist
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -62,6 +66,7 @@ jobs:
             dist/screenshot.png
             dist/config-*.png
             dist/page-*.png
+            dist/setup-*
           if-no-files-found: error
 
   # Beside the build instead of after it: these take their time.
