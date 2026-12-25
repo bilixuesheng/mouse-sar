@@ -63,7 +63,12 @@ public sealed class WindowPort : IWindowPort, IDisposable
 
     public void BringToFront(uint window)
     {
-        var hwnd = (nint)window;
+        StaysBehind.LetFront();
+        ToFront((nint)window);
+    }
+
+    internal static void ToFront(nint hwnd)
+    {
         if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SwRestore);
         var front = GetForegroundWindow();
         // One of its own dialogs or menus in front is as good.
@@ -94,7 +99,7 @@ public sealed class WindowPort : IWindowPort, IDisposable
             waiting = true;
             return (x, y);
         });
-        if (!waiting) Do(window, input => MoveNow(window, input));
+        if (!waiting) Do(window, input => MoveNow(window, input), isMove: true);
     }
 
     private void MoveNow(uint window, WindowInput input)
@@ -141,7 +146,7 @@ public sealed class WindowPort : IWindowPort, IDisposable
         done.Wait(TimeSpan.FromSeconds(20));
     }
 
-    private void Do(uint window, Action<WindowInput> action)
+    private void Do(uint window, Action<WindowInput> action, bool isMove = false)
     {
         if (_work.IsAddingCompleted) return;
         _work.Add(() =>
@@ -152,7 +157,8 @@ public sealed class WindowPort : IWindowPort, IDisposable
                 _inputs[window] = input = new WindowInput((nint)window, _elements ??= new WindowElements(), _clipboard);
                 input.Ignored += () => InputIgnored?.Invoke(window);
             }
-            action(input);
+            if (isMove) action(input);
+            else StaysBehind.Give((nint)window, () => action(input));
         });
     }
 

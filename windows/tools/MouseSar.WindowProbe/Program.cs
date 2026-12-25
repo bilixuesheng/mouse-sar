@@ -13,7 +13,8 @@ using MouseSar.WindowProbe;
 // Usage: MouseSar.WindowProbe [touch] <out folder>; with "touch": see TouchProbe.
 // 单独控制窗口 on a real Windows: controls a Windows Forms, a WPF, a file and three browser windows while another window covers them
 // all and has the keyboard, and checks that the real mouse and the window in front stay as they are. Saves the 投屏 of a
-// covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png). Then the same for windows
+// covered window (window-cast.h264) and a picture of the screen with its preview (window-preview.png). Also that they stay
+// behind when nobody is at the PC, and Windows would let them come to the front. Then the same for windows
 // on another virtual desktop (…-desktop).
 // Exit code 0 when all of it works.
 System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
@@ -61,8 +62,11 @@ try
     Check("the covering window is in front", front == (nint)cover.Id);
     if (args.Length > 1)
     {
-        Alone(forms.Id, wpf.Id, folder.Id, pages.Select(p => (p.Name, p.Window.Id)).ToList(), (nint)cover.Id);
-        return 0;
+        front = ShowOwnCover();
+        Thread.Sleep(1000);
+        TryAlone([("forms", forms.Id), ("wpf", wpf.Id), .. pages.Select(p => (p.Name, p.Window.Id))], cover.Id);
+        Console.WriteLine($"ALONE {failed} failed");
+        return failed;
     }
     // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
     using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
@@ -101,6 +105,7 @@ try
     Preview(forms.Id);
 
     typist.Change(Timeout.Infinite, Timeout.Infinite);
+    TryAlone([("forms", forms.Id), ("wpf", wpf.Id), .. pages.Select(p => (p.Name, p.Window.Id))], cover.Id);
     front = 0;
     port.BringToFront(forms.Id);
     Thread.Sleep(500);
@@ -172,72 +177,52 @@ void Try(string name, uint window)
     Check($"{name}: a click picks an entry", Until(() => Fixtures.State(name)["picked"] != "-1"));
 }
 
-void Alone(uint forms, uint wpf, uint folder, List<(string Name, uint Id)> pages, nint cover)
+// Nobody has used the real mouse or keyboard for a while: then Windows no longer keeps programs from coming to the front.
+// Nor does it on a PC where that is switched off.
+void TryAlone(List<(string Name, uint Id)> windows, uint cover)
 {
-    front = 0;
-    nint[] all = [(nint)forms, (nint)wpf, (nint)folder, .. pages.Select(p => (nint)p.Id)];
-    var own = ShowOwnCover();
-    Thread.Sleep(500);
-    foreach (var (timeout, covering, idle) in new[] { (200000, cover, 0), (2000, cover, 0), (2000, cover, 2600), (2000, own, 2600), (0, cover, 500), (2000, GetShellWindow(), 2600) })
+    Console.WriteLine("--- nobody at the PC");
+    SystemParametersInfoW(0x2000 /* SPI_GETFOREGROUNDLOCKTIMEOUT */, 0, out var usual, 0);
+    var own = (uint)front; // this program's own window: only the one in front may change what Windows allows
+    foreach (var refusesFor in new uint[] { 2000, 0 })
     {
-        port.BringToFront((uint)own);
-        Thread.Sleep(200);
-        PressRealKey(0xE8);
-        var set = SystemParametersInfoW(0x2001, 0, timeout, 0);
-        SystemParametersInfoGet(0x2000, 0, out var now, 0);
-        Console.WriteLine($"=== lock {now} ms (set {set}), {(covering == own ? "own window" : covering == cover ? "another program" : "desktop")} in front, nobody at the PC for {idle} ms");
-        var acts = new List<(string What, uint Id, Action Do)>
+        front = 0;
+        port.BringToFront(own);
+        Check($"Windows refuses for {refusesFor} ms", SystemParametersInfoSetW(0x2001 /* SPI_SETFOREGROUNDLOCKTIMEOUT */, 0, (nint)refusesFor, 0));
+        foreach (var (name, id) in windows)
         {
-            ("forms: click a button", forms, () => Click(forms, "forms", "button")),
-            ("forms: click a text box", forms, () => Click(forms, "forms", "textBox")),
-            ("forms: type", forms, () => port.TypeText(forms, "a")),
-            ("wpf: click a box", wpf, () => Click(wpf, "wpf", "check")),
-            ("wpf: click a text box", wpf, () => Click(wpf, "wpf", "textBox")),
-            ("folder: click", folder, () => { var w = port.Locate(folder)!; port.Press(folder, MouseButton.Left, w.Left + w.Width / 2, w.Top + w.Height / 2); port.Release(folder, MouseButton.Left, w.Left + w.Width / 2, w.Top + w.Height / 2); }),
-            ("folder: wheel", folder, () => { var w = port.Locate(folder)!; port.ScrollWheel(folder, 0, -120, w.Left + w.Width / 2, w.Top + w.Height / 2); }),
-        };
-        foreach (var (name, id) in pages)
-        {
-            acts.Add(($"{name}: click a button", id, () => ClickPage(id, 0.25)));
-            acts.Add(($"{name}: click a text box", id, () => ClickPage(id, 0.86)));
-            acts.Add(($"{name}: wheel", id, () => ScrollOnce(id)));
-        }
-        foreach (var (what, id, act) in acts)
-        {
-            foreach (var w in all) SetWindowPos(w, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, 0x13);
-            SetWindowPos((nint)id, 1, 0, 0, 0, 0, 0x13);
-            port.BringToFront((uint)covering);
-            PressRealKey(0xE8);
-            Thread.Sleep(Math.Max(idle, 150));
-            var before = GetForegroundWindow();
-            var z = Z(id, all);
-            var clock = Stopwatch.StartNew();
-            act();
-            nint came = 0;
-            var after = 0L;
-            while (clock.ElapsedMilliseconds < 1200 && came == 0)
+            using var cast = name is "forms" or "wpf" ? null : Casting(id);
+            SetWindowPos((nint)id, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, 0x13 /* no size, no move, no activation */);
+            front = 0;
+            port.BringToFront(cover);
+            Thread.Sleep((int)refusesFor + 500);
+            front = GetForegroundWindow();
+            var (above, inFront, clock) = (Above(id), 0, Stopwatch.StartNew());
+            var clicks = name is "forms" or "wpf" ? 0 : PageValue(id, "clicks");
+            if (name is "forms" or "wpf") Click(id, name, "textBox");
+            else ClickPage(id, 0.25);
+            while (clock.ElapsedMilliseconds < 1200)
             {
-                if (GetForegroundWindow() is var f && f != before) (came, after) = (f, clock.ElapsedMilliseconds);
-                Thread.Sleep(5);
+                if (GetForegroundWindow() != front) inFront++;
+                Thread.Sleep(1);
             }
-            Console.WriteLine($"ALONE {what}: {(came == 0 ? "stays behind" : $"{(came == (nint)id ? "COMES TO THE FRONT" : $"other in front: {Title((uint)came)} {came:X}")} after {after} ms")}; place among the others {z} -> {Z(id, all)}{(before == covering ? "" : $" (front was {before:X}, wanted {covering:X})")}");
+            Check($"{name}: stays behind: seen in front {inFront} times, {above} windows above it before and {Above(id)} after",
+                (refusesFor == 0 || inFront == 0) && Above(id) >= above);
+            if (name is not ("forms" or "wpf")) Check($"{name}: and the click presses the button", Until(() => PageValue(id, "clicks") == clicks + 1), Title(id));
         }
     }
+    front = 0;
+    port.BringToFront(own);
+    SystemParametersInfoSetW(0x2001, 0, (nint)usual, 0);
 }
 
-void ScrollOnce(uint id)
+// How many visible windows are in front of this one.
+static int Above(uint id)
 {
-    var (x, y) = InPage(id, 0.61);
-    port.ScrollWheel(id, 0, -40, x, y);
-}
-
-// 0 for the front-most of these windows.
-static int Z(uint id, nint[] all)
-{
-    var at = 0;
-    for (var w = GetWindow((nint)id, 0 /* GW_HWNDFIRST */); w != 0 && w != (nint)id; w = GetWindow(w, 2 /* GW_HWNDNEXT */))
-        if (all.Contains(w)) at++;
-    return at;
+    var above = 0;
+    for (var w = GetWindow((nint)id, 3 /* GW_HWNDPREV */); w != 0; w = GetWindow(w, 3))
+        if (IsWindowVisible(w)) above++;
+    return above;
 }
 
 void TryFormsOnly(uint window)
@@ -596,11 +581,11 @@ static VideoPacket? Next(Stream stream)
 }
 
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-[DllImport("user32.dll")] static extern nint GetShellWindow();
+[DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
 [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, uint which);
 [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-[DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint action, uint param, nint value, uint flags);
-[DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SystemParametersInfoGet(uint action, uint param, out uint value, uint flags);
+[DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint action, uint param, out uint value, uint flags);
+[DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SystemParametersInfoSetW(uint action, uint param, nint value, uint flags);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 [DllImport("user32.dll")] static extern bool GetCursorPos(out Point at);
 [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
