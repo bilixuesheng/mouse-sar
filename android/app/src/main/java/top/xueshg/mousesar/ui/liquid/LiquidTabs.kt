@@ -80,6 +80,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.abs
+import top.xueshg.mousesar.Lab
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -274,7 +275,8 @@ internal fun LiquidTabs(
                                         depthEffect = true,
                                     )
                                 },
-                                highlight = { Highlight.Plain },
+                                highlight = { if (Lab["rim"]) null else Highlight.Plain },
+ shadow = { if (Lab["shadow"]) null else Shadow.Default },
                                 layerBlock = scaleBar,
                                 onDrawSurface = { drawRect(containerColor) },
                             )
@@ -299,7 +301,7 @@ internal fun LiquidTabs(
             LocalLiquidTabScale provides { lerp(1f, 1.2f, drag.pressProgress) },
             LocalLiquidTabAccent provides { index -> accentShare(drag.value, index) },
         ) {
-            if (!glass) {
+            if (Lab["bubble"]) { } else if (!glass) {
                 // The bubble covers the tabs under it; the accent coloured copy on top shows only inside it.
                 Box(
                     bubbleModifier
@@ -362,9 +364,10 @@ internal fun LiquidTabs(
                             },
                             highlight = {
                                 val progress = drag.pressProgress
-                                Highlight.Default.copy(alpha = progress)
+                                if (Lab["rim"] || Lab["rest"] && progress == 0f) null else Highlight.Default.copy(alpha = progress)
                             },
-                            onDrawSurface = { drawRect(containerColor) },
+                            shadow = { if (Lab["shadow"] || Lab["rest"] && drag.pressProgress == 0f) null else Shadow.Default },
+onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(highlight.modifier)
                         .spanBar(thickness - 8.dp)
@@ -383,11 +386,11 @@ internal fun LiquidTabs(
                             },
                             highlight = {
                                 val progress = drag.pressProgress
-                                Highlight.Default.copy(alpha = progress)
+                                if (Lab["rim"] || Lab["rest"] && progress == 0f) null else Highlight.Default.copy(alpha = progress)
                             },
                             shadow = {
                                 val progress = drag.pressProgress
-                                Shadow(alpha = progress)
+                                if (Lab["shadow"] || Lab["rest"] && progress == 0f) null else Shadow(alpha = progress)
                             },
                             innerShadow = {
                                 val progress = drag.pressProgress

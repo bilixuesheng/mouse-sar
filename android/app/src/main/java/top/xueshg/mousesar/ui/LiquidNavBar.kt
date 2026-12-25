@@ -73,7 +73,7 @@ fun LiquidNavBar(
                 }
             },
             backdrop = backdrop,
-            glass = LocalLiquidGlass.current && AppSettings.get(view.context).liquidGlass,
+            glass = !top.xueshg.mousesar.Lab["glass"] && LocalLiquidGlass.current && AppSettings.get(view.context).liquidGlass,
             tabLabels = tabs.map { it.label },
             vertical = vertical,
             modifier = if (vertical) {
