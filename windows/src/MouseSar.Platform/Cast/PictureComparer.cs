@@ -89,11 +89,17 @@ internal sealed class PictureComparer : IDisposable
             var other = context.Map(after, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             try
             {
+                int top = -1, bottom = 0, left = int.MaxValue, right = 0, much = 0;
                 for (var y = 0; y < size.Height; y++)
                 {
-                    if (!Row(one, y).SequenceEqual(Row(other, y))) return false;
+                    var (r, s) = (Row(one, y), Row(other, y));
+                    if (r.SequenceEqual(s)) continue;
+                    if (top < 0) top = y;
+                    bottom = y;
+                    for (var x = 0; x < r.Length; x++) if (r[x] != s[x]) { left = Math.Min(left, x / 4); right = Math.Max(right, x / 4); much = Math.Max(much, Math.Abs(r[x] - s[x])); }
                 }
-                return true;
+                Console.WriteLine($"DIFF {Environment.TickCount64 % 100000} {(top < 0 ? "same" : $"{left},{top}-{right},{bottom} by {much}")}");
+                return top < 0;
             }
             finally { context.Unmap(after, 0); }
         }
