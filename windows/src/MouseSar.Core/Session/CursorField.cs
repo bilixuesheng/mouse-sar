@@ -32,8 +32,9 @@ public sealed record CursorVisual(
 /// <summary>
 /// The 独立光标 of every 手机端 in that 光标模式, and the 瞬移点击 arbiter they share (ADR 0001).
 /// <list type="bullet">
-/// <item>Moving one only changes where it is drawn. What is drawn follows the real position on a short spring, so moves
-/// that arrive unevenly over Wi-Fi still look like one even motion; clicks always use the real position.</item>
+/// <item>Moving one only changes where it is drawn. What is drawn follows the real position on a short spring, and at the
+/// pace the finger had (<see cref="MoveTimes"/>), so moves that arrive unevenly over Wi-Fi still look like one even motion;
+/// clicks always use the real position.</item>
 /// <item>A click moves the system cursor to it, presses, releases and moves the system cursor back. Only one device
 /// owns the system cursor at a time: while a button is held (a drag) it follows that cursor; other devices' clicks
 /// wait in a queue and run in order.</item>
@@ -59,15 +60,19 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 
     /// <summary>
     /// The spring (per ms, critically damped, so it never overshoots) that the drawn cursor follows the real one on. It
-    /// trails by about 15 ms; a stiffer one lets the unevenness of Wi-Fi through.
+    /// trails by about 15 ms; a stiffer one lets the unevenness of Wi-Fi through. Of moves that say when they were made
+    /// little of that is left, and by as much as those wait for each other it trails less.
     /// </summary>
-    private const double FollowOmega = 0.1;
+    private const double FollowOmega = 0.1, TimedFollowOmega = 0.15;
 
     /// <summary>
     /// Between two moves the cursor carries on at the speed of the last <see cref="Recent"/>, for at most
     /// <see cref="Bridge"/>. Without it the spring would chase a staircase, and need to be softer to look as even.
     /// </summary>
     private static readonly TimeSpan Recent = TimeSpan.FromMilliseconds(24), Bridge = TimeSpan.FromMilliseconds(12);
+
+    /// <summary>Moves further apart than this are not one motion: the finger had stopped.</summary>
+    private static readonly TimeSpan OneMotion = TimeSpan.FromMilliseconds(50);
 
     /// <summary>Tilt per unit of horizontal speed (degrees per pixel/ms), and its limit.</summary>
     public const double TiltPerSpeed = 14, MaxTilt = 35;
@@ -117,7 +122,17 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         /// <summary>The follow spring's own velocity (pixels/ms).</summary>
         public (double X, double Y) Pull { get; set; }
 
-        /// <summary>How far it moved, and when, over the last <see cref="Recent"/>; oldest first.</summary>
+        /// <summary>When the moves of its 手机端 should be seen; null while that does not say when it made them.</summary>
+        public MoveTimes? Times { get; set; }
+
+        /// <summary>Moves that are in the position already, but should be seen only at a time to come; oldest first.</summary>
+        public Queue<(TimeSpan At, double X, double Y)> Coming { get; } = [];
+
+        /// <summary>When the last one of them should be seen, and when the last of <see cref="Moves"/> should have been.</summary>
+        public TimeSpan LastComing { get; set; } = TimeSpan.MinValue / 2;
+        public TimeSpan LastSeen { get; set; } = TimeSpan.MinValue / 2;
+
+        /// <summary>How far it moved, and when that should have been seen, over the last <see cref="Recent"/>; oldest first.</summary>
         public Queue<(TimeSpan At, double X, double Y)> Moves { get; } = [];
         public TimeSpan? ClickStart { get; set; }
         public (double X0, double Y0, double X1, double Y1, TimeSpan Start)? Flight { get; set; }
@@ -174,14 +189,18 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         if (_cursors.TryGetValue(deviceId, out var cursor)) cursor.Label = label;
     }
 
-    public void MoveBy(int deviceId, int dx, int dy)
+    /// <param name="madeAt">When the finger did, by the 手机端's clock, if it said so.</param>
+    public void MoveBy(int deviceId, int dx, int dy, uint? madeAt = null)
     {
         if (!_cursors.TryGetValue(deviceId, out var cursor)) return;
         var (left, top, width, height) = cursor.Window is { Place: var on } ? (on.Left, on.Top, on.Width, on.Height) : desktop.VirtualScreen();
         var x = Math.Clamp(cursor.X + dx, left, left + width - 1);
         var y = Math.Clamp(cursor.Y + dy, top, top + height - 1);
         cursor.LastMove = clock();
-        cursor.Moves.Enqueue((cursor.LastMove, x - cursor.X, y - cursor.Y)); // at an edge, less than the finger moved
+        cursor.Times = madeAt is null ? null : cursor.Times ?? new MoveTimes();
+        var due = madeAt is { } made ? cursor.Times!.Due(made, cursor.LastMove) : cursor.LastMove;
+        cursor.LastComing = due > cursor.LastComing ? due : cursor.LastComing;
+        cursor.Coming.Enqueue((cursor.LastComing, x - cursor.X, y - cursor.Y)); // at an edge, less than the finger moved
         (cursor.X, cursor.Y) = (x, y);
         cursor.Flight = null;
         if (_owner == cursor) desktop.SetCursorPosition(Round(x), Round(y));
@@ -206,6 +225,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         {
             (cursor.X, cursor.Y) = (place.Left + place.Width / 2, place.Top + place.Height / 2);
             (cursor.Drawn, cursor.Pull, cursor.Flight) = ((cursor.X, cursor.Y), (0, 0), null);
+            cursor.Coming.Clear();
         }
         cursor.Window = (window, place);
     }
@@ -272,6 +292,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         cursor.Flight = (fromX, fromY, x, y, clock());
         cursor.ClickStart = clock() + FlightDuration;
         (cursor.X, cursor.Y) = (x, y);
+        cursor.Coming.Clear();
     }
 
     /// <summary>触屏输入: the finger the cursor flew to has moved. Mid-flight the cursor heads for the new spot instead.</summary>
@@ -279,7 +300,7 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
     {
         if (!_cursors.TryGetValue(deviceId, out var cursor) || (cursor.X, cursor.Y) == (x, y)) return;
         (cursor.X, cursor.Y) = (x, y);
-        cursor.LastMove = clock();
+        (cursor.LastMove, cursor.Times) = (clock(), null);
         if (cursor.Flight is { } f) cursor.Flight = f with { X1 = x, Y1 = y };
     }
 
@@ -388,12 +409,14 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         else if (c.Flight is not null || c.LastFrame is null) // landed, or never drawn before
         {
             (c.Flight, c.Drawn, c.Pull) = (null, (c.X, c.Y), (0, 0));
+            c.Coming.Clear();
         }
         else
         {
-            var ahead = Ahead(c, now);
-            var (x, pullX) = Follow(before.X, c.Pull.X, c.X + ahead.X, ms);
-            var (y, pullY) = Follow(before.Y, c.Pull.Y, c.Y + ahead.Y, ms);
+            var omega = c.Times is null ? FollowOmega : TimedFollowOmega;
+            var to = Seen(c, now);
+            var (x, pullX) = Follow(before.X, c.Pull.X, to.X, ms, omega);
+            var (y, pullY) = Follow(before.Y, c.Pull.Y, to.Y, ms, omega);
             (c.Drawn, c.Pull) = ((x, y), (pullX, pullY));
         }
         // Tilt and streak come from what was really covered since the last frame.
@@ -401,6 +424,22 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         else if (ms > 0) c.Speed = ((c.Drawn.X - before.X) / ms, (c.Drawn.Y - before.Y) / ms);
         c.LastFrame = now;
         StepTilt(c, Math.Clamp(c.Speed.X * TiltPerSpeed, -MaxTilt, MaxTilt), ms / 1000);
+    }
+
+    /// <summary>Where the finger has the cursor at the time that should be seen <paramref name="now"/>, also between two moves.</summary>
+    private static (double X, double Y) Seen(Cursor c, TimeSpan now)
+    {
+        while (c.Coming.TryPeek(out var due) && due.At <= now)
+        {
+            c.Moves.Enqueue(c.Coming.Dequeue());
+            c.LastSeen = due.At;
+        }
+        var ahead = Ahead(c, now);
+        if (!c.Coming.TryPeek(out var next)) return (c.X + ahead.X, c.Y + ahead.Y);
+        var share = next.At - c.LastSeen < OneMotion ? (now - c.LastSeen) / (next.At - c.LastSeen) : 0;
+        var (x, y) = (c.X + next.X * share, c.Y + next.Y * share);
+        foreach (var move in c.Coming) (x, y) = (x - move.X, y - move.Y);
+        return (x, y);
     }
 
     /// <summary>
@@ -419,18 +458,18 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
             x += move.X;
             y += move.Y;
         }
-        var share = Math.Min(1, (now - c.LastMove) / Bridge) * (Bridge / Recent);
+        var share = Math.Min(1, (now - c.LastSeen) / Bridge) * (Bridge / Recent);
         return (x * share, y * share);
     }
 
     /// <summary>A critically damped spring from (position, velocity) toward a target, solved exactly for any time step.</summary>
-    private static (double Position, double Velocity) Follow(double position, double velocity, double target, double ms)
+    private static (double Position, double Velocity) Follow(double position, double velocity, double target, double ms, double omega)
     {
         var offset = position - target;
-        var slope = velocity + FollowOmega * offset;
-        var decay = Math.Exp(-FollowOmega * ms);
+        var slope = velocity + omega * offset;
+        var decay = Math.Exp(-omega * ms);
         var left = (offset + slope * ms) * decay;
-        var speed = (slope - FollowOmega * (offset + slope * ms)) * decay;
+        var speed = (slope - omega * (offset + slope * ms)) * decay;
         // Close enough: stop, so a resting cursor needs no more drawing.
         return Math.Abs(left) < 0.1 && Math.Abs(speed) < 0.005 ? (target, 0) : (target + left, speed);
     }

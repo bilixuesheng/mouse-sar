@@ -183,7 +183,7 @@ public sealed partial class SessionCore
         switch (message)
         {
             case RelativeMove m:
-                _cursors.MoveBy(device.Id, m.Dx, m.Dy);
+                _cursors.MoveBy(device.Id, m.Dx, m.Dy, device.MovedAt);
                 if (_cursors.Position(device.Id) is { } to) port.MoveTo(window.Id, (int)Math.Round(to.X), (int)Math.Round(to.Y));
                 return true;
             case ButtonDown d:

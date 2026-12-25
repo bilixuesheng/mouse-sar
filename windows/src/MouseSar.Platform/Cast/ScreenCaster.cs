@@ -20,7 +20,8 @@ namespace MouseSar.Platform.Cast;
 /// conversion on the CPU and encodes with Microsoft's software encoder instead. The screen only yields a frame when it
 /// changes; while it does not, the last one is sent again now and then, or it would wait inside encoders and decoders
 /// that release a frame only when another follows. When the encoder, the network or the 手机端 falls behind, the next
-/// frame encoded is the newest one: until one is wanted, nothing is done with those that come but to keep the last.
+/// frame encoded is the newest one: until one is wanted, nothing is done with those that come but to keep the last. Nor
+/// with one that looks just like the last (<see cref="PictureComparer"/>).
 ///
 /// A window is captured whatever covers it, but by itself: <see cref="WindowExtras"/> draws its menus and the 独立光标 on.
 /// </summary>
@@ -63,6 +64,16 @@ public sealed class ScreenCaster : ICaster
     private readonly ID3D11VideoContext? _videoContext;
     private readonly Nv12Converter _converter = new();
     private ID3D11Texture2D? _staging;
+
+    /// <summary>Looks for pictures that are the same as the last; on the processor with room for another picture to look at.</summary>
+    private PictureComparer? _comparer;
+    private ID3D11Texture2D? _compared;
+
+    /// <summary>How many different ones came since the last that was the same.</summary>
+    private int _different;
+
+    /// <summary>After that many different ones in a row the screen is in motion: then only one in so many is looked at.</summary>
+    private const int InMotion = 4, LookedAtInMotion = 8;
     private readonly IDirect3DDevice _winRtDevice;
     private readonly GraphicsCaptureItem _item;
     private readonly Direct3D11CaptureFramePool _framePool;
@@ -171,6 +182,7 @@ public sealed class ScreenCaster : ICaster
             _videoContext = null;
         }
         if (_videoDevice is null) _cpuFrame = new byte[_width * _height * 3 / 2];
+        else if (extras is null) _comparer = PictureComparer.Create(_device, _context);
 
         _encoder = new H264Encoder(_device, vendor, _width, _height, _pace.Rate, spec.BitrateKbps, allowHardware: _videoDevice is not null);
         _much = MuchAt(spec.BitrateKbps);
@@ -594,18 +606,11 @@ public sealed class ScreenCaster : ICaster
         if (_staging is null || _staging.Description.Width != description.Width || _staging.Description.Height != description.Height)
         {
             _staging?.Dispose();
-            _staging = _device.CreateTexture2D(new Texture2DDescription
-            {
-                Width = description.Width,
-                Height = description.Height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = Format.B8G8R8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Staging,
-                CPUAccessFlags = CpuAccessFlags.Read | CpuAccessFlags.Write,
-            });
+            _staging = CreateReadable(description);
+            _compared?.Dispose();
+            _compared = null;
         }
+        _contentSize = content;
         _context.CopyResource(_staging, texture);
         var mapped = _context.Map(_staging, 0, MapMode.ReadWrite, Vortice.Direct3D11.MapFlags.None);
         try
@@ -627,6 +632,19 @@ public sealed class ScreenCaster : ICaster
         _slot = 0;
     }
 
+    /// <summary>A texture for pictures of this size that the processor may work on.</summary>
+    private ID3D11Texture2D CreateReadable(Texture2DDescription picture) => _device.CreateTexture2D(new Texture2DDescription
+    {
+        Width = picture.Width,
+        Height = picture.Height,
+        MipLevels = 1,
+        ArraySize = 1,
+        Format = Format.B8G8R8A8_UNorm,
+        SampleDescription = new SampleDescription(1, 0),
+        Usage = ResourceUsage.Staging,
+        CPUAccessFlags = CpuAccessFlags.Read | CpuAccessFlags.Write,
+    });
+
     /// <summary>
     /// Blocks until there is a frame to encode and it is not too soon for it: a new one, or the last one again when the
     /// screen has not changed for a while. Null when stopping.
@@ -644,7 +662,12 @@ public sealed class ScreenCaster : ICaster
                 var wait = isNew || _slot is not null ? due - _clock.Elapsed : RepeatAfter;
                 if (wait <= TimeSpan.Zero)
                 {
-                    if (_ready()) break;
+                    if (_ready())
+                    {
+                        if (!isNew || !SameAsLast(_newest!)) break;
+                        (_waiting, _lastShown) = (false, _pace.CountsAs(_lastShown, _newestShown));
+                        continue;
+                    }
                     wait = CatchUpCheck;
                 }
                 System.Threading.Monitor.Wait(_frameLock, Math.Clamp((int)Math.Ceiling(wait.TotalMilliseconds), 1, 500));
@@ -662,6 +685,41 @@ public sealed class ScreenCaster : ICaster
             // On the CPU always the same memory: the encoder is done with it before it asks again.
             return _videoDevice is not null ? new EncoderInput(_ring[_slot!.Value], null, _lastSentAt.Ticks) : new EncoderInput(null, _cpuFrame, _lastSentAt.Ticks);
         }
+    }
+
+    /// <summary>
+    /// Whether there is nothing on a picture of a display that was not on the one sent last. Call with
+    /// <see cref="_frameLock"/> held.
+    /// </summary>
+    private bool SameAsLast(Captured picture)
+    {
+        // On the graphics card the last one is in _copy, else in _staging.
+        if (_extras is not null || _slot is null || (_videoDevice is not null ? _copy : _staging) is not { } last) return false;
+        var (was, now) = (last.Description, picture.Texture.Description);
+        if (picture.Size != _contentSize || (was.Width, was.Height) != (now.Width, now.Height)) return false;
+        if (_different >= InMotion && _different % LookedAtInMotion != 0)
+        {
+            _different++;
+            return false;
+        }
+        bool same;
+        if (_videoDevice is null)
+        {
+            _compared ??= CreateReadable(now);
+            _context.CopyResource(_compared, picture.Texture);
+            same = PictureComparer.Same(_context, last, _compared);
+        }
+        else
+        {
+            try { same = _comparer?.Same(last, picture.Texture) ?? false; }
+            catch (SharpGen.Runtime.SharpGenException)
+            {
+                // Not on this graphics card, then.
+                (_comparer, same) = (null, false);
+            }
+        }
+        _different = same ? 0 : _different + 1;
+        return same;
     }
 
     private TimeSpan NextRepeat() =>
@@ -703,10 +761,12 @@ public sealed class ScreenCaster : ICaster
             _processor?.Dispose();
             _processorEnumerator?.Dispose();
             _patch?.Dispose();
+            _comparer?.Dispose();
         }
         _extras?.Dispose();
         foreach (var texture in _ring) texture?.Dispose();
         _staging?.Dispose();
+        _compared?.Dispose();
         _videoContext?.Dispose();
         _videoDevice?.Dispose();
         _winRtDevice.Dispose();

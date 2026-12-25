@@ -7,6 +7,9 @@ public sealed record Handshake(int Version) : Message;
 
 public sealed record RelativeMove(int Dx, int Dy) : Message;
 
+/// <summary>When the finger made the <see cref="RelativeMove"/> that follows, by the 手机端's own clock, which starts over when it is full.</summary>
+public sealed record MovedAt(uint Millis) : Message;
+
 public sealed record ButtonDown(MouseButton Button) : Message;
 
 public sealed record ButtonUp(MouseButton Button) : Message;

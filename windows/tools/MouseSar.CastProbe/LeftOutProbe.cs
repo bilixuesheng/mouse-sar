@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Drawing;
+using System.Windows.Forms;
 using MouseSar.Core.Cast;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
@@ -6,10 +8,14 @@ using MouseSar.Platform.Cursors;
 
 /// <summary>
 /// Whether a 独立光标 that its 手机端 draws itself stays out of the picture: moves one over a screen that does not change
-/// otherwise, and compares how much there is to send with it in the picture and without.
+/// otherwise, and compares how much there is to send with it in the picture and without. Without it nothing should be made
+/// of the pictures Windows goes on giving; but when a small spot changes, that should be on its way at once.
 /// </summary>
 internal static class LeftOutProbe
 {
+    private static readonly TimeSpan BetweenChanges = TimeSpan.FromMilliseconds(1300);
+    private const int Changes = 4;
+
     public static bool Run(ICastSource source, DisplayInfo display)
     {
         if (!CursorOverlay.CanLeaveOut())
@@ -17,27 +23,87 @@ internal static class LeftOutProbe
             Console.WriteLine("Cursor left out of the picture: this Windows cannot");
             return false;
         }
-        var (shown, leftOut) = (Kbps(source, display, false), Kbps(source, display, true));
-        Console.WriteLine($"A cursor moving on a still screen: {shown:0} kbps, left out of the picture {leftOut:0} kbps");
-        return leftOut < shown / 5;
+        return Run(source, display, compatible: false) & Run(source, display, compatible: true);
     }
 
-    private static double Kbps(ICastSource source, DisplayInfo display, bool leftOut)
+    private static bool Run(ICastSource source, DisplayInfo display, bool compatible)
+    {
+        var shown = Still(source, display, leftOut: false, compatible);
+        var leftOut = Still(source, display, leftOut: true, compatible);
+        var seen = Spot(source, display, compatible);
+        Console.WriteLine($"A cursor moving on a still screen{(compatible ? ", compatible" : "")}: {shown.Kbps:0} kbps, {shown.Pictures:0} pictures/s, {shown.Used}");
+        Console.WriteLine($"  left out of the picture: {leftOut.Kbps:0} kbps, {leftOut.Pictures:0} pictures/s, {leftOut.Used}");
+        Console.WriteLine($"  a spot that changes meanwhile is sent after {string.Join(", ", seen.Select(ms => $"{ms:0}"))} ms");
+        return leftOut.Kbps < shown.Kbps / 5 && leftOut.Pictures < 15 && seen.Count == Changes && seen.Max() < 200;
+    }
+
+    private static CursorOverlay Moving(DisplayInfo display, Stopwatch clock, bool leftOut) => new(() =>
+    {
+        var angle = clock.Elapsed.TotalSeconds * 3;
+        return [new CursorVisual(1, display.Width / 2 + 250 * Math.Cos(angle), display.Height / 2 + 250 * Math.Sin(angle),
+            CursorStyle.Arrow, 1, 0, 0, 0xFFFFFF, 0x1C94FF, 70, "手机", LeftOut: leftOut)];
+    });
+
+    private static (double Kbps, double Pictures, string Used) Still(ICastSource source, DisplayInfo display, bool leftOut, bool compatible)
     {
         var clock = Stopwatch.StartNew();
-        using var overlay = new CursorOverlay(() =>
-        {
-            var angle = clock.Elapsed.TotalSeconds * 3;
-            return [new CursorVisual(1, display.Width / 2 + 250 * Math.Cos(angle), display.Height / 2 + 250 * Math.Sin(angle),
-                CursorStyle.Arrow, 1, 0, 0, 0xFFFFFF, 0x1C94FF, 70, "手机", LeftOut: leftOut)];
-        });
+        using var overlay = Moving(display, clock, leftOut);
         var network = new PaceProbe.Network(clock);
-        using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 6000, 30)))
+        string used;
+        using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 6000, 30), compatible))
         {
             sender.Start();
-            Thread.Sleep(4000);
+            Thread.Sleep(2000); // starting up, and making the first picture clear
+            var cost = new Cost();
+            Thread.Sleep(2000);
+            used = cost.SoFar();
         }
-        // The first two seconds are starting up, and making the first picture clear.
-        return network.Pictures().Where(p => p.At > TimeSpan.FromSeconds(2)).Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / 2.0;
+        var sent = network.Pictures().Where(p => p.At > TimeSpan.FromSeconds(2)).ToList();
+        return (sent.Sum(p => (long)p.Frame.Data.Length) * 8 / 1000 / 2.0, sent.Count / 2.0, used);
+    }
+
+    /// <summary>How long after each change of a small spot on the screen the first picture came that had something to say, in milliseconds.</summary>
+    private static List<double> Spot(ICastSource source, DisplayInfo display, bool compatible)
+    {
+        using var shown = new ManualResetEventSlim();
+        var clock = Stopwatch.StartNew();
+        var changed = new List<TimeSpan>();
+        Form? form = null;
+        var ui = new Thread(() =>
+        {
+            var random = new Random(3);
+            var noise = new Bitmap(96, 96);
+            form = new Form
+            {
+                FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(40, 40, 96, 96),
+                TopMost = true, ShowInTaskbar = false, BackgroundImage = noise,
+            };
+            form.Shown += (_, _) => shown.Set();
+            var timer = new System.Windows.Forms.Timer { Interval = (int)BetweenChanges.TotalMilliseconds };
+            timer.Tick += (_, _) =>
+            {
+                for (var y = 0; y < noise.Height; y++)
+                    for (var x = 0; x < noise.Width; x++) noise.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+                form.Refresh();
+                lock (changed) changed.Add(clock.Elapsed);
+            };
+            timer.Start();
+            Application.Run(form);
+        }) { IsBackground = true };
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        if (!shown.Wait(TimeSpan.FromSeconds(10))) return [];
+        using var overlay = Moving(display, clock, leftOut: true);
+        var network = new PaceProbe.Network(clock);
+        using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 6000, 30), compatible))
+        {
+            sender.Start();
+            Thread.Sleep((Changes + 2) * BetweenChanges);
+        }
+        form!.BeginInvoke(form.Close);
+        ui.Join(TimeSpan.FromSeconds(5));
+        var pictures = network.Pictures().Where(p => p.Frame.Data.Length > 1500).ToList();
+        // The first change is still in the noise of starting up.
+        return [.. changed.Skip(1).Take(Changes).Select(at => pictures.FirstOrDefault(p => p.At > at).At - at).Where(after => after > TimeSpan.Zero).Select(after => after.TotalMilliseconds)];
     }
 }
