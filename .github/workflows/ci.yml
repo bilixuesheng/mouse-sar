@@ -1,23 +1,227 @@
+# Builds and tests both ends on every push and pull request.
 name: CI
+
 on:
   push:
     branches: ["**"]
+  pull_request:
+
 permissions:
   contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
-      - shell: pwsh
+      - name: Test core
+        working-directory: windows
+        run: dotnet test tests/MouseSar.Core.Tests
+      - name: Build portable app and installer (x64)
+        shell: pwsh
+        run: ./scripts/release/build-windows.ps1 -OutDir dist
+      - name: Smoke test (the portable app starts and keeps running)
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item dist/*-portable.zip).FullName -DestinationPath smoke
+          if (-not (Test-Path smoke/MouseSar/MouseSar.pri)) { throw "MouseSar.pri (compiled XAML) is missing from the build" }
+          $log = Join-Path $env:LOCALAPPDATA "MouseSar\crash.log"
+          $app = Start-Process smoke/MouseSar/MouseSar.exe -PassThru
+          Start-Sleep -Seconds 20
+          $events = Get-WinEvent -LogName Application -MaxEvents 30 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' }
+          if (Test-Path $log) { Get-Content $log }
+          if ($app.HasExited -or (Test-Path $log)) {
+            $events | Format-List TimeCreated, Message
+            throw "MouseSar.exe did not stay up (exit code $($app.ExitCode))"
+          }
+          # A screenshot of the running app, kept with the build for a quick look.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $shot.Save("$PWD/dist/screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Stop-Process -Id $app.Id -Force
+          Write-Host "MouseSar.exe ran for 20 s without crashing"
+      - name: Probe (what the portable app takes in the tray, with a phone and casting, and whether it gives that back)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
+      - name: Go through the pages of the portable app, and try 配置目录, 接收文件夹 and starting only in the tray through its buttons
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/ci/try-config-folder.ps1 -Exe smoke/MouseSar/MouseSar.exe -Shots dist
+      - name: Go through the installer page by page, update the running app with it and from inside, and uninstall
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./scripts/ci/try-installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Portable smoke/MouseSar -Shots dist
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: MouseSar-windows-portable
+          path: |
+            dist/*.zip
+            dist/screenshot.png
+            dist/config-*.png
+            dist/page-*.png
+            dist/setup-*
+          if-no-files-found: error
+
+  # Beside the build instead of after it: these take their time.
+  windows-probes:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Cursor sheet (what the 独立光标 looks like)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.CursorSheet -c Release -- ../dist/cursors.png 2
+      - name: Probe (cast the screen for 4 s, with the graphics driver and the compatible way; the clipboard)
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.CastProbe -c Release -- ../dist/cast-probe.h264 4
+      - name: Probe (control covered windows on their own, without the real mouse)
+        if: success() || failure()
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.WindowProbe -c Release -- ../dist
+      - name: Probe (touches with an 独立光标, where the real mouse and the cursor on this screen go)
+        if: success() || failure()
+        working-directory: windows
+        run: dotnet run --project tools/MouseSar.WindowProbe -c Release -- touch ../dist
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: MouseSar-windows-probes
+          path: |
+            dist/cast-probe*.h264
+            dist/*cursors.png
+            dist/window-*
+            dist/touch-*
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_USER_HOME: /home/runner/.android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          # 17 for the app's toolchain; 21 (the last, so the default) runs Gradle, which Paparazzi needs.
+          java-version: |
+            17
+            21
+      - name: Resolve Maven Central through Google's mirror (repo.maven.apache.org rate-limits runners)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          beforeSettings { settings ->
+              def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+              settings.pluginManagement.repositories.maven { url = mirror }
+              settings.dependencyResolutionManagement.repositories.maven { url = mirror }
+          }
+          // Robolectric fetches whole Androids by itself while testing.
+          allprojects {
+              tasks.withType(Test).configureEach {
+                  systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+              }
+          }
+          GRADLE
+      - uses: gradle/actions/setup-gradle@v5
+      # Every runner would sign with a debug key of its own, and Android refuses to update over another signature:
+      # main keeps its key, and other branches borrow it.
+      - name: Debug signing key
+        id: debug-key
+        uses: actions/cache/restore@v5
+        with:
+          path: /home/runner/.android/debug.keystore
+          key: debug-keystore-1
+      - name: Test and build the APKs
+        working-directory: android
+        run: ./gradlew test assembleDebug assembleRelease
+      # The one that is published went through R8, which may take away what turns out to be needed: that one is tried below.
+      - name: Sign the optimized APK to try it
+        run: |
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android \
+            --out app-optimized.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+      - if: github.ref == 'refs/heads/main' && steps.debug-key.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: /home/runner/.android/debug.keystore
+          key: debug-keystore-1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MouseSar-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MouseSar-android-optimized
+          path: app-optimized.apk
+          if-no-files-found: error
+
+  # The app that was just built, on the oldest Android it runs on and a newer one: does 投屏 really show a picture?
+  android-cast:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 34]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v5
+        with:
+          name: MouseSar-android-optimized
+          path: apk
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # Where one tool puts the device and the other looks for it is not the same by itself.
+          export ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdk=$ANDROID_HOME/cmdline-tools/latest/bin
+          image="system-images;android-${{ matrix.api }};default;x86_64"
+          (yes || true) | $sdk/sdkmanager --install "$image" emulator platform-tools > /dev/null
+          echo no | $sdk/avdmanager create avd -n phone -k "$image" -d pixel_5
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null)
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { cat emulator.log; exit 1; }
+      - name: Cast to the app and look at the screen
+        run: |
+          dotnet build windows/tools/MouseSar.DevPc -c Release -o devpc
+          python3 -u scripts/ci/try-cast-on-android.py apk/app-optimized.apk devpc/MouseSar.DevPc.dll shots
+      # Beside the first and the latest release, on the same machine: does it start, scroll and switch as fast as they do?
+      - name: Measure how smooth it is
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.9.0 -p "*portable.zip" -D old
-          Expand-Archive (Get-Item old/*.zip).FullName -DestinationPath smoke
-      - working-directory: windows
-        run: dotnet run --project tools/MouseSar.AppProbe -c Release -- ../smoke/MouseSar/MouseSar.exe
+          gh release download v0.8.3 -p '*-android.apk' -D apk
+          gh release download -p '*-android.apk' -D apk
+          python3 -u scripts/ci/measure-smoothness.py shots/smoothness.txt apk/MouseSar-*.apk apk/app-optimized.apk
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: MouseSar-android-cast-${{ matrix.api }}
+          path: |
+            shots/*.png
+            shots/*.txt
+            shots/*.log
+            emulator.log
+
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s scripts/release
