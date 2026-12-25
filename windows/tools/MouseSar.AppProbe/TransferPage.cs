@@ -22,7 +22,7 @@ internal static class TransferPage
         ((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
         var arriving = Task.Run(() => phone.SendFile("大文件.bin", Pieces * PieceSize, new Slowly()));
 
-        var at = Find(window, AutomationElement.ControlTypeProperty, ControlType.ProgressBar).Current.BoundingRectangle;
+        var at = Place(window, AutomationElement.ControlTypeProperty, ControlType.ProgressBar);
         Thread.Sleep(2 * PieceMilliseconds);
         var places = Watch(new Rectangle((int)at.X, (int)(at.Y + at.Height / 2), (int)at.Width, 1));
         var told = Watched / PieceMilliseconds;
@@ -30,7 +30,7 @@ internal static class TransferPage
         Console.WriteLine($"  a file arrives: {told} pieces of {at.Width / Pieces:0} px, its bar was seen in {places.Distinct().Count()} places, the largest jump {jump} px");
         if (places.Distinct().Count() < 2 * told) problems.Add("the bar of a file on its way jumps");
 
-        var cancel = Find(window, AutomationElement.NameProperty, "取消").Current.BoundingRectangle;
+        var cancel = Place(window, AutomationElement.NameProperty, "取消");
         SetCursorPos((int)(cancel.X + cancel.Width / 2), (int)(cancel.Y + cancel.Height / 2));
         Thread.Sleep(100);
         mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
@@ -67,6 +67,20 @@ internal static class TransferPage
         for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(10); Thread.Sleep(50))
             if (window.FindFirst(TreeScope.Descendants, new PropertyCondition(property, value)) is { } found) return found;
         throw new TimeoutException($"{value} is not in the window.");
+    }
+
+    /// <summary>Where it is on the screen, once it is there: what has just come into the window has no place yet, and may be gone again.</summary>
+    private static System.Windows.Rect Place(AutomationElement window, AutomationProperty property, object value)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(10); Thread.Sleep(50))
+        {
+            try
+            {
+                if (Find(window, property, value).Current.BoundingRectangle is { IsEmpty: false, Width: > 0, Height: > 0 } at) return at;
+            }
+            catch (ElementNotAvailableException) { }
+        }
+        throw new TimeoutException($"{value} never got a place in the window.");
     }
 
     /// <summary>A file that takes its time.</summary>
