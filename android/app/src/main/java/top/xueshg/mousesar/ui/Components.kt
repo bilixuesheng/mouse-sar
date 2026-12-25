@@ -36,7 +36,7 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -313,14 +313,14 @@ fun Hint(text: String) {
 
 /**
  * A download or a file on its way. [part]: how much of it is there, from 0 to 1; null while that is not known. It is told
- * in steps, ten a second at most, and the bar glides from one to the next.
+ * in steps, ten a second at most, and the bar glides from one to the next. A wave runs along it, as in Ghost Downloader.
  */
 @Composable
 fun ProgressLine(part: Float?, modifier: Modifier = Modifier) {
     if (part == null) {
-        LinearProgressIndicator(modifier.fillMaxWidth())
+        LinearWavyProgressIndicator(modifier.fillMaxWidth())
         return
     }
     val shown by animateFloatAsState(part.coerceIn(0f, 1f), spring(Spring.DampingRatioNoBouncy, Spring.StiffnessLow), label = "progress")
-    LinearProgressIndicator({ shown }, modifier.fillMaxWidth())
+    LinearWavyProgressIndicator({ shown }, modifier.fillMaxWidth(), amplitude = { 1f }, stopSize = 0.dp)
 }
