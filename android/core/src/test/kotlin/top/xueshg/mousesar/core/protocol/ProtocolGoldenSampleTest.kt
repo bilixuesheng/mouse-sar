@@ -58,6 +58,7 @@ class ProtocolGoldenSampleTest {
         return when (tokens[0]) {
             "Handshake" -> Handshake(fields.getValue("version").toInt())
             "RelativeMove" -> RelativeMove(fields.getValue("dx").toInt(), fields.getValue("dy").toInt())
+            "MovedAt" -> MovedAt(fields.getValue("millis").toLong())
             "ButtonDown" -> ButtonDown(MouseButton.valueOf(fields.getValue("button")))
             "ButtonUp" -> ButtonUp(MouseButton.valueOf(fields.getValue("button")))
             "TextInput" -> TextInput(fields.getValue("text"))

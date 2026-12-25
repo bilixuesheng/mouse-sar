@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -79,6 +80,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSettings
 import org.robolectric.util.ReflectionHelpers
 import top.xueshg.mousesar.MainActivity
+import top.xueshg.mousesar.TouchpadArea
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.connection.PairedPcs
@@ -88,6 +90,8 @@ import top.xueshg.mousesar.core.protocol.KeyDown
 import top.xueshg.mousesar.core.protocol.KeyUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
+import top.xueshg.mousesar.core.protocol.MovedAt
+import top.xueshg.mousesar.core.protocol.RelativeMove
 import top.xueshg.mousesar.core.protocol.TextInput
 import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.keyboard.KeyboardScreen
@@ -488,5 +492,47 @@ class ControlsTest {
         under = null
         val closing = heights()
         assertTrue("shrinking: $closing", closing.any { it > 0 && it < full - 10 })
+    }
+
+    private val moved = mutableListOf<Message>()
+
+    /** When each move was made, counted from the first. */
+    private fun moveTimes() = moved.filterIsInstance<MovedAt>().map { it.millis }.let { all -> all.map { it - all.first() } }
+
+    private fun showTouchpadArea() = compose.setContent { TouchpadArea({ moved += it }, Modifier.size(300.dp).testTag("pad")) }
+
+    @Test
+    fun `each move says first when the finger made it`() {
+        showTouchpadArea()
+
+        compose.onNodeWithTag("pad").performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 0f), delayMillis = 40)
+            repeat(3) { moveBy(Offset(20f, 0f), delayMillis = 9) }
+            up()
+        }
+
+        assertEquals(listOf(0L, 9L, 18L, 27L), moveTimes())
+        val moves = moved.withIndex().filter { it.value is RelativeMove }
+        assertEquals(4, moves.size)
+        assertTrue(moves.all { moved[it.index - 1] is MovedAt })
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `where the finger was while the phone was busy is told with the time it was there`() {
+        showTouchpadArea()
+
+        compose.onNodeWithTag("pad").performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 0f), delayMillis = 40)
+            val at = center + Offset(60f, 0f)
+            // The touchscreen looked every 8 ms, but all came at once.
+            updatePointerTo(0, at + Offset(60f, 0f))
+            moveWithHistory(listOf(-16L, -8L), listOf(at + Offset(20f, 0f), at + Offset(40f, 0f)), delayMillis = 24)
+            up()
+        }
+
+        assertEquals(listOf(0L, 8L, 16L, 24L), moveTimes())
     }
 }

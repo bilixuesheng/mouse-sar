@@ -39,6 +39,7 @@ object ProtocolCodec {
     private const val TYPE_SET_DEVICE_NAME: Byte = 0x24
     private const val TYPE_DISCONNECTED: Byte = 0x23
     private const val TYPE_HEARTBEAT: Byte = 0x07
+    private const val TYPE_MOVED_AT: Byte = 0x08
     private const val TYPE_ANNOUNCE: Byte = 0x30
     private const val TYPE_DISPLAY_LIST: Byte = 0x40
     private const val TYPE_REQUEST_DISPLAYS: Byte = 0x41
@@ -82,7 +83,7 @@ object ProtocolCodec {
     private const val WELCOME_FLAG_PAIRED = 0x01
     private const val HASH_LENGTH = 32
     private val KNOWN_TYPES = setOf(
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23,
         0x24, 0x30, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x50, 0x51, 0x60, 0x70, 0x71,
         0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
         0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0xA0, 0xA1, 0xA2,
@@ -94,6 +95,7 @@ object ProtocolCodec {
             is Handshake -> byteArrayOf(TYPE_HANDSHAKE) + MAGIC + byteArrayOf(message.version.toUByteChecked())
             is RelativeMove -> ByteBuffer.allocate(5).put(TYPE_RELATIVE_MOVE)
                 .putShort(message.dx.toShortChecked()).putShort(message.dy.toShortChecked()).array()
+            is MovedAt -> ByteBuffer.allocate(5).put(TYPE_MOVED_AT).putInt(message.millis.toInt()).array()
             is ButtonDown -> byteArrayOf(TYPE_BUTTON_DOWN, message.button.code.toByte())
             is ButtonUp -> byteArrayOf(TYPE_BUTTON_UP, message.button.code.toByte())
             is TextInput -> byteArrayOf(TYPE_TEXT_INPUT) + message.text.toByteArray(Charsets.UTF_8)
@@ -223,6 +225,7 @@ object ProtocolCodec {
                 Handshake(body[5].toInt() and 0xFF)
             body[0] == TYPE_RELATIVE_MOVE && size == 4 ->
                 RelativeMove(payload.getShort().toInt(), payload.getShort().toInt())
+            body[0] == TYPE_MOVED_AT && size == 4 -> MovedAt(payload.readU32())
             body[0] == TYPE_BUTTON_DOWN && size == 1 -> ButtonDown(button(body[1]))
             body[0] == TYPE_BUTTON_UP && size == 1 -> ButtonUp(button(body[1]))
             body[0] == TYPE_TEXT_INPUT -> TextInput(utf8(payload))
