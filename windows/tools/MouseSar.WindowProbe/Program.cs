@@ -60,14 +60,6 @@ try
     SetCursorPos(700, 500);
     front = GetForegroundWindow();
     Check("the covering window is in front", front == (nint)cover.Id);
-    if (args.Length > 1)
-    {
-        front = ShowOwnCover();
-        Thread.Sleep(1000);
-        TryAlone([("forms", forms.Id), ("wpf", wpf.Id), .. pages.Select(p => (p.Name, p.Window.Id))], cover.Id);
-        Console.WriteLine($"ALONE {failed} failed");
-        return failed;
-    }
     // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
     using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
 
@@ -184,7 +176,7 @@ void TryAlone(List<(string Name, uint Id)> windows, uint cover)
     Console.WriteLine("--- nobody at the PC");
     SystemParametersInfoW(0x2000 /* SPI_GETFOREGROUNDLOCKTIMEOUT */, 0, out var usual, 0);
     var own = (uint)front; // this program's own window: only the one in front may change what Windows allows
-    foreach (var refusesFor in new uint[] { 0 })
+    foreach (var refusesFor in new uint[] { 2000, 0 })
     {
         front = 0;
         port.BringToFront(own);
@@ -197,9 +189,8 @@ void TryAlone(List<(string Name, uint Id)> windows, uint cover)
             port.BringToFront(cover);
             Thread.Sleep(300);
             front = (nint)cover;
-            var above = Above(id);
+            var above = Above();
             var clicks = name is "forms" or "wpf" ? 0 : PageValue(id, "clicks");
-            Console.WriteLine($"ORDER {name} before: {Order()}");
             // Browsers only try at the second click: the first already has them believe that they are active.
             for (var i = 0; i < 2; i++)
             {
@@ -209,47 +200,27 @@ void TryAlone(List<(string Name, uint Id)> windows, uint cover)
                 else ClickPage(id, 0.25);
             }
             var (inFront, clock) = (0, Stopwatch.StartNew());
-            var orders = "";
             while (clock.ElapsedMilliseconds < 1200)
             {
                 if (GetForegroundWindow() != front) inFront++;
-                if (Order() is var o && !orders.EndsWith(o)) orders += $"\nORDER {name} +{clock.ElapsedMilliseconds} fg {GetForegroundWindow():X}: {o}";
                 Thread.Sleep(1);
             }
-            Console.WriteLine(orders);
-            Check($"{name}: stays behind: seen in front {inFront} times, {above} windows above it before and {Above(id)} after",
-                (refusesFor == 0 || inFront == 0) && Above(id) >= above);
+            Check($"{name}: stays behind: seen in front {inFront} times, {above} of the others above it before and {Above()} after",
+                (refusesFor == 0 || inFront == 0) && Above() == above && above == windows.Count);
             if (name is not ("forms" or "wpf")) Check($"{name}: and the click presses the button", Until(() => PageValue(id, "clicks") == clicks + 2), Title(id));
+
+            int Above()
+            {
+                var count = 0;
+                for (var w = GetWindow((nint)id, 3 /* GW_HWNDPREV */); w != 0; w = GetWindow(w, 3))
+                    if (w == (nint)cover || windows.Any(other => w == (nint)other.Id)) count++;
+                return count;
+            }
         }
     }
     front = 0;
     port.BringToFront(own);
     SystemParametersInfoSetW(0x2001, 0, (nint)usual, 0);
-}
-
-static string Order()
-{
-    var all = new List<string>();
-    for (var w = GetWindow(GetForegroundWindow(), 0); w != 0; w = GetWindow(w, 2))
-    {
-        if (!IsWindowVisible(w)) continue;
-        var text = new char[200];
-        var title = new string(text, 0, GetWindowTextW(w, text, 200));
-        GetWindowThreadProcessId(w, out var process);
-        var name = new char[200];
-        var kind = new string(name, 0, GetClassNameW(w, name, 200));
-        all.Add($"{w:X}/{process}/{kind[..Math.Min(18, kind.Length)]}/{title[..Math.Min(8, title.Length)]}{((GetWindowLongPtrW(w, -20) & 8) != 0 ? "^" : "")}");
-    }
-    return string.Join(" > ", all);
-}
-
-// How many visible windows are in front of this one.
-static int Above(uint id)
-{
-    var above = 0;
-    for (var w = GetWindow((nint)id, 3 /* GW_HWNDPREV */); w != 0; w = GetWindow(w, 3))
-        if (IsWindowVisible(w)) above++;
-    return above;
 }
 
 void TryFormsOnly(uint window)
@@ -608,10 +579,6 @@ static VideoPacket? Next(Stream stream)
 }
 
 [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(nint hwnd, [Out] char[] text, int size);
-[DllImport("user32.dll")] static extern nint GetWindowLongPtrW(nint hwnd, int index);
-[DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
 [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, uint which);
 [DllImport("user32.dll")] static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
 [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint action, uint param, out uint value, uint flags);

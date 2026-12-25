@@ -73,22 +73,24 @@ internal static class StaysBehind
         if (LastInput() != order.LastInput || !IsWindow(order.Front)) return; // someone at the PC wants it there
         WindowPort.ToFront(order.Front);
         // Not above others that it was behind, either.
-        if (IsWindow(order.Above)) SetWindowPos(order.Window, order.Above, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
+        if (IsWindow(order.Above) && !IsTopmost(order.Above)) SetWindowPos(order.Window, order.Above, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
     }
 
     /// <summary>
     /// The next window above this one, or 0. Not one of its own program: they come to the front along with it. Nor one that
-    /// is always on top: put behind that, it would be so, too.
+    /// is always on top: put behind that, it would be so, too. The taskbar is, except behind a program that fills the screen.
     /// </summary>
     private static nint Above(nint window)
     {
         for (var above = GetWindow(window, GwHwndPrev); above != 0; above = GetWindow(above, GwHwndPrev))
         {
             if (!IsWindowVisible(above) || ProcessId(above) == ProcessId(window)) continue;
-            return ((long)GetWindowLongPtr(above, GwlExStyle) & WsExTopmost) == 0 ? above : 0;
+            if (ClassName(above) is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) return IsTopmost(above) ? 0 : above;
         }
         return 0;
     }
+
+    private static bool IsTopmost(nint window) => ((long)GetWindowLongPtr(window, GwlExStyle) & WsExTopmost) != 0;
 
     private static void ShowLife()
     {
