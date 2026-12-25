@@ -92,7 +92,7 @@ internal sealed class PictureComparer : IDisposable
                 int top = -1, bottom = 0, left = int.MaxValue, right = 0, much = 0;
                 for (var y = 0; y < size.Height; y++)
                 {
-                    var (r, s) = (Row(one, y), Row(other, y));
+                    var r = Row(one, y); var s = Row(other, y);
                     if (r.SequenceEqual(s)) continue;
                     if (top < 0) top = y;
                     bottom = y;
