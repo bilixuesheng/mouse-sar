@@ -7,8 +7,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-latest-1, windows-2022]
-    runs-on: ${{ matrix.os == 'windows-latest-1' && 'windows-latest' || matrix.os }}
+        os: [windows-latest, windows-2022]
+        what: [leftout, cursor]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
@@ -17,5 +18,4 @@ jobs:
       - working-directory: windows
         run: |
           dotnet build tools/MouseSar.CastProbe -c Release -v q
-          dotnet run --no-build --project tools/MouseSar.CastProbe -c Release -- cursor
-          dotnet run --no-build --project tools/MouseSar.CastProbe -c Release -- cursor 1920 1080
+          dotnet run --no-build --project tools/MouseSar.CastProbe -c Release -- ${{ matrix.what }} 1920 1080
