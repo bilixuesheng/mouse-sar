@@ -26,6 +26,23 @@ internal static class LeftOutProbe
         return Run(source, display, compatible: false) & Run(source, display, compatible: true);
     }
 
+    public static void Look(ICastSource source, DisplayInfo display)
+    {
+        Console.WriteLine($"SPOT processor {Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString", "")} x{Environment.ProcessorCount}");
+        foreach (var compatible in new[] { false, true })
+            Console.WriteLine($"SPOT sent after {string.Join(", ", Spot(source, display, compatible).Select(ms => $"{ms:0}"))} ms");
+    }
+
+    private static string OnScreen(Bitmap noise)
+    {
+        using var screen = new Bitmap(96, 96);
+        using (var graphics = Graphics.FromImage(screen)) graphics.CopyFromScreen(40, 40, 0, 0, screen.Size);
+        var same = 0;
+        for (var y = 0; y < 96; y++)
+            for (var x = 0; x < 96; x++) if (screen.GetPixel(x, y).ToArgb() == noise.GetPixel(x, y).ToArgb()) same++;
+        return $"{same} of 9216 pixels on the screen";
+    }
+
     private static bool Run(ICastSource source, DisplayInfo display, bool compatible)
     {
         var shown = Still(source, display, leftOut: false, compatible);
@@ -68,6 +85,7 @@ internal static class LeftOutProbe
         using var shown = new ManualResetEventSlim();
         var clock = Stopwatch.StartNew();
         var changed = new List<TimeSpan>();
+        var seenOnScreen = new List<string>();
         Form? form = null;
         var ui = new Thread(() =>
         {
@@ -86,6 +104,8 @@ internal static class LeftOutProbe
                     for (var x = 0; x < noise.Width; x++) noise.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
                 form.Refresh();
                 lock (changed) changed.Add(clock.Elapsed);
+                Thread.Sleep(200);
+                seenOnScreen.Add(OnScreen(noise));
             };
             timer.Start();
             Application.Run(form);
@@ -102,7 +122,12 @@ internal static class LeftOutProbe
         }
         form!.BeginInvoke(form.Close);
         ui.Join(TimeSpan.FromSeconds(5));
-        var pictures = network.Pictures().Where(p => p.Frame.Data.Length > 1500).ToList();
+        var all = network.Pictures().ToList();
+        foreach (var at in changed)
+            Console.WriteLine($"SPOT change at {at.TotalMilliseconds:0}: before {all.LastOrDefault(p => p.At <= at).Frame?.Data.Length}; "
+                + string.Join(" ", all.Where(p => p.At > at && p.At < at + BetweenChanges).Take(12).Select(p => $"+{(p.At - at).TotalMilliseconds:0}:{p.Frame.Data.Length}")));
+        Console.WriteLine($"SPOT {string.Join("; ", seenOnScreen)}");
+        var pictures = all.Where(p => p.Frame.Data.Length > 1500).ToList();
         // The first change is still in the noise of starting up.
         return [.. changed.Skip(1).Take(Changes).Select(at => pictures.FirstOrDefault(p => p.At > at).At - at).Where(after => after > TimeSpan.Zero).Select(after => after.TotalMilliseconds)];
     }
