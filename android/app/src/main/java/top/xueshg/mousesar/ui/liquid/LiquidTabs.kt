@@ -80,7 +80,6 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.abs
-import top.xueshg.mousesar.Lab
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -275,8 +274,7 @@ internal fun LiquidTabs(
                                         depthEffect = true,
                                     )
                                 },
-                                highlight = { if (Lab["rim"]) null else Highlight.Plain },
- shadow = { if (Lab["shadow"]) null else Shadow.Default },
+                                highlight = { Highlight.Plain },
                                 layerBlock = scaleBar,
                                 onDrawSurface = { drawRect(containerColor) },
                             )
@@ -301,7 +299,7 @@ internal fun LiquidTabs(
             LocalLiquidTabScale provides { lerp(1f, 1.2f, drag.pressProgress) },
             LocalLiquidTabAccent provides { index -> accentShare(drag.value, index) },
         ) {
-            if (Lab["bubble"]) { } else if (!glass) {
+            if (!glass) {
                 // The bubble covers the tabs under it; the accent coloured copy on top shows only inside it.
                 Box(
                     bubbleModifier
@@ -364,10 +362,9 @@ internal fun LiquidTabs(
                             },
                             highlight = {
                                 val progress = drag.pressProgress
-                                if (Lab["rim"] || Lab["rest"] && progress == 0f) null else Highlight.Default.copy(alpha = progress)
+                                Highlight.Default.copy(alpha = progress)
                             },
-                            shadow = { if (Lab["shadow"] || Lab["rest"] && drag.pressProgress == 0f) null else Shadow.Default },
-onDrawSurface = { drawRect(containerColor) },
+                            onDrawSurface = { drawRect(containerColor) },
                         )
                         .then(highlight.modifier)
                         .spanBar(thickness - 8.dp)
@@ -386,11 +383,11 @@ onDrawSurface = { drawRect(containerColor) },
                             },
                             highlight = {
                                 val progress = drag.pressProgress
-                                if (Lab["rim"] || Lab["rest"] && progress == 0f) null else Highlight.Default.copy(alpha = progress)
+                                Highlight.Default.copy(alpha = progress)
                             },
                             shadow = {
                                 val progress = drag.pressProgress
-                                if (Lab["shadow"] || Lab["rest"] && progress == 0f) null else Shadow(alpha = progress)
+                                Shadow(alpha = progress)
                             },
                             innerShadow = {
                                 val progress = drag.pressProgress

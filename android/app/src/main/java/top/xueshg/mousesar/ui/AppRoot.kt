@@ -7,9 +7,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.togetherWith
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -221,7 +218,7 @@ private fun Tabs(
 ) {
     val padding = pagePadding(sideways)
     val pages = rememberSaveableStateHolder()
-    val draw: @Composable (AppTab) -> Unit = { shown ->
+    AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = { tabTransition(sideways) }, label = "tab") { shown ->
         pages.SaveableStateProvider(shown.name) {
             when (shown) {
                 AppTab.Home -> HomePage(padding, openPairing)
@@ -234,37 +231,6 @@ private fun Tabs(
             }
         }
     }
-    if (top.xueshg.mousesar.Lab["keep"]) {
-        var last by remember { mutableStateOf(tab) }
-        val seen = remember { mutableSetOf<AppTab>() }
-        seen += tab
-        val side = if (tab.ordinal > last.ordinal) 1 else -1
-        for (page in AppTab.entries) androidx.compose.runtime.key(page) {
-            if (page in seen) {
-                val shown = page == tab
-                val at = remember(shown) { androidx.compose.animation.core.Animatable(if (last == tab) 1f else 0f) }
-                LaunchedEffect(shown) { if (shown) { last = tab; at.animateTo(1f, androidx.compose.animation.core.tween(360, easing = EmphasizedDecelerate)) } }
-                androidx.compose.ui.layout.Layout(
-                    { Box { draw(page) } },
-                    Modifier.fillMaxSize().graphicsLayer {
-                        translationX = side * size.width / 8 * (1 - at.value)
-                        alpha = at.value
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                    },
-                ) { m, c ->
-                    if (shown) { val p = m.single().measure(c); layout(p.width, p.height) { p.place(0, 0) } } else layout(c.minWidth, c.minHeight) {}
-                }
-            }
-        }
-    } else if (top.xueshg.mousesar.Lab["modulate"]) {
-        AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = {
-            val side = if (targetState.ordinal > initialState.ordinal) 1 else -1
-            slideInHorizontally(androidx.compose.animation.core.tween(400, easing = EmphasizedDecelerate)) { side * it / 8 } togetherWith androidx.compose.animation.ExitTransition.None
-        }, label = "tab") { shown ->
-            val alpha = transition.animateFloat({ androidx.compose.animation.core.tween(300) }, label = "alpha") { if (it == androidx.compose.animation.EnterExitState.Visible) 1f else 0f }
-            Box(Modifier.graphicsLayer { this.alpha = alpha.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }) { draw(shown) }
-        }
-    } else AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = { tabTransition(sideways) }, label = "tab") { shown -> draw(shown) }
 }
 
 /** 触控板 and 键盘: the [ControlHeader] over [content]. Sideways, or with the input method open, every bit of height is needed below. */

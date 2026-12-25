@@ -43,7 +43,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // The app draws the same picture as the splash screen and animates on from there: no fade in between.
         installSplashScreen().setOnExitAnimationListener { it.remove() }
-        Lab.off = intent.getStringExtra("off") ?: ""
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Restored after a rotation or by the system, the intent is an old one.

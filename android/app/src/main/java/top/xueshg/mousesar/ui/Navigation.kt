@@ -86,7 +86,6 @@ fun Pages(page: SubPage?, modifier: Modifier = Modifier, under: SubPage? = null,
 
 /** Between tabs: the old page fades out, the new one fades in while it settles from the side its tab lies on. */
 fun AnimatedContentTransitionScope<AppTab>.tabTransition(vertical: Boolean): ContentTransform {
-    if (top.xueshg.mousesar.Lab["fade"]) return EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
     val side = if (targetState.ordinal > initialState.ordinal) 1 else -1
     val settle = tween<androidx.compose.ui.unit.IntOffset>(ENTER, easing = EmphasizedDecelerate)
     val slide = if (vertical) slideInVertically(settle) { side * it / 12 } else slideInHorizontally(settle) { side * it / 8 }

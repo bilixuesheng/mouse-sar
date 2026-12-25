@@ -56,7 +56,7 @@ fun OpeningAnimation() {
         val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         mutableStateOf(AppSettings.get(context).openingAnimation && scale > 0f)
     }
-    if (!playing || top.xueshg.mousesar.Lab["opening"]) return
+    if (!playing) return
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         animate(0f, 1f, animationSpec = tween(MILLIS, easing = LinearEasing)) { value, _ -> time = value }
