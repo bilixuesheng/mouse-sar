@@ -13,6 +13,8 @@ public sealed partial class MainWindow
     private const int ShownTransfers = 6;
 
     private IReadOnlyList<ConnectedDevice> _sendTargets = [];
+    /// <summary>By the transfer's id. Each stays until its state changes: only so its bar glides on, and 取消 is still the same button when the mouse lets go.</summary>
+    private readonly Dictionary<int, TransferRow> _transferRows = [];
     private int _showingTransfers; // 1 while an update is on its way to the window: files report far more often than it can draw
 
     private void InitTransfers()
@@ -107,23 +109,36 @@ public sealed partial class MainWindow
 
     private void ShowTransfers()
     {
-        TransferList.Children.Clear();
-        foreach (var file in _background.Transfers.Transfers.Take(ShownTransfers)) TransferList.Children.Add(TransferRow(file));
-        TransferList.Visibility = TransferList.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var files = _background.Transfers.Transfers.Take(ShownTransfers).ToList();
+        foreach (var gone in _transferRows.Keys.Except(files.Select(f => f.Id)).ToList()) _transferRows.Remove(gone);
+        foreach (var file in files)
+        {
+            if (!_transferRows.TryGetValue(file.Id, out var row) || row.State != file.State) _transferRows[file.Id] = row = NewTransferRow(file);
+            row.Detail.Text = Describe(file);
+            if (row.Bar is not null) row.Bar.Value = file.Moved;
+        }
+        var (rows, shown) = (files.Select(f => _transferRows[f.Id].Row).ToList(), TransferList.Children);
+        foreach (var gone in shown.Except(rows).ToList()) shown.Remove(gone);
+        for (var i = 0; i < rows.Count; i++)
+            if (i == shown.Count || !shown[i].Equals(rows[i])) shown.Insert(i, rows[i]);
+        TransferList.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private UIElement TransferRow(Transfer file)
+    private TransferRow NewTransferRow(Transfer file)
     {
-        var over = file.State is TransferState.Done or TransferState.Failed;
-        var row = file.State == TransferState.Done && file.Incoming
-            ? DeviceRow(file.Name, Describe(file), "打开位置", () => Background.ShowInExplorer(file.Path!))
-            : over ? DeviceRow(file.Name, Describe(file), null, null) : DeviceRow(file.Name, Describe(file), "取消", () => _background.Transfers.Cancel(file.Id));
-        if (file.State != TransferState.Running) return row;
-        var panel = new StackPanel { Spacing = 6 };
-        panel.Children.Add(row);
-        panel.Children.Add(new ProgressBar { IsIndeterminate = file.Size <= 0, Maximum = Math.Max(1, file.Size), Value = file.Moved });
-        return panel;
+        var detail = Caption("");
+        var row = file.State switch
+        {
+            TransferState.Done when file.Incoming => DeviceRow(file.Name, detail, "打开位置", () => Background.ShowInExplorer(file.Path!)),
+            TransferState.Done or TransferState.Failed => DeviceRow(file.Name, detail, null, null),
+            _ => DeviceRow(file.Name, detail, "取消", () => _background.Transfers.Cancel(file.Id)),
+        };
+        if (file.State != TransferState.Running) return new TransferRow(file.State, row, detail, null);
+        var bar = new ProgressBar { IsIndeterminate = file.Size <= 0, Maximum = Math.Max(1, file.Size), Value = file.Moved };
+        return new TransferRow(file.State, new StackPanel { Spacing = 6, Children = { row, bar } }, detail, bar);
     }
+
+    private sealed record TransferRow(TransferState State, UIElement Row, TextBlock Detail, ProgressBar? Bar);
 
     private static string Describe(Transfer file)
     {

@@ -1,12 +1,16 @@
 package top.xueshg.mousesar.update
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.xueshg.mousesar.core.update.Updater
 import top.xueshg.mousesar.ui.ListRow
+import top.xueshg.mousesar.ui.ProgressLine
 
 /** 应用内更新, rows of a SettingGroup: checks on open, 下载并安装 the APK from the fastest source, 镜像 editor. */
 @Composable
@@ -58,10 +63,10 @@ fun UpdateSection() {
 @Composable
 internal fun UpdateRow(status: String, downloading: Boolean, part: Float?, button: @Composable RowScope.() -> Unit) = ListRow(
     "Mouse SAR", status,
-    detail = if (!downloading) null else {
-        {
-            val bar = Modifier.fillMaxWidth().padding(top = 8.dp)
-            if (part != null) LinearProgressIndicator({ part }, bar) else LinearProgressIndicator(bar)
+    detail = {
+        // Leaves slowly enough for the bar to arrive at its end.
+        AnimatedVisibility(downloading, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            ProgressLine(part, Modifier.padding(top = 8.dp))
         }
     },
     trailing = button,

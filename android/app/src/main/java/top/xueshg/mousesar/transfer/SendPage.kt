@@ -24,7 +24,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +50,7 @@ import top.xueshg.mousesar.core.protocol.SetClipboardSync
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.PageRow
+import top.xueshg.mousesar.ui.ProgressLine
 import top.xueshg.mousesar.ui.SettingGroup
 import top.xueshg.mousesar.ui.SubPageFrame
 import top.xueshg.mousesar.ui.SwitchRow
@@ -175,8 +175,7 @@ internal fun TransferRow(transfer: Transfer) {
             }
         }
         if (transfer.state == TransferState.Running) {
-            val bar = Modifier.fillMaxWidth().padding(top = 10.dp, end = 10.dp)
-            if (transfer.size > 0) LinearProgressIndicator({ (transfer.moved.toFloat() / transfer.size).coerceIn(0f, 1f) }, bar) else LinearProgressIndicator(bar)
+            ProgressLine(if (transfer.size > 0) transfer.moved.toFloat() / transfer.size else null, Modifier.padding(top = 10.dp, end = 10.dp))
         }
     }
 }
