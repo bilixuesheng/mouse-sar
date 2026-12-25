@@ -10,7 +10,9 @@ using MouseSar.Core.Protocol;
 /// </summary>
 internal static class TransferPage
 {
-    private const int Pieces = 24, PieceSize = 100_000, PieceMilliseconds = 300, Watched = 2400;
+    /// <summary>First large pieces, to see the bar go from one to the next; then small ones as fast as a real file reports, for 取消.</summary>
+    private const int Large = 12, LargeSize = 100_000, LargeMilliseconds = 300, Small = 250, SmallSize = 5_000, SmallMilliseconds = 30;
+    private const int Whole = Large * LargeSize + Small * SmallSize, Watched = 2400, Held = 500;
 
     /// <summary>What went wrong, if anything did.</summary>
     public static List<string> Try(nint handle, Phone phone)
@@ -20,26 +22,29 @@ internal static class TransferPage
         var window = AutomationElement.FromHandle(handle);
         var item = Find(window, AutomationElement.AutomationIdProperty, "TransferItem");
         ((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
-        var arriving = Task.Run(() => phone.SendFile("大文件.bin", Pieces * PieceSize, new Slowly()));
+        var since = Stopwatch.StartNew();
+        var arriving = Task.Run(() => phone.SendFile("大文件.bin", Whole, new Slowly()));
 
         var at = Place(window, AutomationElement.ControlTypeProperty, ControlType.ProgressBar);
-        Thread.Sleep(2 * PieceMilliseconds);
+        Thread.Sleep(2 * LargeMilliseconds);
         var places = Watch(new Rectangle((int)at.X, (int)(at.Y + at.Height / 2), (int)at.Width, 1));
-        var told = Watched / PieceMilliseconds;
-        var jump = places.Zip(places.Skip(1), (a, b) => Math.Abs(b - a)).DefaultIfEmpty().Max();
-        Console.WriteLine($"  a file arrives: {told} pieces of {at.Width / Pieces:0} px, its bar was seen in {places.Distinct().Count()} places, the largest jump {jump} px");
-        if (places.Distinct().Count() < 2 * told) problems.Add("the bar of a file on its way jumps");
+        var (piece, moves) = (at.Width * LargeSize / Whole, places.Zip(places.Skip(1), (a, b) => b - a).DefaultIfEmpty().ToList());
+        Console.WriteLine($"  a file arrives: {Watched / LargeMilliseconds} pieces of {piece:0} px; its bar was seen in {places.Distinct().Count()} places,"
+            + $" went forward {moves.Max()} px at once at most and back {-moves.Min()} px");
+        // One that jumps has a single place for each piece; one that is built anew starts over from the left.
+        if (places.Distinct().Count() < 2 * Watched / LargeMilliseconds || moves.Min() < -1) problems.Add("the bar of a file on its way does not glide");
 
+        Thread.Sleep(Math.Max(0, Large * LargeMilliseconds - (int)since.ElapsedMilliseconds) + 200);
         var cancel = Place(window, AutomationElement.NameProperty, "取消");
         SetCursorPos((int)(cancel.X + cancel.Width / 2), (int)(cancel.Y + cancel.Height / 2));
         Thread.Sleep(100);
         mouse_event(2 /* MOUSEEVENTF_LEFTDOWN */, 0, 0, 0, 0);
-        Thread.Sleep(250);
+        Thread.Sleep(Held);
         mouse_event(4 /* MOUSEEVENTF_LEFTUP */, 0, 0, 0, 0);
         string end;
         try { end = $"{arriving.GetAwaiter().GetResult()}"; }
         catch (IOException) { end = "broken off"; } // what 取消 does
-        Console.WriteLine($"  取消, held for a quarter of a second: the file was {end}");
+        Console.WriteLine($"  取消, held for {Held} ms while the file goes on: the file was {end}");
         if (end != "broken off") problems.Add("取消 did nothing while a file arrived");
         return problems;
 
@@ -86,13 +91,14 @@ internal static class TransferPage
     /// <summary>A file that takes its time.</summary>
     private sealed class Slowly : MemoryStream
     {
-        private int _left = Pieces;
+        private int _read;
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            if (_left == 0) return 0;
-            if (_left-- < Pieces) Thread.Sleep(PieceMilliseconds);
-            return PieceSize;
+            if (_read == Large + Small) return 0;
+            var large = _read++ < Large;
+            Thread.Sleep(large ? LargeMilliseconds : SmallMilliseconds);
+            return large ? LargeSize : SmallSize;
         }
     }
 
