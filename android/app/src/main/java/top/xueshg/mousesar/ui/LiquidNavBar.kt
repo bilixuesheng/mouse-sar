@@ -6,17 +6,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -28,7 +26,6 @@ import top.xueshg.mousesar.R
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.ui.liquid.LiquidTabs
-import top.xueshg.mousesar.ui.liquid.LocalLiquidTabAccent
 
 /** The tab's icon: an outline, filled in while its page is the one showing. */
 @DrawableRes
@@ -81,22 +78,19 @@ fun LiquidNavBar(
             } else {
                 modifier.widthIn(max = 440.dp).fillMaxWidth(if (tabs.size > 3 || LocalDensity.current.fontScale > 1.3f) 1f else 0.8f)
             },
-        ) { index -> TabContent(index, tabs[index], tabs[index] == selected) }
+        ) { index -> TabContent(tabs[index], tabs[index] == selected) }
     }
 }
 
 @Composable
-private fun TabContent(index: Int, tab: AppTab, selected: Boolean) {
-    val (plain, accent) = MaterialTheme.colorScheme.run { onSurfaceVariant to primary }
-    val share by rememberUpdatedState(LocalLiquidTabAccent.current)
-    val color = ColorProducer { lerp(plain, accent, share(index)) }
-    val icon = tab.icon(selected)
-    // Icon goes on drawing the first picture it got as long as [color] is the same one.
-    key(icon) { Icon(painterResource(icon), tint = color, contentDescription = null, modifier = Modifier.size(24.dp)) }
-    BasicText(
+private fun TabContent(tab: AppTab, selected: Boolean) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Icon(painterResource(tab.icon(selected)), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+    Text(
         tab.label,
         color = color,
-        style = MaterialTheme.typography.labelSmall.copy(textAlign = TextAlign.Center),
+        style = MaterialTheme.typography.labelSmall,
+        textAlign = TextAlign.Center,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )

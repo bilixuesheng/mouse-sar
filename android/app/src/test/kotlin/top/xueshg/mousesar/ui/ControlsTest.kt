@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +48,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,6 +62,7 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -334,6 +339,53 @@ class ControlsTest {
         assertEquals(AppTab.Keyboard.name, started.getStringExtra(MainActivity.EXTRA_TAB))
         assertEquals(FloatingWindowService::class.java.name, shadowOf(app).nextStoppedService?.component?.className)
         service.destroy()
+    }
+
+    @Test
+    @Config(sdk = [28]) // the light in the bar is a shader from Android 13 on, and there is none for it here
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the tab the bubble is dragged off keeps the accent colour for as long as it is under it`() {
+        lateinit var screen: View
+        val tabs = AppTab.entries
+        compose.setContent {
+            screen = LocalView.current
+            CompositionLocalProvider(LocalLiquidGlass provides false) {
+                MaterialTheme(lightColorScheme(primary = Color.Blue, onSurfaceVariant = Color.Red)) {
+                    Box(Modifier.fillMaxSize().background(Color.White)) {
+                        LiquidNavBar(rememberLayerBackdrop(), tabs, tabs[0], {}, Modifier.testTag("bar"))
+                    }
+                }
+            }
+        }
+        /** How many points of the first tab's icon and label are drawn in all of [colour]. */
+        fun points(colour: Color): Int {
+            compose.waitForIdle()
+            val tab = compose.onNodeWithContentDescription(tabs[0].label).fetchSemanticsNode().boundsInRoot
+            val picture = compose.runOnUiThread { createBitmap(screen.width, screen.height).also { screen.draw(Canvas(it)) } }
+            return (tab.left.toInt()..<tab.right.toInt()).sumOf { x -> (tab.top.toInt()..<tab.bottom.toInt()).count { y -> Color(picture.getPixel(x, y)) == colour } }
+        }
+        val whole = points(Color.Blue)
+        assertTrue("$whole", whole > 50)
+        assertEquals(0, points(Color.Red))
+
+        val first = compose.onNodeWithContentDescription(tabs[0].label)
+        var at = 0f
+        fun dragTo(tab: Float) {
+            first.performTouchInput {
+                if (at == 0f) down(center)
+                // Slowly, so that it does not stretch.
+                repeat(20) { moveBy(Offset(width * (tab - at) / 20, 0f), delayMillis = 50) }
+            }
+            at = tab
+        }
+        // Half of it has left, the other half is as blue as ever, and nothing is in between.
+        dragTo(0.7f)
+        val (blue, red) = points(Color.Blue) to points(Color.Red)
+        assertTrue("$whole at first, then $blue blue and $red red", blue > whole / 5 && red > whole / 5)
+        // All of it has left.
+        dragTo(1f)
+        assertEquals(0, points(Color.Blue))
+        first.performTouchInput { up() }
     }
 
     @Test
