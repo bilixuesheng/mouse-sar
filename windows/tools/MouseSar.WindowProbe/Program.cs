@@ -60,14 +60,6 @@ try
     SetCursorPos(700, 500);
     front = GetForegroundWindow();
     Check("the covering window is in front", front == (nint)cover.Id);
-    if (args.Length > 1)
-    {
-        front = ShowOwnCover();
-        Thread.Sleep(1000);
-        TryAlone([("forms", forms.Id), ("wpf", wpf.Id), .. pages.Select(p => (p.Name, p.Window.Id))], cover.Id);
-        Console.WriteLine($"ALONE {failed} failed");
-        return failed;
-    }
     // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
     using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
 
