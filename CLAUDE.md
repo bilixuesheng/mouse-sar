@@ -10,7 +10,7 @@
 - `android/`：手机端。`:core`（纯 Kotlin/JVM：协议、手势识别器、投屏画面和光标的位置、文件分块）+ `:app`（Compose）。在 `android/` 下：`./gradlew test assembleDebug`（需要 `local.properties` 写 `sdk.dir`，或设置 `ANDROID_HOME`）。
 - `protocol/`：两端测试都读的标准样例，改协议先改这里。`golden-samples.txt` 是控制连接的消息帧，`pairing-samples.txt` 是配对证明和二维码内容，`video-samples.txt` 是投屏视频连接的包。`release-key.pem` 是发布清单签名的公钥，两端都编译进去。
 - CI：`.github/workflows/ci.yml` 每次推送都跑两端测试、编译 WinUI 电脑端和安卓 APK。
-  - `scripts/ci/try-cast-on-android.py` 在 CI 的安卓 9 和 14 模拟器里装上 APK，连假电脑端，看投屏画面真的显示出来（竖屏、键盘打开、离开再回来、横屏），以及手机画的系统光标和独立光标跟着手指走、重新打开还记得选的是触屏；也检查底栏的玻璃跟着页面滚动变、按住时气泡放大（安卓 12 以下没有模糊和折射，由 `ClearGlass.kt` 画，因为玻璃库在安卓 9 上会停在滚动前的画面）；改投屏的显示或底栏后看产物 `MouseSar-android-cast-*` 里的截图（底栏是 `bar.png` 和 `bar-held.png`）。
+  - `scripts/ci/try-cast-on-android.py` 在 CI 的安卓 9 和 14 模拟器里装上 APK，连假电脑端，看投屏画面真的显示出来（竖屏、键盘打开、离开再回来、横屏），以及手机画的系统光标和独立光标跟着手指走、重新打开还记得选的是触屏；也检查底栏的玻璃跟着页面滚动变（安卓 12 以上；底栏照搬 Ghost Downloader，不给旧安卓单独画，玻璃库在安卓 9 上会停在滚动前的画面）、按住时气泡放大；改投屏的显示或底栏后看产物 `MouseSar-android-cast-*` 里的截图（底栏是 `bar.png` 和 `bar-held.png`）。它试的是经过 R8 优化的包，和发布的一样；`scripts/ci/measure-smoothness.py` 接着在同一个模拟器上量启动、滚动、切页和打开页面要多久，和 0.8.3、最新正式版比，改了安卓界面后看产物里的 `smoothness.txt`。
 - 版本号：只写在根目录 `VERSION`，两端和 CI 都读它；每次给用户新的安装包前都要加。发布的 tag 要和它一致。
 - 发布：推 `v1.2.3` 形式的 tag 触发 `.github/workflows/release.yml`；脚本在 `scripts/release/`（测试：`python -m unittest discover -s scripts/release`）。需要的 Secrets 和本地等价命令见 `docs/release.md`。
 

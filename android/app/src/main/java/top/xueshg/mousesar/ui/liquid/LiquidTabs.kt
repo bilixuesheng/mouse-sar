@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Based on AndroidLiquidGlass 2.0.0 by Kyant0 (https://github.com/Kyant0/AndroidLiquidGlass), as adapted in
 // Ghost Downloader's Android app (Apache-2.0 files) — modified for Mouse SAR: the bar can also stand upright, and can
-// draw itself without the glass, with the same gestures and motion; and the glass adds no colours of its own.
+// draw itself without the glass, with the same gestures and motion; and what the glass refracts does not split into a
+// rainbow (no chromaticAberration) or turn blue.
 // Original: catalog/components/LiquidBottomTabs.kt, LiquidBottomTab.kt
 package top.xueshg.mousesar.ui.liquid
 
@@ -52,7 +53,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -69,7 +69,6 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -84,7 +83,6 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import top.xueshg.mousesar.shell.BarGlass
 import androidx.compose.ui.graphics.lerp as lerpColor
 
 /** How much the content of a tab is enlarged right now: the copy inside the bubble swells with it. */
@@ -94,10 +92,10 @@ private val LocalLiquidTabScale = staticCompositionLocalOf { { 1f } }
 internal val LocalLiquidTabAccent = staticCompositionLocalOf<(index: Int) -> Float> { { 0f } }
 
 /**
- * The accent colour is for the tab in the middle of the bubble: none is left from half a tab away on. What the edge of the
- * bubble refracts belongs to another tab, and keeps the colour that one has beside the bubble.
+ * What is under the bubble has the accent colour, both tabs while it is between them. Only what its edge refracts from the
+ * tab next to it keeps the colour that one has beside the bubble.
  */
-internal fun accentShare(bubbleAt: Float, index: Int): Float = (1f - 2f * abs(bubbleAt - index)).coerceIn(0f, 1f)
+internal fun accentShare(bubbleAt: Float, index: Int): Float = ((0.8f - abs(bubbleAt - index)) / 0.3f).coerceIn(0f, 1f)
 
 /** The bar's height lying down, or its width standing [vertical]; both grow with the user's text size. */
 @Composable
@@ -110,14 +108,14 @@ internal fun liquidBarThickness(vertical: Boolean): Dp = with(LocalDensity.curre
 /**
  * The tab bar: a capsule with the selected tab in a bubble, which swells while pressed and can be dragged along the
  * bar. It fills [modifier]'s length, sideways or, with [vertical], top to bottom. The page in [backdrop] shows through
- * the [glass]; without any it is plain colours, moving exactly the same. [content] draws one tab.
+ * the [glass]; without it is plain colours, moving exactly the same. [content] draws one tab.
  */
 @Composable
 internal fun LiquidTabs(
     selectedTabIndex: () -> Int,
     onTabSelected: (index: Int) -> Unit,
     backdrop: Backdrop,
-    glass: BarGlass,
+    glass: Boolean,
     tabLabels: List<String>,
     vertical: Boolean,
     modifier: Modifier = Modifier,
@@ -134,7 +132,6 @@ internal fun LiquidTabs(
 
     val l = ((if (isLightTheme) 0.58f else 0.42f) * 2f - 1f).let { sign(it) * it * it }
     val glassBrightness = if (l > 0f) lerp(0.1f, 0.5f, l) else lerp(0.1f, -0.2f, -l)
-    // Not more saturated, as in the original: what the glass refracts keeps its own colours.
     val glassContrast = if (l > 0f) lerp(1f, 0f, l) else 1f
 
     val tabsBackdrop = rememberLayerBackdrop()
@@ -254,19 +251,21 @@ internal fun LiquidTabs(
                 .clearAndSetSemantics {}
                 .graphicsLayer { moveAlong(panelOffset) }
                 .then(
-                    if (glass == BarGlass.None) {
+                    if (!glass) {
                         Modifier
                             .graphicsLayer(scaleBar)
                             .background(plainBar.copy(alpha = 0.96f), CircleShape)
                             .border(0.6.dp, plainEdge, CircleShape)
                     } else {
                         Modifier
-                            .glass(
-                                glass, backdrop,
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { CircleShape },
                                 effects = {
                                     colorControls(
                                         brightness = glassBrightness,
                                         contrast = glassContrast,
+                                        saturation = 1.5f,
                                     )
                                     blur(6.dp.toPx())
                                     lens(
@@ -300,7 +299,7 @@ internal fun LiquidTabs(
             LocalLiquidTabScale provides { lerp(1f, 1.2f, drag.pressProgress) },
             LocalLiquidTabAccent provides { index -> accentShare(drag.value, index) },
         ) {
-            if (glass == BarGlass.None) {
+            if (!glass) {
                 // The bubble covers the tabs under it; the accent coloured copy on top shows only inside it.
                 Box(
                     bubbleModifier
@@ -344,13 +343,15 @@ internal fun LiquidTabs(
                         .alpha(0f)
                         .layerBackdrop(tabsBackdrop)
                         .graphicsLayer { moveAlong(panelOffset) }
-                        .glass(
-                            glass, backdrop,
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { CircleShape },
                             effects = {
                                 val progress = drag.pressProgress
                                 colorControls(
                                     brightness = glassBrightness,
                                     contrast = glassContrast,
+                                    saturation = 1.5f,
                                 )
                                 blur(6.dp.toPx())
                                 lens(
@@ -372,8 +373,9 @@ internal fun LiquidTabs(
                 )
                 Box(
                     bubbleModifier
-                        .glass(
-                            glass, rememberCombinedBackdrop(backdrop, tabsBackdrop),
+                        .drawBackdrop(
+                            backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
+                            shape = { CircleShape },
                             effects = {
                                 val progress = drag.pressProgress
                                 // Refraction only: with chromaticAberration it splits into a rainbow around the bubble.
@@ -428,23 +430,6 @@ internal fun LiquidTabs(
             )
         }
     }
-}
-
-@Composable
-private fun Modifier.glass(
-    glass: BarGlass,
-    backdrop: Backdrop,
-    effects: BackdropEffectScope.() -> Unit,
-    highlight: () -> Highlight,
-    shadow: () -> Shadow = { Shadow.Default },
-    innerShadow: (() -> InnerShadow)? = null,
-    layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
-    onDrawSurface: DrawScope.() -> Unit,
-): Modifier = if (glass == BarGlass.Clear) {
-    // Neither the effects nor the inner shadow exist below Android 12.
-    clearGlass(backdrop, highlight, shadow, layerBlock, onDrawSurface)
-} else {
-    drawBackdrop(backdrop, { CircleShape }, effects, highlight, shadow, innerShadow, layerBlock, onDrawSurface = onDrawSurface)
 }
 
 /** Equal parts of the bar, one per tab, side by side or stacked. */

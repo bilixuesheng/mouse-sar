@@ -1,0 +1,4 @@
+# Everything of the app itself is compiled ahead with what the libraries list of theirs, not first learned to be often used:
+# that starts over with every update.
+HSPLtop/xueshg/mousesar/**->**(**)**
+Ltop/xueshg/mousesar/**;

@@ -1,6 +1,5 @@
 package top.xueshg.mousesar.ui
 
-import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,8 +27,6 @@ import com.kyant.backdrop.Backdrop
 import top.xueshg.mousesar.R
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.AppTab
-import top.xueshg.mousesar.shell.BarGlass
-import top.xueshg.mousesar.shell.barGlass
 import top.xueshg.mousesar.ui.liquid.LiquidTabs
 import top.xueshg.mousesar.ui.liquid.LocalLiquidTabAccent
 
@@ -43,8 +40,8 @@ private fun AppTab.icon(selected: Boolean): Int = when (this) {
     AppTab.Settings -> if (selected) R.drawable.ic_tab_settings_filled else R.drawable.ic_tab_settings
 }
 
-/** The glass of the bar while 液态玻璃导航栏 is on. Screenshot tests set another: their renderer has no RuntimeShader. */
-val LocalBarGlass = staticCompositionLocalOf { barGlass(Build.VERSION.SDK_INT) }
+/** Whether the bar can be glass at all. Screenshot tests say no: their renderer has no RuntimeShader. */
+val LocalLiquidGlass = staticCompositionLocalOf { true }
 
 /**
  * The liquid glass tab bar, the same one Ghost Downloader's Android app uses (Kyant's AndroidLiquidGlass): the page
@@ -76,7 +73,7 @@ fun LiquidNavBar(
                 }
             },
             backdrop = backdrop,
-            glass = if (AppSettings.get(view.context).liquidGlass) LocalBarGlass.current else BarGlass.None,
+            glass = LocalLiquidGlass.current && AppSettings.get(view.context).liquidGlass,
             tabLabels = tabs.map { it.label },
             vertical = vertical,
             modifier = if (vertical) {
