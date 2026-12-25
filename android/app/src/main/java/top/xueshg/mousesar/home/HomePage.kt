@@ -26,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +37,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
@@ -64,18 +65,21 @@ fun HomePage(padding: PaddingValues, openPairing: (PairTarget) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val paired by PairedPcs.get(context).all.collectAsState()
-    val discovered by Discovery.pcs(context).collectAsState()
+    val discovered by Discovery.pcs(context).collectAsStateWithLifecycle()
     val state by ConnectionManager.state.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<PairedPc?>(null) }
     val busy = state is ConnectionManager.State.Connecting
 
-    LaunchedEffect(discovered, paired) {
-        if (!AppSettings.get(context).autoConnect || ConnectionManager.autoConnectTried || state != ConnectionManager.State.Idle) return@LaunchedEffect
-        val pc = paired.firstOrNull { p -> discovered.any { it.fingerprint == p.fingerprint } } ?: return@LaunchedEffect
-        val host = discovered.first { it.fingerprint == pc.fingerprint }.host
-        error = null
-        scope.launch { error = ConnectionManager.connect(context, pc, host) }
+    LifecycleStartEffect(discovered, paired) {
+        val wanted = AppSettings.get(context).autoConnect && !ConnectionManager.autoConnectTried && state == ConnectionManager.State.Idle
+        val pc = if (wanted) paired.firstOrNull { p -> discovered.any { it.fingerprint == p.fingerprint } } else null
+        if (pc != null) {
+            val host = discovered.first { it.fingerprint == pc.fingerprint }.host
+            error = null
+            scope.launch { error = ConnectionManager.connect(context, pc, host) }
+        }
+        onStopOrDispose {}
     }
 
     fun run(action: suspend () -> String?) {

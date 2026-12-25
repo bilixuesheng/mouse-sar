@@ -23,6 +23,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -33,6 +34,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
@@ -43,11 +47,14 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
@@ -70,6 +77,8 @@ import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.connection.PairedPcs
 import top.xueshg.mousesar.core.protocol.ButtonDown
 import top.xueshg.mousesar.core.protocol.ButtonUp
+import top.xueshg.mousesar.core.protocol.KeyDown
+import top.xueshg.mousesar.core.protocol.KeyUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.core.protocol.TextInput
@@ -78,6 +87,7 @@ import top.xueshg.mousesar.keyboard.KeyboardScreen
 import top.xueshg.mousesar.overlay.FloatingWindowService
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.AppTab
+import top.xueshg.mousesar.shell.visibleTabs
 
 /** Touches the real screens. */
 @RunWith(RobolectricTestRunner::class)
@@ -149,6 +159,61 @@ class ControlsTest {
         compose.setContent { MouseSarTheme { KeyboardScreen({ sent += it }, Modifier.size(400.dp, 600.dp)) } }
         pressAndCheck("Esc")
         assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun `a page is built once, and out of sight it is stopped, but the cast goes when it is left`() {
+        var tab by mutableStateOf(AppTab.Touchpad)
+        val tabs = visibleTabs(connected = true)
+        val built = mutableListOf<AppTab>()
+        val lives = mutableMapOf<AppTab, Lifecycle>()
+        compose.setContent {
+            TabPages(tab, tabs, vertical = false) { page ->
+                remember { built += page }
+                lives[page] = LocalLifecycleOwner.current.lifecycle
+                Text(page.name)
+            }
+        }
+        for (next in listOf(AppTab.Touchpad, AppTab.Settings, AppTab.Touchpad, AppTab.Cast, AppTab.Touchpad, AppTab.Cast)) {
+            tab = next
+            compose.waitForIdle()
+            for (page in AppTab.entries) {
+                if (page == next) compose.onNodeWithText(page.name).assertIsDisplayed() else compose.onNodeWithText(page.name).assertIsNotDisplayed()
+                lives[page]?.let { assertEquals(page == next, it.currentState == Lifecycle.State.RESUMED) }
+            }
+        }
+        assertEquals(listOf(AppTab.Touchpad, AppTab.Settings, AppTab.Cast, AppTab.Cast), built)
+    }
+
+    @Test
+    fun `leaving a page lets go of what was held down on it`() {
+        var tab by mutableStateOf(AppTab.Touchpad)
+        val page = Modifier.size(400.dp, 600.dp)
+        compose.setContent {
+            MouseSarTheme {
+                TabPages(tab, visibleTabs(connected = true), vertical = false) {
+                    if (it == AppTab.Touchpad) TouchpadScreen({ sent += it }, page) else if (it == AppTab.Keyboard) KeyboardScreen({ sent += it }, page)
+                }
+            }
+        }
+        compose.onNodeWithText("左键").performTouchInput { down(center) }
+        tab = AppTab.Keyboard
+        compose.waitForIdle()
+        assertEquals(listOf(ButtonDown(MouseButton.Left), ButtonUp(MouseButton.Left)), sent)
+        compose.onRoot().performTouchInput { up() }
+
+        assertEquals(2, sent.size)
+        sent.clear()
+        repeat(2) { compose.onNodeWithText("Ctrl").performClick() }
+        compose.onNodeWithText("Esc").performClick()
+        assertEquals(listOf(KeyDown::class, KeyDown::class, KeyUp::class), sent.map { it::class })
+        compose.onNode(hasSetTextAction()).performClick().assertIsFocused()
+        tab = AppTab.Settings
+        compose.waitForIdle()
+        assertEquals(KeyUp((sent.first() as KeyDown).key), sent.last())
+        assertEquals(4, sent.size)
+        tab = AppTab.Keyboard
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
     }
 
     @Test

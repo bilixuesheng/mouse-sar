@@ -13,8 +13,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import top.xueshg.mousesar.shell.AppTab
 
 /**
  * The pages that open on top of the tabs, over the whole window. [container]: the page grows out of the button that
@@ -45,8 +42,8 @@ private val SubPage?.depth get() = if (this == null) 0f else 1f + ordinal
 // Material 3's emphasized easings and durations, as Ghost Downloader's Android app moves between its pages.
 val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-private const val ENTER = 400
-private const val EXIT = 200
+internal const val ENTER = 400
+internal const val EXIT = 200
 private const val SOLID = 50
 
 /**
@@ -82,14 +79,6 @@ fun Pages(page: SubPage?, modifier: Modifier = Modifier, under: SubPage? = null,
             }
         }
     }
-}
-
-/** Between tabs: the old page fades out, the new one fades in while it settles from the side its tab lies on. */
-fun AnimatedContentTransitionScope<AppTab>.tabTransition(vertical: Boolean): ContentTransform {
-    val side = if (targetState.ordinal > initialState.ordinal) 1 else -1
-    val settle = tween<androidx.compose.ui.unit.IntOffset>(ENTER, easing = EmphasizedDecelerate)
-    val slide = if (vertical) slideInVertically(settle) { side * it / 12 } else slideInHorizontally(settle) { side * it / 8 }
-    return fadeIn(tween(ENTER - 100, delayMillis = 60)) + slide togetherWith fadeOut(tween(EXIT / 2))
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)

@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,11 +47,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import top.xueshg.mousesar.core.keyboard.KeyboardTranslator
 import top.xueshg.mousesar.core.keyboard.ModifierState
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.TextInput
 import top.xueshg.mousesar.ui.Buzz
+import top.xueshg.mousesar.ui.LocalPageShown
 import top.xueshg.mousesar.ui.MouseSarIcons
 import top.xueshg.mousesar.ui.buzz
 import top.xueshg.mousesar.ui.shrinkWhile
@@ -91,7 +92,8 @@ fun KeyboardScreen(
         modifierStates = KeyboardTranslator.MODIFIERS.associateWith(translator::modifierState)
     }
 
-    DisposableEffect(translator) { onDispose { emit(translator.reset()) } }
+    // Keys still down or locked must not stay so on the 电脑端 once this is out of sight.
+    LifecycleStartEffect(translator) { onStopOrDispose { emit(translator.reset()) } }
 
     val keys = KeyActions(
         press = { emit(translator.press(it)) },
@@ -197,7 +199,7 @@ private fun RowScope.KeyButton(cap: KeyCap, keys: KeyActions) {
         modifier = Modifier
             .weight(cap.width)
             .fillMaxHeight()
-            .pointerInput(cap.key) {
+            .pointerInput(cap.key, LocalPageShown.current) {
                 // Press on finger down and release on finger up, so modifiers can be held while another finger taps a key.
                 awaitEachGesture {
                     awaitFirstDown().consume()
