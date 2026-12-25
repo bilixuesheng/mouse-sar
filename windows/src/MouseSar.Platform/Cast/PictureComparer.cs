@@ -11,7 +11,7 @@ namespace MouseSar.Platform.Cast;
 /// when all that moved is a 独立光标 the picture leaves out: converting, encoding and sending that would keep the graphics
 /// card, the Wi-Fi and the 手机端 busy just while the cursor should glide.
 /// </summary>
-internal sealed class PictureComparer : IDisposable
+public sealed class PictureComparer : IDisposable
 {
     private const string Shader = """
         Texture2D<float4> before : register(t0);
