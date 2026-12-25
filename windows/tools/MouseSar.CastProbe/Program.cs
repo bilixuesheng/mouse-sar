@@ -21,9 +21,11 @@ var output = Path.GetFullPath(args.Length > 0 ? args[0] : "probe.h264");
 var seconds = args.Length > 1 ? int.Parse(args[1]) : 4;
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 
+if (args is ["cursor", var wide, var high]) Console.WriteLine($"Display to {wide}x{high}: {CursorPaceProbe.Resize(int.Parse(wide), int.Parse(high))}");
 var source = new ScreenCastSource(() => []);
 var display = source.GetDisplays().First(d => d.Info.Primary).Info;
 Console.WriteLine($"Display {display.Name} {display.Width}x{display.Height}");
+if (args is ["cursor", ..]) return CursorPaceProbe.Run(source, display) ? 0 : 1;
 var ok = Probe(compatible: false, output)
     & Probe(compatible: true, Path.ChangeExtension(output, null) + "-compatible.h264");
 
