@@ -122,8 +122,9 @@ try
     foreach (var (name, page) in pages)
     {
         using var cast = Casting(page.Id);
+        var before = PageValue(page.Id, "clicks");
         ClickPage(page.Id, 0.25);
-        Check($"{name}: a click presses a button", Until(() => Title(page.Id).Contains("clicks=3")), Title(page.Id));
+        Check($"{name}: a click presses a button", Until(() => PageValue(page.Id, "clicks") == before + 1), Title(page.Id));
         ScrollPage(name, page.Id);
     }
     Cast(forms.Id, "-desktop");
