@@ -33,6 +33,27 @@ internal static class LeftOutProbe
             Console.WriteLine($"SPOT sent after {string.Join(", ", Spot(source, display, compatible).Select(ms => $"{ms:0}"))} ms");
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetWindow(nint w, uint c);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(nint w);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(nint w, out Rectangle r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint w, out uint p);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint w, int i);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetClassNameW(nint w, System.Text.StringBuilder s, int n);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowTextW(nint w, System.Text.StringBuilder s, int n);
+    private static string Over(nint form)
+    {
+        var all = new List<string>();
+        for (var w = GetWindow(form, 3); w != 0; w = GetWindow(w, 3))
+        {
+            GetWindowRect(w, out var e);
+            if (!IsWindowVisible(w) || e.X > 136 || e.Y > 136 || e.Width < 40 || e.Height < 40) continue;
+            var (c, n) = (new System.Text.StringBuilder(99), new System.Text.StringBuilder(99));
+            GetClassNameW(w, c, 99); GetWindowTextW(w, n, 99); GetWindowThreadProcessId(w, out var id);
+            all.Add($"{(id == Environment.ProcessId ? "OURS" : Process.GetProcessById((int)id).ProcessName)}/{c}/{n}/{e.X},{e.Y}-{e.Width},{e.Height}/{GetWindowLongPtrW(w, -20):X}");
+        }
+        return $"form {GetWindowLongPtrW(form, -20):X} under [{string.Join(" | ", all)}]";
+    }
+
     private static string OnScreen(Bitmap noise)
     {
         using var screen = new Bitmap(96, 96);
@@ -102,10 +123,11 @@ internal static class LeftOutProbe
             {
                 for (var y = 0; y < noise.Height; y++)
                     for (var x = 0; x < noise.Width; x++) noise.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+                if (changed.Count % 2 == 0) form.BringToFront();
                 form.Refresh();
                 lock (changed) changed.Add(clock.Elapsed);
                 Thread.Sleep(200);
-                seenOnScreen.Add(OnScreen(noise));
+                seenOnScreen.Add($"\nSPOT {(changed.Count % 2 == 1 ? "brought up" : "left alone")}: {OnScreen(noise)}, {Over(form.Handle)}");
             };
             timer.Start();
             Application.Run(form);
