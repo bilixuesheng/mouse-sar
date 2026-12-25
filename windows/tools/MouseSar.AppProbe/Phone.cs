@@ -68,12 +68,14 @@ internal sealed class Phone : IDisposable
     }
 
     /// <summary>What the PC said last: <see cref="FileDone"/>, or why it did not take the file.</summary>
-    public Message? SendFile(string name, byte[] contents)
+    public Message? SendFile(string name, byte[] contents) => SendFile(name, contents.Length, new MemoryStream(contents));
+
+    public Message? SendFile(string name, long size, Stream contents)
     {
         using var file = Connect();
-        file.Write(ProtocolCodec.Encode(new SendFile(contents.Length, name)));
+        file.Write(ProtocolCodec.Encode(new SendFile(size, name)));
         if (ProtocolCodec.ReadFrame(file) is var first and not FileAccepted) return first;
-        FileChunks.Send(new MemoryStream(contents), file, _ => { });
+        FileChunks.Send(contents, file, _ => { });
         return ProtocolCodec.ReadFrame(file);
     }
 

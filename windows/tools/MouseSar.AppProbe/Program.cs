@@ -30,6 +30,7 @@ try
 {
     Console.WriteLine($"{"",-34}{"private MB",11}{"in RAM MB",11}{"CPU",8}{"Mcycles/s",11}{"threads",9}{"handles",9}");
     Whole();
+    Arriving();
     Quiet("start at sign-in", []);
     foreach (var setting in args.Skip(1)) Quiet(setting, setting.Split(','));
 }
@@ -102,6 +103,15 @@ void Whole()
         else problems.Add($"a file for the chosen 接收文件夹 ended with {answer}");
     }
     if (app.Quit() is { } trouble) problems.Add($"退出 with the window open: {trouble}");
+}
+
+// 互传 in the window while a slow file arrives.
+void Arriving()
+{
+    TransferPage.AnimationsOn(); // servers come with them off
+    using var app = new App(exe, "", []);
+    app.WaitForWindow();
+    using (var phone = new Phone(identity)) problems.AddRange(TransferPage.Try(app.Window(), phone));
 }
 
 // Just started in the tray, as at sign-in.
@@ -200,7 +210,7 @@ internal sealed class App : IDisposable
     }
 
     /// <summary>Its main window, if that is on the screen.</summary>
-    private nint Window()
+    public nint Window()
     {
         nint found = 0;
         EnumWindows((window, _) =>
