@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using MouseSar.Core.Cast;
 using MouseSar.Core.Protocol;
@@ -68,6 +69,7 @@ internal static class LeftOutProbe
         using var shown = new ManualResetEventSlim();
         var clock = Stopwatch.StartNew();
         var changed = new List<TimeSpan>();
+        var covered = 0;
         Form? form = null;
         var ui = new Thread(() =>
         {
@@ -84,8 +86,11 @@ internal static class LeftOutProbe
             {
                 for (var y = 0; y < noise.Height; y++)
                     for (var x = 0; x < noise.Width; x++) noise.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+                // Asking for TopMost is not enough: Windows does not always do it for a program that is not in front.
+                SetWindowPos(form.Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x13 /* no size, no move, no activation */);
                 form.Refresh();
                 lock (changed) changed.Add(clock.Elapsed);
+                if (WindowFromPoint(new Point(88, 88)) != form.Handle) covered++;
             };
             timer.Start();
             Application.Run(form);
@@ -102,8 +107,12 @@ internal static class LeftOutProbe
         }
         form!.BeginInvoke(form.Close);
         ui.Join(TimeSpan.FromSeconds(5));
+        if (covered > 0) Console.WriteLine($"  another window was on top of the spot {covered} times: that says nothing about the cast");
         var pictures = network.Pictures().Where(p => p.Frame.Data.Length > 1500).ToList();
         // The first change is still in the noise of starting up.
         return [.. changed.Skip(1).Take(Changes).Select(at => pictures.FirstOrDefault(p => p.At > at).At - at).Where(after => after > TimeSpan.Zero).Select(after => after.TotalMilliseconds)];
     }
+
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point at);
 }
