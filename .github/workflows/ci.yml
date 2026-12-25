@@ -140,9 +140,14 @@ jobs:
         with:
           path: /home/runner/.android/debug.keystore
           key: debug-keystore-1
-      - name: Test and build debug APK
+      - name: Test and build the APKs
         working-directory: android
-        run: ./gradlew test assembleDebug
+        run: ./gradlew test assembleDebug assembleRelease
+      # The one that is published went through R8, which may take away what turns out to be needed: that one is tried below.
+      - name: Sign the optimized APK to try it
+        run: |
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android \
+            --out app-optimized.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
       - if: github.ref == 'refs/heads/main' && steps.debug-key.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -152,6 +157,11 @@ jobs:
         with:
           name: MouseSar-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MouseSar-android-optimized
+          path: app-optimized.apk
           if-no-files-found: error
 
   # The app that was just built, on the oldest Android it runs on and a newer one: does 投屏 really show a picture?
@@ -170,7 +180,7 @@ jobs:
           dotnet-version: 10.0.x
       - uses: actions/download-artifact@v5
         with:
-          name: MouseSar-android-debug
+          name: MouseSar-android-optimized
           path: apk
       - name: Start the emulator
         run: |
@@ -191,7 +201,15 @@ jobs:
       - name: Cast to the app and look at the screen
         run: |
           dotnet build windows/tools/MouseSar.DevPc -c Release -o devpc
-          python3 -u scripts/ci/try-cast-on-android.py apk/app-debug.apk devpc/MouseSar.DevPc.dll shots
+          python3 -u scripts/ci/try-cast-on-android.py apk/app-optimized.apk devpc/MouseSar.DevPc.dll shots
+      # Beside the first and the latest release, on the same machine: does it start, scroll and switch as fast as they do?
+      - name: Measure how smooth it is
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.8.3 -p '*-android.apk' -D apk
+          gh release download -p '*-android.apk' -D apk
+          python3 -u scripts/ci/measure-smoothness.py shots/smoothness.txt apk/MouseSar-*.apk apk/app-optimized.apk
       - uses: actions/upload-artifact@v5
         if: always()
         with:

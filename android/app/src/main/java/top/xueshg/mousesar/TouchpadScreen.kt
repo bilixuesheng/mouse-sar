@@ -51,6 +51,7 @@ import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.ui.Buzz
+import top.xueshg.mousesar.ui.LocalPageShown
 import top.xueshg.mousesar.ui.buzz
 import top.xueshg.mousesar.ui.shrinkWhile
 
@@ -154,7 +155,7 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
     Box(
         modifier
             .touchesAtOnce(view)
-            .pointerInput(recognizer) {
+            .pointerInput(recognizer, LocalPageShown.current) {
                 try {
                     awaitPointerEventScope {
                         while (true) {
@@ -214,7 +215,7 @@ private fun MouseKey(
     Box(
         modifier
             .fillMaxHeight()
-            .pointerInput(button) {
+            .pointerInput(button, LocalPageShown.current) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
                     pressed = true

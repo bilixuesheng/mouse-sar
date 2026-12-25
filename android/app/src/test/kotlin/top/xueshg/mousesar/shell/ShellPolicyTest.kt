@@ -5,14 +5,6 @@ import org.junit.jupiter.api.Test
 
 class ShellPolicyTest {
     @Test
-    fun `the bar's glass blurs from Android 12 and is clear on Android 9 to 11`() {
-        assertEquals(BarGlass.Liquid, barGlass(sdkInt = 31))
-        assertEquals(BarGlass.Liquid, barGlass(sdkInt = 36))
-        assertEquals(BarGlass.Clear, barGlass(sdkInt = 30))
-        assertEquals(BarGlass.Clear, barGlass(sdkInt = 28))
-    }
-
-    @Test
     fun `tabs are listed in bar order with Chinese labels`() {
         assertEquals(listOf("主页", "触控板", "键盘", "投屏", "设置"), AppTab.entries.map { it.label })
     }

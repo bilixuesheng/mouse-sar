@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -37,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,7 +162,7 @@ fun AppRoot(
         Pages(subPage, Modifier.fillMaxSize().then(behindBar).background(MaterialTheme.colorScheme.surface), under) { page ->
             when (page) {
                 null -> Tabs(
-                    tab, sideways, full, onFull = { full = it },
+                    tab, tabs, sideways, full, onFull = { full = it },
                     open = { subPage = it },
                     openPairing = { pairTarget = it; subPage = SubPage.Pair },
                     openFloating = openFloating,
@@ -209,6 +207,7 @@ fun AppRoot(
 @Composable
 private fun Tabs(
     tab: AppTab,
+    tabs: List<AppTab>,
     sideways: Boolean,
     full: Boolean,
     onFull: (Boolean) -> Unit,
@@ -217,18 +216,15 @@ private fun Tabs(
     openFloating: () -> Unit,
 ) {
     val padding = pagePadding(sideways)
-    val pages = rememberSaveableStateHolder()
-    AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = { tabTransition(sideways) }, label = "tab") { shown ->
-        pages.SaveableStateProvider(shown.name) {
-            when (shown) {
-                AppTab.Home -> HomePage(padding, openPairing)
-                AppTab.Touchpad -> ControlPage(padding, sideways, open) { TouchpadScreen(ConnectionManager::send, it) }
-                AppTab.Keyboard -> ControlPage(padding, sideways, open) { KeyboardScreen(ConnectionManager::send, it, fullKeyboard = sideways) }
-                AppTab.Cast -> MouseSarTheme(dark = true) {
-                    CastScreen(if (full) pagePadding(sideways, bar = false) else padding, sideways, full, onFull)
-                }
-                AppTab.Settings -> SettingsPage(padding, open, openFloating)
+    TabPages(tab, tabs, sideways) { shown ->
+        when (shown) {
+            AppTab.Home -> HomePage(padding, openPairing)
+            AppTab.Touchpad -> ControlPage(padding, sideways, open) { TouchpadScreen(ConnectionManager::send, it) }
+            AppTab.Keyboard -> ControlPage(padding, sideways, open) { KeyboardScreen(ConnectionManager::send, it, fullKeyboard = sideways) }
+            AppTab.Cast -> MouseSarTheme(dark = true) {
+                CastScreen(if (full) pagePadding(sideways, bar = false) else padding, sideways, full, onFull)
             }
+            AppTab.Settings -> SettingsPage(padding, open, openFloating)
         }
     }
 }

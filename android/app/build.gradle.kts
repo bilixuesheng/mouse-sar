@@ -38,6 +38,10 @@ android {
 
     buildTypes {
         release {
+            // Compose is written for R8 to take apart: without it every frame runs several times the code.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
     }

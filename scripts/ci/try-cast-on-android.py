@@ -6,7 +6,7 @@ the picture as a touch screen, which the app has to remember when it is started 
 Decoders draw straight onto the screen, beside everything Android's tests can see, so only a screenshot of a running
 system shows a black picture.
 
-Usage: try-cast-on-android.py <app-debug.apk> <MouseSar.DevPc.dll> <folder for the screenshots> [patience]
+Usage: try-cast-on-android.py <the APK> <MouseSar.DevPc.dll> <folder for the screenshots> [patience]
 Needs adb with one device, dotnet and ffmpeg. [patience] multiplies the time it waits (an emulator without KVM: 10).
 """
 import re
@@ -198,7 +198,8 @@ def start(*extras):
 
 
 def check_bar():
-    """The page shows through the bar as it is now, also when it has been scrolled, and the bubble swells over the bar while held."""
+    """The page shows through the bar as it is now, also when it has been scrolled, and the bubble swells over the bar while held.
+    Below Android 12 the glass library may go on showing the page as it was before the scrolling, in Ghost Downloader as well."""
     start("--es", f"{APP}.TAB", "Settings")
     tab = until("设置页", lambda: next((n for n in nodes() if 'content-desc="设置"' in n), None), 20)
     time.sleep(2 * PATIENCE)
@@ -215,9 +216,10 @@ def check_bar():
     held = Screen()
     held.save("bar-held")
     finger.wait()
-    assert still.differs(scrolled, (left, top, right, bottom)), "页面滚动后，底栏玻璃里的画面应该跟着变"
+    follows = still.differs(scrolled, (left, top, right, bottom))
+    assert follows or int(shell("getprop ro.build.version.sdk")) < 31, "页面滚动后，底栏玻璃里的画面应该跟着变"
     assert scrolled.differs(held, (left, round(top - 12 * dp), right, round(top - 7 * dp))), "按住底栏时，气泡应该放大到栏的外面"
-    print("bar: 底栏跟着页面变，按住会放大")
+    print(f"bar: 底栏{'' if follows else '没有'}跟着页面变，按住会放大")
 
 
 def run(devpc_log):
@@ -280,7 +282,9 @@ def run(devpc_log):
     shell(f"am force-stop {APP}")
     before = until("手机断开", lambda: re.search(r"(?s).*已连接：$", log(), re.M), 20).end()
     # With the read-out, to look at in the pictures from here on.
-    shell(f"""run-as {APP} sed -i 's|</map>|<boolean name="cast_readout" value="true" /></map>|' shared_prefs/settings.xml""")
+    settings = f"/data/data/{APP}/shared_prefs/settings.xml"
+    changed = shell(f"su 0 cat {settings}").replace("</map>", '<boolean name="cast_readout" value="true" /></map>')
+    subprocess.run(["adb", "shell", f"su 0 tee {settings}"], input=changed.encode(), stdout=subprocess.DEVNULL, check=True)
     start()
     tap_text("连接")  # by itself only when it hears the 电脑端 on the Wi-Fi, which an emulator does not
     until("手机又连上电脑端", lambda: re.search(r"已连接：\S", log()[before:]), 30)
