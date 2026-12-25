@@ -24,7 +24,8 @@ def shell(command):
 def places():
     """Where the tabs and the row 外观 are."""
     for _ in range(20):
-        shell("uiautomator dump /sdcard/ui.xml")
+        # It fails now and then, and would leave the last one: the page the app before this one ended on.
+        shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
         page = shell("cat /sdcard/ui.xml")
         found = {}
         for node in re.findall(r"<node [^>]*>", page):
