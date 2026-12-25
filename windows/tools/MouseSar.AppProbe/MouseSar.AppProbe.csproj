@@ -10,6 +10,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- To see and press what is in the window. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <ProjectReference Include="..\..\src\MouseSar.Core\MouseSar.Core.csproj" />
   </ItemGroup>
 

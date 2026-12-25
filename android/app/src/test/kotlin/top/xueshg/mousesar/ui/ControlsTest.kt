@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -88,6 +90,7 @@ import top.xueshg.mousesar.overlay.FloatingWindowService
 import top.xueshg.mousesar.settings.AppSettings
 import top.xueshg.mousesar.shell.AppTab
 import top.xueshg.mousesar.shell.visibleTabs
+import top.xueshg.mousesar.update.UpdateRow
 
 /** Touches the real screens. */
 @RunWith(RobolectricTestRunner::class)
@@ -214,6 +217,33 @@ class ControlsTest {
         assertEquals(4, sent.size)
         tab = AppTab.Keyboard
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
+    }
+
+    @Test
+    fun `the bar of a download glides to where it has got, and gets there`() {
+        var part by mutableStateOf<Float?>(null)
+        var downloading by mutableStateOf(true)
+        compose.setContent { MouseSarTheme { UpdateRow("正在下载", downloading, part) {} } }
+        val bar = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+        /** In hundredths, picture by picture, while there is a bar. */
+        fun seen() = generateSequence {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodes(bar).fetchSemanticsNodes().firstOrNull()?.let { (it.config[SemanticsProperties.ProgressBarRangeInfo].current * 100).roundToInt() }
+        }.take(60).toList()
+        part = 0.2f
+        compose.waitForIdle()
+
+        compose.mainClock.autoAdvance = false
+        part = 0.5f
+        val moving = seen()
+        assertEquals(moving.sorted(), moving)
+        assertEquals(listOf(20, 50), listOf(moving.first(), moving.last()))
+        assertTrue("$moving", moving.distinct().size > 10)
+
+        part = 1f
+        downloading = false
+        val leaving = seen()
+        assertTrue("$leaving", leaving.size < 60 && leaving.last() >= 97)
     }
 
     @Test

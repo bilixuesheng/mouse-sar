@@ -250,7 +250,7 @@ public sealed partial class MainWindow : Window
         foreach (var device in devices)
         {
             PairedList.Children.Add(DeviceRow(
-                device.Name, $"配对于 {device.PairedAt.ToLocalTime():yyyy-MM-dd HH:mm}", "移除", () => ConfirmRemove(device)));
+                device.Name, Caption($"配对于 {device.PairedAt.ToLocalTime():yyyy-MM-dd HH:mm}"), "移除", () => ConfirmRemove(device)));
         }
     }
 
@@ -268,14 +268,14 @@ public sealed partial class MainWindow : Window
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) _background.Session.RemovePairedDevice(device.Fingerprint);
     }
 
-    private static Grid DeviceRow(string name, string? detail, string? action, Action? onClick)
+    private static Grid DeviceRow(string name, TextBlock? detail, string? action, Action? onClick)
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock
         {
             Text = name, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], TextTrimming = TextTrimming.CharacterEllipsis,
         });
-        if (detail is not null) text.Children.Add(Caption(detail));
+        if (detail is not null) text.Children.Add(detail);
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
