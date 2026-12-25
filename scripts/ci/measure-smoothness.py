@@ -56,7 +56,15 @@ def frames(act, times):
                 f = dict(zip(names, map(int, row.strip(",").split(","))))
                 if f["Flags"] == 0:
                     seen[f["IntendedVsync"]] = ((f["SyncQueued"] - f["HandleInputStart"]) / 1e6, (f["FrameCompleted"] - f["HandleInputStart"]) / 1e6)
-    return list(seen.values())
+    return list(seen.values()) or nothing_moved(act)
+
+
+def nothing_moved(act):
+    """Leaves behind what there was to see instead."""
+    out = Path(sys.argv[1])
+    for name, command in ("nothing-moved.png", "screencap -p"), ("nothing-moved.txt", f"dumpsys window windows; dumpsys power; dumpsys gfxinfo {APP}; logcat -d"):
+        (out.parent / name).write_bytes(subprocess.run(["adb", "exec-out", command], capture_output=True, timeout=120).stdout)
+    raise SystemExit(f"Not one picture while this ran: {act}")
 
 
 def describe(name, pictures):
