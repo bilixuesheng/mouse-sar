@@ -38,7 +38,7 @@ internal static class StaysBehind
             if (front != 0 && ProcessId(front) != ProcessId(window))
             {
                 ShowLife();
-                _order = new Order(front, window, GetWindow(window, GwHwndPrev), LastInput(), Environment.TickCount64);
+                _order = new Order(front, window, Above(window), LastInput(), Environment.TickCount64);
                 _ = Watch(_order);
             }
         }
@@ -72,9 +72,22 @@ internal static class StaysBehind
         if (_order is not { } order || GetForegroundWindow() is var now && (now == order.Front || ProcessId(now) != ProcessId(order.Window))) return;
         if (LastInput() != order.LastInput || !IsWindow(order.Front)) return; // someone at the PC wants it there
         WindowPort.ToFront(order.Front);
-        // Not above others that it was behind, either. (After one that is always on top it would become so, too.)
-        if (IsWindow(order.Above) && ((long)GetWindowLongPtr(order.Above, GwlExStyle) & WsExTopmost) == 0)
-            SetWindowPos(order.Window, order.Above, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
+        // Not above others that it was behind, either.
+        if (IsWindow(order.Above)) SetWindowPos(order.Window, order.Above, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
+    }
+
+    /// <summary>
+    /// The next window above this one, or 0. Not one of its own program: they come to the front along with it. Nor one that
+    /// is always on top: put behind that, it would be so, too.
+    /// </summary>
+    private static nint Above(nint window)
+    {
+        for (var above = GetWindow(window, GwHwndPrev); above != 0; above = GetWindow(above, GwHwndPrev))
+        {
+            if (!IsWindowVisible(above) || ProcessId(above) == ProcessId(window)) continue;
+            return ((long)GetWindowLongPtr(above, GwlExStyle) & WsExTopmost) == 0 ? above : 0;
+        }
+        return 0;
     }
 
     private static void ShowLife()

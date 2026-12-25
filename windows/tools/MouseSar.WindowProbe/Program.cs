@@ -60,6 +60,14 @@ try
     SetCursorPos(700, 500);
     front = GetForegroundWindow();
     Check("the covering window is in front", front == (nint)cover.Id);
+    if (args.Length > 1)
+    {
+        front = ShowOwnCover();
+        Thread.Sleep(1000);
+        TryAlone([("forms", forms.Id), ("wpf", wpf.Id), .. pages.Select(p => (p.Name, p.Window.Id))], cover.Id);
+        Console.WriteLine($"ALONE {failed} failed");
+        return failed;
+    }
     // Windows lets programs come to the front by themselves once nobody has used the PC for some minutes: someone does.
     using var typist = new System.Threading.Timer(_ => PressRealKey(0xE8), null, 0, 200);
 
@@ -187,12 +195,19 @@ void TryAlone(List<(string Name, uint Id)> windows, uint cover)
             SetWindowPos((nint)id, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, 0x13 /* no size, no move, no activation */);
             front = 0;
             port.BringToFront(cover);
-            Thread.Sleep((int)refusesFor + 500);
-            front = GetForegroundWindow();
-            var (above, inFront, clock) = (Above(id), 0, Stopwatch.StartNew());
+            Thread.Sleep(300);
+            front = (nint)cover;
+            var above = Above(id);
             var clicks = name is "forms" or "wpf" ? 0 : PageValue(id, "clicks");
-            if (name is "forms" or "wpf") Click(id, name, "textBox");
-            else ClickPage(id, 0.25);
+            // Browsers only try at the second click: the first already has them believe that they are active.
+            for (var i = 0; i < 2; i++)
+            {
+                if (i == 0) PressRealKey(0xE8);
+                else Thread.Sleep((int)refusesFor + 500);
+                if (name is "forms" or "wpf") Click(id, name, "textBox");
+                else ClickPage(id, 0.25);
+            }
+            var (inFront, clock) = (0, Stopwatch.StartNew());
             while (clock.ElapsedMilliseconds < 1200)
             {
                 if (GetForegroundWindow() != front) inFront++;
@@ -200,7 +215,7 @@ void TryAlone(List<(string Name, uint Id)> windows, uint cover)
             }
             Check($"{name}: stays behind: seen in front {inFront} times, {above} windows above it before and {Above(id)} after",
                 (refusesFor == 0 || inFront == 0) && Above(id) >= above);
-            if (name is not ("forms" or "wpf")) Check($"{name}: and the click presses the button", Until(() => PageValue(id, "clicks") == clicks + 1), Title(id));
+            if (name is not ("forms" or "wpf")) Check($"{name}: and the click presses the button", Until(() => PageValue(id, "clicks") == clicks + 2), Title(id));
         }
     }
     front = 0;
