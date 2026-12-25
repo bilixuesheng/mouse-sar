@@ -65,6 +65,7 @@ public class ProtocolGoldenSampleTests
         {
             "Handshake" => new Handshake(int.Parse(fields["version"])),
             "RelativeMove" => new RelativeMove(int.Parse(fields["dx"]), int.Parse(fields["dy"])),
+            "MovedAt" => new MovedAt(uint.Parse(fields["millis"])),
             "ButtonDown" => new ButtonDown(Enum.Parse<MouseButton>(fields["button"])),
             "ButtonUp" => new ButtonUp(Enum.Parse<MouseButton>(fields["button"])),
             "TextInput" => new TextInput(fields["text"]),

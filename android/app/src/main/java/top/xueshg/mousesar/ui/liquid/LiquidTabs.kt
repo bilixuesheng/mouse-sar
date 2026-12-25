@@ -49,7 +49,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
@@ -88,15 +90,6 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 /** How much the content of a tab is enlarged right now: the copy inside the bubble swells with it. */
 private val LocalLiquidTabScale = staticCompositionLocalOf { { 1f } }
 
-/** How much of the accent colour a tab has right now, 0 to 1. */
-internal val LocalLiquidTabAccent = staticCompositionLocalOf<(index: Int) -> Float> { { 0f } }
-
-/**
- * What is under the bubble has the accent colour, both tabs while it is between them. Only what its edge refracts from the
- * tab next to it keeps the colour that one has beside the bubble.
- */
-internal fun accentShare(bubbleAt: Float, index: Int): Float = ((0.8f - abs(bubbleAt - index)) / 0.3f).coerceIn(0f, 1f)
-
 /** The bar's height lying down, or its width standing [vertical]; both grow with the user's text size. */
 @Composable
 internal fun liquidBarThickness(vertical: Boolean): Dp = with(LocalDensity.current) {
@@ -108,7 +101,7 @@ internal fun liquidBarThickness(vertical: Boolean): Dp = with(LocalDensity.curre
 /**
  * The tab bar: a capsule with the selected tab in a bubble, which swells while pressed and can be dragged along the
  * bar. It fills [modifier]'s length, sideways or, with [vertical], top to bottom. The page in [backdrop] shows through
- * the [glass]; without it is plain colours, moving exactly the same. [content] draws one tab.
+ * the [glass]; without it is plain colours, moving exactly the same. [content] draws one tab, as it looks beside the bubble.
  */
 @Composable
 internal fun LiquidTabs(
@@ -210,13 +203,13 @@ internal fun LiquidTabs(
                 }
         }
 
-        /** The middle of the bubble within an area of this [size] that spans the bar's length. */
-        fun bubbleCentre(size: Size): Offset {
+        /** The middle of the bubble within an area of this [size] that spans the bar's length and lies [shift] off its place. */
+        fun bubbleCentre(size: Size, shift: Float): Offset {
             val inset = with(density) { 4f.dp.toPx() } + (drag.value + 0.5f) * tabLength
             return when {
-                vertical -> Offset(size.width / 2f, inset + panelOffset)
-                forward -> Offset(inset + panelOffset, size.height / 2f)
-                else -> Offset(size.width - inset + panelOffset, size.height / 2f)
+                vertical -> Offset(size.width / 2f, inset + shift)
+                forward -> Offset(inset + shift, size.height / 2f)
+                else -> Offset(size.width - inset + shift, size.height / 2f)
             }
         }
 
@@ -242,7 +235,7 @@ internal fun LiquidTabs(
         fun Modifier.barEnds(padding: Dp) = if (vertical) padding(vertical = padding) else padding(horizontal = padding)
 
         val highlight = remember(drag) {
-            LiquidHighlight(animationScope = animationScope, position = { size, _ -> bubbleCentre(size) })
+            LiquidHighlight(animationScope = animationScope, position = { size, _ -> bubbleCentre(size, panelOffset) })
         }
 
         TabContents(
@@ -295,12 +288,30 @@ internal fun LiquidTabs(
             Modifier.height(thickness - 8.dp).fillMaxWidth(1f / tabsCount)
         }
 
-        CompositionLocalProvider(
-            LocalLiquidTabScale provides { lerp(1f, 1.2f, drag.pressProgress) },
-            LocalLiquidTabAccent provides { index -> accentShare(drag.value, index) },
-        ) {
+        val bubble = remember { Path() }
+        /**
+         * The tabs in the accent colour under the bubble, to its very edge. Beside it they keep their own, which is what the
+         * edge of the glass refracts, or are left out without [beside]. For an area as high as the bubble at rest.
+         */
+        fun Modifier.accentUnderBubble(beside: Boolean) = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+            val (along, across) = bubbleScale()
+            val (scaleX, scaleY) = if (vertical) across to along else along to across
+            val (width, height) = if (vertical) size.width to tabLength else tabLength to size.height
+            val half = Offset(width * scaleX, height * scaleY) / 2f
+            val corner = minOf(width, height) / 2f
+            val centre = bubbleCentre(size, shift = 0f)
+            bubble.rewind()
+            bubble.addRoundRect(RoundRect(Rect(centre - half, centre + half), CornerRadius(corner * scaleX, corner * scaleY)))
+            if (beside) drawContent()
+            clipPath(bubble) {
+                if (!beside) this@drawWithContent.drawContent()
+                drawRect(colors.primary, blendMode = BlendMode.SrcAtop)
+            }
+        }
+
+        CompositionLocalProvider(LocalLiquidTabScale provides { lerp(1f, 1.2f, drag.pressProgress) }) {
             if (!glass) {
-                // The bubble covers the tabs under it; the accent coloured copy on top shows only inside it.
+                // The bubble covers the tabs under it; the copy on top shows only inside it.
                 Box(
                     bubbleModifier
                         .graphicsLayer {
@@ -314,28 +325,18 @@ internal fun LiquidTabs(
                         }
                         .then(bubbleSize),
                 )
-                val bubble = remember { Path() }
                 TabContents(
                     tabsCount, vertical,
                     Modifier
                         .clearAndSetSemantics {}
-                        .drawWithContent {
-                            val (along, across) = bubbleScale()
-                            val halfAlong = tabLength / 2f * along
-                            val halfAcross = (if (vertical) size.width else size.height) / 2f * across
-                            val half = if (vertical) Offset(halfAcross, halfAlong) else Offset(halfAlong, halfAcross)
-                            val centre = bubbleCentre(size)
-                            bubble.rewind()
-                            bubble.addRoundRect(RoundRect(Rect(centre - half, centre + half), CornerRadius(minOf(half.x, half.y))))
-                            clipPath(bubble) { this@drawWithContent.drawContent() }
-                        }
                         .graphicsLayer { moveAlong(panelOffset) }
                         .spanBar(thickness - 8.dp)
+                        .accentUnderBubble(beside = false)
                         .barEnds(4f.dp),
                     content,
                 )
             } else {
-                // 强调色克隆层：alpha(0f) 不可见，录制进 tabsBackdrop，透过选中气泡透出。
+                // 克隆层：气泡下面是强调色。alpha(0f) 不可见，录制进 tabsBackdrop，透过选中气泡透出。
                 TabContents(
                     tabsCount, vertical,
                     Modifier
@@ -370,6 +371,7 @@ internal fun LiquidTabs(
                         )
                         .then(highlight.modifier)
                         .spanBar(thickness - 8.dp)
+                        .accentUnderBubble(beside = true)
                         .barEnds(4f.dp),
                     content,
                 )

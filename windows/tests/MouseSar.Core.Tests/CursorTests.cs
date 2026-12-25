@@ -274,6 +274,79 @@ public class CursorTests
         Assert.All(steps, step => Assert.InRange(step, 2000 / 144.0 * 0.9, 2000 / 144.0 * 1.1));
     }
 
+    /// <summary>
+    /// A finger at 2 px/ms, which the 手机端 looks at every 8 ms. Each look takes 3 to 15 ms to arrive, and now and then, while
+    /// the air is busy with a 投屏, nothing does for 25 ms. Returns how far the drawn cursor came with each frame.
+    /// </summary>
+    private (List<double> Steps, DeviceConnection Device) SweepOverBusyWifi(uint? clock, int moves = 400)
+    {
+        var a = Connect(PhoneA);
+        a.Receive(new RelativeMove(-5000, 0)); // room to move
+        Wait(500);
+        Visual(a);
+        var random = new Random(4);
+        var arrivals = new List<double>();
+        for (var i = 0; i < moves; i++)
+        {
+            var at = i * 8 + 3 + random.NextDouble() * 12;
+            if (at % 200 < 25) at += 25 - at % 200;
+            arrivals.Add(Math.Max(arrivals.LastOrDefault(), at));
+        }
+        var (begin, next, before, steps) = (_now, 0, Visual(a).X, new List<double>());
+        for (var ms = 1000 / 60.0; next < moves; ms += 1000 / 60.0)
+        {
+            for (; next < moves && arrivals[next] <= ms; next++)
+            {
+                _now = begin + TimeSpan.FromMilliseconds(arrivals[next]);
+                if (clock is { } start) a.Receive(new MovedAt(unchecked(start + (uint)(next * 8))));
+                a.Receive(new RelativeMove(next / 100 % 2 == 0 ? 16 : -16, 0)); // there and back again
+            }
+            _now = begin + TimeSpan.FromMilliseconds(ms);
+            var x = Visual(a).X;
+            steps.Add(Math.Abs(x - before));
+            before = x;
+        }
+        return (steps, a);
+    }
+
+    /// <summary>The share of frames in which the cursor went at another pace than the finger, by more than a tenth.</summary>
+    private static double Uneven(List<double> steps) => steps.Count(step => Math.Abs(step - 2000 / 60.0) > 200 / 60.0) / (double)steps.Count;
+
+    [Theory]
+    [InlineData(5u)]
+    [InlineData(uint.MaxValue - 1000)] // the 手机端's clock starts over on the way
+    public void Moves_that_say_when_they_were_made_are_drawn_at_the_pace_of_the_finger_however_they_arrive(uint clock)
+    {
+        var (steps, a) = SweepOverBusyWifi(clock);
+
+        Assert.InRange(Uneven(steps), 0, 0.2); // it turns round three times
+        for (var i = 0; i < 10; i++) { Wait(16); Visual(a); }
+        Assert.Equal(0, Visual(a).X); // back where it began
+    }
+
+    [Fact]
+    public void Moves_that_do_not_say_so_are_drawn_as_they_arrive()
+    {
+        Assert.InRange(Uneven(SweepOverBusyWifi(clock: null).Steps), 0.3, 1);
+    }
+
+    [Fact]
+    public void Waiting_for_late_moves_holds_the_cursor_up_only_as_long_as_they_are_late()
+    {
+        var a = Connect(PhoneA);
+        Visual(a);
+        var behind = 0.0;
+        for (var i = 1; i <= 40; i++) // all take the same: 2 px/ms, looked at and drawn every 8 ms
+        {
+            Wait(8);
+            a.Receive(new MovedAt((uint)(i * 8)));
+            a.Receive(new RelativeMove(16, 0));
+            behind = (100 + i * 16 - Visual(a).X) / 2;
+        }
+
+        Assert.InRange(behind, 0, 14); // the spring alone
+    }
+
     [Fact]
     public void The_cursor_does_not_run_on_when_the_finger_stops_dead()
     {

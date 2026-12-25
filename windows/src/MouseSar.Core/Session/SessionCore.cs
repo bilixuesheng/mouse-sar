@@ -233,6 +233,9 @@ public sealed partial class SessionCore
                     throw new ProtocolException("This device is not paired");
                 case UnknownMessage:
                     break; // from a newer 手机端
+                case MovedAt m:
+                    device.MovedAt = m.Millis;
+                    break;
                 case Ping p:
                     reply = new Pong(p.Id);
                     break;
@@ -271,7 +274,7 @@ public sealed partial class SessionCore
                 case not null when _backgroundClicks && device.Window is null && _cursors.Has(device.Id) && WhereItPoints(device, message):
                     break;
                 case RelativeMove m when _cursors.Has(device.Id):
-                    _cursors.MoveBy(device.Id, m.Dx, m.Dy);
+                    _cursors.MoveBy(device.Id, m.Dx, m.Dy, device.MovedAt);
                     break;
                 case ButtonDown d when _cursors.Has(device.Id):
                     _cursors.Press(device.Id, d.Button);
@@ -352,8 +355,9 @@ public sealed partial class SessionCore
                 default:
                     throw new ProtocolException($"Unexpected message {message}");
             }
-            if (message is not (RelativeMove or Heartbeat or Ping)) DecideSystemCursor(device);
-            stirs = _cursors.Has(device.Id) && message is not (Heartbeat or Ping);
+            if (message is RelativeMove) device.MovedAt = null;
+            if (message is not (RelativeMove or MovedAt or Heartbeat or Ping)) DecideSystemCursor(device);
+            stirs = _cursors.Has(device.Id) && message is not (MovedAt or Heartbeat or Ping);
         }
         if (stirs) CursorsStirred?.Invoke();
         if (reply is not null) device.Send(reply);
@@ -856,6 +860,9 @@ public sealed class DeviceConnection
 
     /// <summary>How many <see cref="RelativeMove"/> it has sent, modulo 65536: it counts along to know which are in <see cref="LastOwnCursor"/>.</summary>
     internal int Moves { get; set; }
+
+    /// <summary>When the finger made the <see cref="RelativeMove"/> that comes next, if this 手机端 says so.</summary>
+    internal uint? MovedAt { get; set; }
 
     /// <summary>触屏输入: the finger (contact id) the 独立光标 goes along with: the one that landed last.</summary>
     internal int CursorFinger { get; set; }

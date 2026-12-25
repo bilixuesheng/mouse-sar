@@ -11,6 +11,9 @@ data class Handshake(val version: Int) : Message
 
 data class RelativeMove(val dx: Int, val dy: Int) : Message
 
+/** When the finger made the [RelativeMove] that follows, by the 手机端's own clock: [millis] starts over at 2^32. */
+data class MovedAt(val millis: Long) : Message
+
 data class ButtonDown(val button: MouseButton) : Message
 
 data class ButtonUp(val button: MouseButton) : Message

@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -45,6 +49,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,7 +63,9 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +81,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSettings
 import org.robolectric.util.ReflectionHelpers
 import top.xueshg.mousesar.MainActivity
+import top.xueshg.mousesar.TouchpadArea
 import top.xueshg.mousesar.TouchpadScreen
 import top.xueshg.mousesar.connection.PairedPc
 import top.xueshg.mousesar.connection.PairedPcs
@@ -83,6 +91,8 @@ import top.xueshg.mousesar.core.protocol.KeyDown
 import top.xueshg.mousesar.core.protocol.KeyUp
 import top.xueshg.mousesar.core.protocol.Message
 import top.xueshg.mousesar.core.protocol.MouseButton
+import top.xueshg.mousesar.core.protocol.MovedAt
+import top.xueshg.mousesar.core.protocol.RelativeMove
 import top.xueshg.mousesar.core.protocol.TextInput
 import top.xueshg.mousesar.home.HomePage
 import top.xueshg.mousesar.keyboard.KeyboardScreen
@@ -337,6 +347,53 @@ class ControlsTest {
     }
 
     @Test
+    @Config(sdk = [28]) // the light in the bar is a shader from Android 13 on, and there is none for it here
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `the tab the bubble is dragged off keeps the accent colour for as long as it is under it`() {
+        lateinit var screen: View
+        val tabs = AppTab.entries
+        compose.setContent {
+            screen = LocalView.current
+            CompositionLocalProvider(LocalLiquidGlass provides false) {
+                MaterialTheme(lightColorScheme(primary = Color.Blue, onSurfaceVariant = Color.Red)) {
+                    Box(Modifier.fillMaxSize().background(Color.White)) {
+                        LiquidNavBar(rememberLayerBackdrop(), tabs, tabs[0], {}, Modifier.testTag("bar"))
+                    }
+                }
+            }
+        }
+        /** How many points of the first tab's icon and label are drawn in all of [colour]. */
+        fun points(colour: Color): Int {
+            compose.waitForIdle()
+            val tab = compose.onNodeWithContentDescription(tabs[0].label).fetchSemanticsNode().boundsInRoot
+            val picture = compose.runOnUiThread { createBitmap(screen.width, screen.height).also { screen.draw(Canvas(it)) } }
+            return (tab.left.toInt()..<tab.right.toInt()).sumOf { x -> (tab.top.toInt()..<tab.bottom.toInt()).count { y -> Color(picture.getPixel(x, y)) == colour } }
+        }
+        val whole = points(Color.Blue)
+        assertTrue("$whole", whole > 50)
+        assertEquals(0, points(Color.Red))
+
+        val first = compose.onNodeWithContentDescription(tabs[0].label)
+        var at = 0f
+        fun dragTo(tab: Float) {
+            first.performTouchInput {
+                if (at == 0f) down(center)
+                // Slowly, so that it does not stretch.
+                repeat(20) { moveBy(Offset(width * (tab - at) / 20, 0f), delayMillis = 50) }
+            }
+            at = tab
+        }
+        // Half of it has left, the other half is as blue as ever, and nothing is in between.
+        dragTo(0.7f)
+        val (blue, red) = points(Color.Blue) to points(Color.Red)
+        assertTrue("$whole at first, then $blue blue and $red red", blue > whole / 5 && red > whole / 5)
+        // All of it has left.
+        dragTo(1f)
+        assertEquals(0, points(Color.Blue))
+        first.performTouchInput { up() }
+    }
+
+    @Test
     fun `the app opens on the page it is asked for`() {
         var opened = false
         compose.setContent { MouseSarTheme { AppRoot({}, openTab = AppTab.Settings, onTabOpened = { opened = true }) } }
@@ -436,5 +493,69 @@ class ControlsTest {
         under = null
         val closing = heights()
         assertTrue("shrinking: $closing", closing.any { it > 0 && it < full - 10 })
+    }
+
+    private val moved = mutableListOf<Message>()
+
+    /** When each move was made, counted from the first. */
+    private fun moveTimes() = moved.filterIsInstance<MovedAt>().map { it.millis }.let { all -> all.map { it - all.first() } }
+
+    private fun showTouchpadArea(independent: Boolean) {
+        AppSettings.get(app).independentCursor = independent
+        compose.setContent { TouchpadArea({ moved += it }, Modifier.size(300.dp).testTag("pad")) }
+    }
+
+    @After
+    fun `the cursor is the PC's again`() {
+        AppSettings.get(app).independentCursor = false
+    }
+
+    @Test
+    fun `each move of an independent cursor says first when the finger made it`() {
+        showTouchpadArea(independent = true)
+
+        compose.onNodeWithTag("pad").performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 0f), delayMillis = 40)
+            repeat(3) { moveBy(Offset(20f, 0f), delayMillis = 9) }
+            up()
+        }
+
+        assertEquals(listOf(0L, 9L, 18L, 27L), moveTimes())
+        val moves = moved.withIndex().filter { it.value is RelativeMove }
+        assertEquals(4, moves.size)
+        assertTrue(moves.all { moved[it.index - 1] is MovedAt })
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `where the finger was while the phone was busy is told with the time it was there`() {
+        showTouchpadArea(independent = true)
+
+        compose.onNodeWithTag("pad").performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 0f), delayMillis = 40)
+            val at = center + Offset(60f, 0f)
+            // The touchscreen looked every 8 ms, but all came at once.
+            updatePointerTo(0, at + Offset(60f, 0f))
+            moveWithHistory(listOf(-16L, -8L), listOf(at + Offset(20f, 0f), at + Offset(40f, 0f)), delayMillis = 24)
+            up()
+        }
+
+        assertEquals(listOf(0L, 8L, 16L, 24L), moveTimes())
+    }
+
+    @Test
+    fun `moves of the PC's own cursor go without a time, so that several waiting ones become one`() {
+        showTouchpadArea(independent = false)
+
+        compose.onNodeWithTag("pad").performTouchInput {
+            down(center)
+            repeat(4) { moveBy(Offset(40f, 0f), delayMillis = 9) }
+            up()
+        }
+
+        assertTrue(moved.any { it is RelativeMove })
+        assertTrue(moved.none { it is MovedAt })
     }
 }

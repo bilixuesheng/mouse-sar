@@ -14,6 +14,7 @@ public static class ProtocolCodec
 
     private const byte TypeHandshake = 0x01;
     private const byte TypeRelativeMove = 0x02;
+    private const byte TypeMovedAt = 0x08;
     private const byte TypeButtonDown = 0x03;
     private const byte TypeButtonUp = 0x04;
     private const byte TypeTextInput = 0x10;
@@ -74,7 +75,7 @@ public static class ProtocolCodec
     /// <summary>Every type above: one of these that does not decode is malformed, any other is from a newer version.</summary>
     private static readonly HashSet<byte> KnownTypes =
     [
-        TypeHandshake, TypeRelativeMove, TypeButtonDown, TypeButtonUp, TypeTextInput, TypeKeyDown, TypeKeyUp, TypePopupMessage,
+        TypeHandshake, TypeRelativeMove, TypeMovedAt, TypeButtonDown, TypeButtonUp, TypeTextInput, TypeKeyDown, TypeKeyUp, TypePopupMessage,
         TypePopupRejected, TypeScroll, TypeZoom, TypeHeartbeat, TypePairRequest, TypePairResult, TypeWelcome, TypeSetDeviceName,
         TypeDisconnected, TypeAnnounce, TypeDisplayList, TypeRequestDisplays, TypeStartCast, TypeStopCast, TypeCastStarted,
         TypeVideoHello, TypeCastStopped, TypeTouchFrame, TypeSetCursorMode, TypeCursorAppearance, TypeFollowCursor,
@@ -98,6 +99,7 @@ public static class ProtocolCodec
         {
             Handshake h => [TypeHandshake, .. Magic, checked((byte)h.Version)],
             RelativeMove m => [TypeRelativeMove, .. Int16(m.Dx), .. Int16(m.Dy)],
+            MovedAt m => [TypeMovedAt, .. UInt32(m.Millis)],
             ButtonDown d => [TypeButtonDown, (byte)d.Button],
             ButtonUp u => [TypeButtonUp, (byte)u.Button],
             TextInput t => [TypeTextInput, .. StrictUtf8.GetBytes(t.Text)],
@@ -199,6 +201,7 @@ public static class ProtocolCodec
             TypeHandshake when payload.Length == 5 && payload[..4].SequenceEqual(Magic) => new Handshake(payload[4]),
             TypeRelativeMove when payload.Length == 4 => new RelativeMove(
                 BinaryPrimitives.ReadInt16BigEndian(payload), BinaryPrimitives.ReadInt16BigEndian(payload[2..])),
+            TypeMovedAt when payload.Length == 4 => new MovedAt(BinaryPrimitives.ReadUInt32BigEndian(payload)),
             TypeButtonDown when payload.Length == 1 => new ButtonDown(Button(payload[0])),
             TypeButtonUp when payload.Length == 1 => new ButtonUp(Button(payload[0])),
             TypeTextInput => new TextInput(Utf8(payload)),

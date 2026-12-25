@@ -221,6 +221,14 @@ def check_bar():
     assert scrolled.differs(held, (left, round(top - 12 * dp), right, round(top - 7 * dp))), "按住底栏时，气泡应该放大到栏的外面"
     print(f"bar: 底栏{'' if follows else '没有'}跟着页面变，按住会放大")
 
+    # To look at: the bubble on its way between two tabs, whose icons are blue as far as it covers them.
+    start("--es", f"{APP}.TAB", "Touchpad")
+    begin, end = (centre(until(f"底栏的{name}", lambda: next((n for n in nodes() if f'content-desc="{name}"' in n), None), 20)) for name in ("触控板", "键盘"))
+    finger = subprocess.Popen(["adb", "shell", f"input swipe {begin[0]} {begin[1]} {end[0]} {end[1]} {round(4000 * PATIENCE)}"])
+    time.sleep(2.8 * PATIENCE)
+    Screen().save("bar-between")
+    finger.wait()
+
 
 def run(devpc_log):
     log = lambda: devpc_log.read_text(errors="replace")

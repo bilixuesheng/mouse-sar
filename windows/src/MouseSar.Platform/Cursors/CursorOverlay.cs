@@ -36,8 +36,10 @@ public sealed class CursorOverlay : IDisposable
     /// </summary>
     private static readonly TimeSpan WhileResting = TimeSpan.FromMilliseconds(50), WhileNone = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>Frames without a change until a cursor counts as resting.</summary>
-    private const int RestsAfter = 5;
+    /// <summary>
+    /// How long without a change until a cursor counts as resting: longer than a move that has arrived may wait to be shown.
+    /// </summary>
+    private static readonly TimeSpan RestsAfter = TimeSpan.FromMilliseconds(100);
     private volatile bool _stop;
 
     public CursorOverlay(Func<IReadOnlyList<CursorVisual>> frame)
@@ -79,7 +81,7 @@ public sealed class CursorOverlay : IDisposable
         RegisterWindowClass();
         var lastTopmost = TimeSpan.Zero;
         IReadOnlyList<CursorVisual> before = [];
-        var still = 0;
+        var changed = TimeSpan.Zero;
         while (!_stop)
         {
             _moved.Reset(); // before looking: what happens from here on wakes it again
@@ -112,9 +114,9 @@ public sealed class CursorOverlay : IDisposable
                 _moved.Wait(WhileNone);
                 continue;
             }
-            still = visuals.SequenceEqual(before) && !visuals.Any(v => v.Style is CursorStyle.Wait or CursorStyle.AppStarting) ? still + 1 : 0;
+            if (!visuals.SequenceEqual(before) || visuals.Any(v => v.Style is CursorStyle.Wait or CursorStyle.AppStarting)) changed = _clock.Elapsed;
             before = visuals;
-            if (still >= RestsAfter) _moved.Wait(WhileResting);
+            if (_clock.Elapsed - changed > RestsAfter) _moved.Wait(WhileResting);
             else if (DwmFlush() < 0) Thread.Sleep(16); // wait for the next display refresh
         }
         foreach (var window in _windows.Values) window.Dispose();

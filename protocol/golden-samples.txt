@@ -16,6 +16,8 @@
 #   0x05 滚动        负载 = i16 dx + i16 dy，单位是 Windows 滚轮刻度（120 = 一格）；dy 正 = 向上滚，dx 正 = 向右滚
 #   0x06 缩放        负载 = i16 delta，等价于按住 Ctrl 滚动滚轮 delta；正 = 放大
 #   0x07 心跳        负载为空。手机端每 5 秒发一次，电脑端每收到一个就回一个；任一方 15 秒没收到任何数据就断开
+#   0x08 移动的时刻  手机端 → 电脑端，发在相对移动前面：后面那一帧是手指在这个时刻划出来的。负载 = u32 手机自己的时钟，毫秒，满了从 0
+#                    数起。路上有快有慢，电脑端照手机的节奏画独立光标才匀。老的电脑端不认识这条，照旧按收到的时候画
 #   0x20 配对请求    手机端 → 电脑端。负载 = u8 方式（0 扫码、1 PIN）+ 32 字节配对证明（算法见 pairing-samples.txt）
 #                    + u16 设备名字节数 + UTF-8 设备名
 #   0x21 配对结果    电脑端 → 手机端。负载 = u8 结果（0 已允许、1 电脑端拒绝、2 配对码错误）
@@ -85,6 +87,8 @@ Handshake version=0 | 00 06 01 4D 53 41 52 00
 RelativeMove dx=3 dy=-2 | 00 05 02 00 03 FF FE
 RelativeMove dx=0 dy=0 | 00 05 02 00 00 00 00
 RelativeMove dx=-32768 dy=32767 | 00 05 02 80 00 7F FF
+MovedAt millis=123456 | 00 05 08 00 01 E2 40
+MovedAt millis=4294967295 | 00 05 08 FF FF FF FF
 ButtonDown button=Left | 00 02 03 00
 ButtonUp button=Left | 00 02 04 00
 ButtonDown button=Right | 00 02 03 01
