@@ -27,12 +27,6 @@ internal static class LeftOutProbe
         return Run(source, display, compatible: false) & Run(source, display, compatible: true);
     }
 
-    public static void Look(ICastSource source, DisplayInfo display)
-    {
-        foreach (var compatible in new[] { false, true, false, true })
-            Console.WriteLine($"SPOT sent after {string.Join(", ", Spot(source, display, compatible).Select(ms => $"{ms:0}"))} ms");
-    }
-
     private static bool Run(ICastSource source, DisplayInfo display, bool compatible)
     {
         var shown = Still(source, display, leftOut: false, compatible);

@@ -25,11 +25,6 @@ Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var source = new ScreenCastSource(() => []);
 var display = source.GetDisplays().First(d => d.Info.Primary).Info;
 Console.WriteLine($"Display {display.Name} {display.Width}x{display.Height}");
-if (args.Length > 2)
-{
-    LeftOutProbe.Look(source, display);
-    return 0;
-}
 var ok = Probe(compatible: false, output)
     & Probe(compatible: true, Path.ChangeExtension(output, null) + "-compatible.h264");
 
