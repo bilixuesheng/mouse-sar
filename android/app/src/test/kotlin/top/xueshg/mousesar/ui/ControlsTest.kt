@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -499,11 +500,19 @@ class ControlsTest {
     /** When each move was made, counted from the first. */
     private fun moveTimes() = moved.filterIsInstance<MovedAt>().map { it.millis }.let { all -> all.map { it - all.first() } }
 
-    private fun showTouchpadArea() = compose.setContent { TouchpadArea({ moved += it }, Modifier.size(300.dp).testTag("pad")) }
+    private fun showTouchpadArea(independent: Boolean) {
+        AppSettings.get(app).independentCursor = independent
+        compose.setContent { TouchpadArea({ moved += it }, Modifier.size(300.dp).testTag("pad")) }
+    }
+
+    @After
+    fun `the cursor is the PC's again`() {
+        AppSettings.get(app).independentCursor = false
+    }
 
     @Test
-    fun `each move says first when the finger made it`() {
-        showTouchpadArea()
+    fun `each move of an independent cursor says first when the finger made it`() {
+        showTouchpadArea(independent = true)
 
         compose.onNodeWithTag("pad").performTouchInput {
             down(center)
@@ -521,7 +530,7 @@ class ControlsTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun `where the finger was while the phone was busy is told with the time it was there`() {
-        showTouchpadArea()
+        showTouchpadArea(independent = true)
 
         compose.onNodeWithTag("pad").performTouchInput {
             down(center)
@@ -534,5 +543,19 @@ class ControlsTest {
         }
 
         assertEquals(listOf(0L, 8L, 16L, 24L), moveTimes())
+    }
+
+    @Test
+    fun `moves of the PC's own cursor go without a time, so that several waiting ones become one`() {
+        showTouchpadArea(independent = false)
+
+        compose.onNodeWithTag("pad").performTouchInput {
+            down(center)
+            repeat(4) { moveBy(Offset(40f, 0f), delayMillis = 9) }
+            up()
+        }
+
+        assertTrue(moved.any { it is RelativeMove })
+        assertTrue(moved.none { it is MovedAt })
     }
 }

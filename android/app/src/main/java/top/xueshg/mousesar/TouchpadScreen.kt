@@ -167,7 +167,7 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
                             } else {
                                 withTimeoutOrNull((deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)) { awaitPointerEvent() }
                             }
-                            val messages = event?.changes?.let { all -> all.flatMap { recognizer.onChange(it, alone = all.size == 1) } }
+                            val messages = event?.changes?.let { all -> all.flatMap { recognizer.onChange(it, alone = all.size == 1, timed = independent) } }
                                 ?: recognizer.onTime(SystemClock.uptimeMillis())
                             if (messages.isNotEmpty()) send(messages)
                         }
@@ -190,8 +190,8 @@ fun TouchpadArea(onMessages: (List<Message>) -> Unit, modifier: Modifier, conten
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun Modifier.touchesAtOnce(view: View): Modifier = motionEventSpy(view::requestUnbufferedDispatch)
 
-/** What a finger did, [alone] on the touch area or not. */
-private fun GestureRecognizer.onChange(change: PointerInputChange, alone: Boolean): List<Message> {
+/** What a finger did, [alone] on the touch area or not, and when it did so if [timed]. */
+private fun GestureRecognizer.onChange(change: PointerInputChange, alone: Boolean, timed: Boolean): List<Message> {
     val action = when {
         change.changedToDownIgnoreConsumed() -> TouchAction.Down
         change.changedToUpIgnoreConsumed() -> TouchAction.Up
@@ -199,9 +199,9 @@ private fun GestureRecognizer.onChange(change: PointerInputChange, alone: Boolea
         else -> return emptyList()
     }
     change.consume()
-    // The 电脑端 is told when the finger made each move: some take longer to arrive than others.
+    // The 电脑端 is told when the finger made each move of the 独立光标: some take longer to arrive than others.
     fun touched(at: Offset, millis: Long) = onTouch(TouchEvent(change.id.value.toInt(), action, at.x, at.y, millis))
-        .flatMap { if (it is RelativeMove) listOf(MovedAt(millis and 0xFFFFFFFFL), it) else listOf(it) }
+        .flatMap { if (timed && it is RelativeMove) listOf(MovedAt(millis and 0xFFFFFFFFL), it) else listOf(it) }
     // Where it was meanwhile, if the phone was too busy to say so then. Of several fingers only where they are now: one
     // after the other they would seem to spread or pinch.
     val meanwhile = if (alone && action == TouchAction.Move) change.historical else emptyList()
