@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MouseSar.CastProbe" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\MouseSar.Core\MouseSar.Core.csproj" />
   </ItemGroup>
 

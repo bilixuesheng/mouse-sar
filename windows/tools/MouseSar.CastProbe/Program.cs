@@ -13,6 +13,11 @@ using MouseSar.Platform.Cursors;
 // same are noticed, whether a 独立光标 and the system cursor can be kept out of the picture, and what the copies of the
 // system cursors look like.
 // Exit code 0 when all of it works.
+if (args is ["dress"])
+{
+    DressLook.Run();
+    return 0;
+}
 if (args is ["fixture"])
 {
     WindowPaceProbe.RunFixture();
