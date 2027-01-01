@@ -84,7 +84,8 @@ internal static class MouseLookProbe
             touched = $"{gone?.TotalMilliseconds:0} ms after a finger comes down it is gone (without the look {usually.Gone?.TotalMilliseconds:0} ms)";
             if (gone is null != usually.Gone is null || stays != usually.Stays) problems.Add($"a finger on the screen: gone {gone is not null}, stays so {stays}; without the look {usually.Gone is not null}, {usually.Stays}");
             var (came, plain) = Back(touch, ground, originals);
-            touched += $", back after {came} ms (without the look {cameUsually}), {string.Join(", ", plain.Select(t => $"{t.TotalMilliseconds:0}"))} ms of that as Windows has it";
+            touched += $", back after {Told(came)} ms (without the look {Told(cameUsually)}), {Told(plain)} ms of that as Windows has it";
+            if (Late(came) > Late(cameUsually) + 1) problems.Add($"after a touch it is back late {Late(came)} times of {came.Count}, without the look {Late(cameUsually)}");
             if (plain.Max().TotalMilliseconds > 60) problems.Add($"it looks as Windows has it for {plain.Max().TotalMilliseconds:0} ms after a touch");
             Settled();
             foreach (var (style, picture) in All().Where(p => !Same(p.Value, dressed[p.Key]))) problems.Add($"{style} has another look after a touch");
@@ -121,74 +122,6 @@ internal static class MouseLookProbe
         return problems.Count == 0;
     }
 
-    public static void Modes(DisplayInfo display)
-    {
-        using var ground = new Ground(display);
-        using var touch = new TouchInjector();
-        var originals = All();
-        foreach (var again in new[] { 1, 2 })
-            foreach (var mode in new[] { 0, 6, 3, 7, 8, 10 })
-            {
-                SystemCursorLook.Mode = mode;
-                var look = mode is not (0 or 6) ? new SystemCursorLook() : null;
-                using var sink = mode == 6 ? new Sink() : null;
-                Thread.Sleep(700);
-                var came = new List<string>();
-                for (var i = 0; i < 9; i++)
-                {
-                    Move(ground.Left);
-                    if (mode == 1)
-                        foreach (var id in new[] { 32512, 32513, 32514, 32649, 32650, 32651 }) SetSystemCursor(CopyImage(LoadCursorW(0, id), 2, 96, 96, 0), id);
-                    Thread.Sleep(150);
-                    touch.Inject([new TouchPoint(0, TouchPhase.Down, ground.Right.X, ground.Right.Y)]);
-                    Thread.Sleep(80);
-                    touch.Inject([new TouchPoint(0, TouchPhase.Up, ground.Right.X, ground.Right.Y)]);
-                    Thread.Sleep(300);
-                    var clock = Stopwatch.StartNew();
-                    mouse_event(1, -12, 0, 0, 0);
-                    TimeSpan? shown = null, plain = null;
-                    while (clock.ElapsedMilliseconds < 450)
-                    {
-                        Thread.Sleep(1);
-                        if (!Showing()) continue;
-                        shown ??= clock.Elapsed;
-                        if (OnScreen() is var now && Same(now, originals[now.Style])) plain = clock.Elapsed;
-                    }
-                    came.Add($"{(shown is null ? "-" : $"{shown.Value.TotalMilliseconds:0}")}{(plain is null ? "" : $"(plain to {plain.Value.TotalMilliseconds:0})")}");
-                }
-                Console.WriteLine($"MODE {mode}: {string.Join(" ", came)}");
-                look?.Dispose();
-                SystemParametersInfoW(0x57, 0, 0, 0);
-                Thread.Sleep(200);
-            }
-    }
-    private sealed class Sink : NativeWindow, IDisposable
-    {
-        private readonly ApplicationContext _context = new();
-        public Sink()
-        {
-            using var ready = new ManualResetEventSlim();
-            new Thread(() =>
-            {
-                CreateHandle(new CreateParams { Parent = -3 });
-                var d = new RID { page = 1, usage = 2, flags = 0x100, target = Handle };
-                if (!RegisterRawInputDevices(ref d, 1, Marshal.SizeOf<RID>())) Console.WriteLine("no raw input");
-                ready.Set();
-                Application.Run(_context);
-                d = d with { flags = 1, target = 0 };
-                RegisterRawInputDevices(ref d, 1, Marshal.SizeOf<RID>());
-                DestroyHandle();
-            }) { IsBackground = true }.Start();
-            ready.Wait();
-        }
-        public void Dispose() => _context.ExitThread();
-    }
-    [StructLayout(LayoutKind.Sequential)] private record struct RID { public ushort page, usage; public uint flags; public nint target; }
-    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(ref RID device, uint count, int size);
-    [DllImport("user32.dll")] private static extern bool SetSystemCursor(nint cursor, int id);
-    [DllImport("user32.dll")] private static extern nint CopyImage(nint image, uint type, int w, int h, uint flags);
-    [DllImport("user32.dll")] private static extern nint LoadCursorW(nint instance, nint name);
-
     private record struct Picture(CursorStyle Style, uint[] Argb, int Width, int Height, int HotX, int HotY);
 
     private static bool Same(Picture a, Picture b) =>
@@ -220,12 +153,12 @@ internal static class MouseLookProbe
     }
 
     /// <summary>
-    /// After a touch the mouse moves again, by a nudge and other times by a stroke: when it is there, if it comes within
-    /// half a second, and for how long it looks as Windows has it.
+    /// After a touch the mouse moves again, by a nudge and other times by a stroke: when it is there, half a second if it
+    /// does not come until then, and for how long it looks as Windows has it.
     /// </summary>
-    private static (string Came, List<TimeSpan> Plain) Back(TouchInjector touch, Ground ground, Dictionary<CursorStyle, Picture> originals)
+    private static (List<TimeSpan> Came, List<TimeSpan> Plain) Back(TouchInjector touch, Ground ground, Dictionary<CursorStyle, Picture> originals)
     {
-        var (came, plain) = (new List<string>(), new List<TimeSpan>());
+        var (came, plain) = (new List<TimeSpan>(), new List<TimeSpan>());
         for (var i = 0; i < 6; i++)
         {
             Touched(touch, ground, 300);
@@ -239,11 +172,15 @@ internal static class MouseLookProbe
                 if (shown == TimeSpan.Zero) shown = comes.Elapsed;
                 if (OnScreen() is var now && Same(now, originals[now.Style])) its += comes.Elapsed - last;
             }
-            came.Add(shown == TimeSpan.Zero ? "-" : $"{shown.TotalMilliseconds:0}");
+            came.Add(shown == TimeSpan.Zero ? comes.Elapsed : shown);
             plain.Add(its);
         }
-        return (string.Join(" ", came), plain);
+        return (came, plain);
     }
+
+    private static string Told(List<TimeSpan> times) => string.Join(" ", times.Select(t => $"{t.TotalMilliseconds:0}"));
+
+    private static int Late(List<TimeSpan> times) => times.Count(t => t.TotalMilliseconds > 100);
 
     private static bool Showing()
     {
