@@ -44,6 +44,7 @@ public sealed class SystemCursorLook : IDisposable
     private volatile float _dpi = 1, _size = 1;
 
     public static Action<string>? Trace;
+    public static int Mode;
 
     public SystemCursorLook()
     {
@@ -127,6 +128,11 @@ public sealed class SystemCursorLook : IDisposable
                     continue;
                 }
 
+                if (Mode == 4 && back < JustBack && now.Style is null)
+                {
+                    Thread.Sleep(1);
+                    continue;
+                }
                 _dpi = CursorOverlay.DpiScale(now.X, now.Y);
                 var unit = CursorArt.Unit * _dpi * _size;
                 var rest = new Drawing(1, 0, 0, 0, 0, unit, _dpi);
@@ -225,7 +231,9 @@ public sealed class SystemCursorLook : IDisposable
         catch (Exception) { return; /* a bad frame must not end the program */ }
         var cursor = Cursor(_canvas.Pixels[..(width * height)], width, height, hotX, hotY);
         if (cursor == 0) return;
+        if (Mode == 2) { DestroyCursor(cursor); return; }
         if (!SetSystemCursor(cursor, id)) DestroyCursor(cursor); // otherwise it is Windows's now
+        if (Mode == 5 && look.Style == CursorStyle.Arrow && SystemCursor.OnScreen() is { Style: null, Touched: false } p) SystemCursor.MoveTo(p.X, p.Y);
         _shapes[look.Style] = (width, height, hotX, hotY);
         Trace?.Invoke($"look: dressed {look.Style} {width}x{height}");
     }

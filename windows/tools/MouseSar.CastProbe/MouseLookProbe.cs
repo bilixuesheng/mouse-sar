@@ -121,6 +121,50 @@ internal static class MouseLookProbe
         return problems.Count == 0;
     }
 
+    public static void Modes(DisplayInfo display)
+    {
+        using var ground = new Ground(display);
+        using var touch = new TouchInjector();
+        var originals = All();
+        foreach (var again in new[] { 1, 2 })
+            foreach (var mode in new[] { 0, 1, 2, 3, 4, 5 })
+            {
+                SystemCursorLook.Mode = mode;
+                var look = mode >= 2 ? new SystemCursorLook() : null;
+                Thread.Sleep(700);
+                var came = new List<string>();
+                for (var i = 0; i < 9; i++)
+                {
+                    Move(ground.Left);
+                    if (mode == 1)
+                        foreach (var id in new[] { 32512, 32513, 32514, 32649, 32650, 32651 }) SetSystemCursor(CopyImage(LoadCursorW(0, id), 2, 96, 96, 0), id);
+                    Thread.Sleep(150);
+                    touch.Inject([new TouchPoint(0, TouchPhase.Down, ground.Right.X, ground.Right.Y)]);
+                    Thread.Sleep(80);
+                    touch.Inject([new TouchPoint(0, TouchPhase.Up, ground.Right.X, ground.Right.Y)]);
+                    Thread.Sleep(300);
+                    var clock = Stopwatch.StartNew();
+                    mouse_event(1, -12, 0, 0, 0);
+                    TimeSpan? shown = null, plain = null;
+                    while (clock.ElapsedMilliseconds < 450)
+                    {
+                        Thread.Sleep(1);
+                        if (!Showing()) continue;
+                        shown ??= clock.Elapsed;
+                        if (OnScreen() is var now && Same(now, originals[now.Style])) plain = clock.Elapsed;
+                    }
+                    came.Add($"{(shown is null ? "-" : $"{shown.Value.TotalMilliseconds:0}")}{(plain is null ? "" : $"(plain to {plain.Value.TotalMilliseconds:0})")}");
+                }
+                Console.WriteLine($"MODE {mode}: {string.Join(" ", came)}");
+                look?.Dispose();
+                SystemParametersInfoW(0x57, 0, 0, 0);
+                Thread.Sleep(200);
+            }
+    }
+    [DllImport("user32.dll")] private static extern bool SetSystemCursor(nint cursor, int id);
+    [DllImport("user32.dll")] private static extern nint CopyImage(nint image, uint type, int w, int h, uint flags);
+    [DllImport("user32.dll")] private static extern nint LoadCursorW(nint instance, nint name);
+
     private record struct Picture(CursorStyle Style, uint[] Argb, int Width, int Height, int HotX, int HotY);
 
     private static bool Same(Picture a, Picture b) =>

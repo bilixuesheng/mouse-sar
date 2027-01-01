@@ -17,7 +17,7 @@ if (args is ["trace"])
 {
 
     var screen = new ScreenCastSource(() => []);
-    for (var i = 0; i < 4; i++) MouseLookProbe.Run(screen, screen.GetDisplays().First(d => d.Info.Primary).Info, "look.h264");
+    MouseLookProbe.Modes(screen.GetDisplays().First(d => d.Info.Primary).Info);
     return 0;
 }
 if (args is ["fixture"])
