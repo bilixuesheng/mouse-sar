@@ -90,7 +90,7 @@ public sealed class SystemCursorLook : IDisposable
         var mouse = new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0x100 /* RIDEV_INPUTSINK */, hwndTarget = window };
         var told = RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
         var ids = SystemCursor.Ids.ToDictionary(c => c.Style, c => c.Id);
-        var (drawn, checkedAt) = (TimeSpan.Zero, TimeSpan.MinValue / 2);
+        var (drawn, checkedAt, next) = (TimeSpan.Zero, TimeSpan.MinValue / 2, 0);
         try
         {
             while (!_stop.WaitOne(0))
@@ -109,19 +109,30 @@ public sealed class SystemCursorLook : IDisposable
                 _dpi = CursorOverlay.DpiScale(now.X, now.Y);
                 var unit = CursorArt.Unit * _dpi * _size;
                 var rest = new Drawing(1, 0, 0, 0, 0, unit, _dpi);
+                // The others wait for their turn, one a frame: all at once would take a moment.
+                var other = ids.Keys.FirstOrDefault(s => s != now.Style && !_worn.ContainsKey(s), CursorStyle.Unknown);
                 if (now.Style is { } style)
                 {
                     var frame = _look.Frame(now.X, now.Y, style, clicked, _size);
                     // What is hardly different is drawn the same, not again.
                     frame = frame with { Scale = Math.Round(frame.Scale, 3), BlurX = Math.Round(frame.BlurX), BlurY = Math.Round(frame.BlurY), Angle = Math.Round(frame.Angle, 1) };
-                    Dress(ids[style], frame, new Drawing(frame.Scale, frame.BlurX, frame.BlurY, frame.Angle, IsAnimated(style) ? _clock.Elapsed.TotalSeconds : 0, unit, _dpi));
+                    var moved = new Drawing(frame.Scale, frame.BlurX, frame.BlurY, frame.Angle, 0, unit, _dpi);
+                    Dress(ids[style], frame, moved with { Seconds = IsAnimated(style) ? _clock.Elapsed.TotalSeconds : 0 });
+                    if (other == CursorStyle.Unknown && !_look.Rests)
+                    {
+                        // Over a text or a link it becomes another one in the middle of the motion, which must not start upright.
+                        next = (next + 1) % Usual.Length;
+                        if (Usual[next] == style) next = (next + 1) % Usual.Length;
+                        Dress(ids[Usual[next]], frame with { Style = Usual[next] }, moved);
+                        NextFrame(ref drawn);
+                        continue;
+                    }
                 }
                 else
                 {
                     _look.Forget();
                 }
-                // The others wait for their turn at rest, one a frame: all at once would take a moment.
-                var other = ids.Keys.FirstOrDefault(s => s != now.Style && (!_worn.TryGetValue(s, out var worn) || worn != rest), CursorStyle.Unknown);
+                if (other == CursorStyle.Unknown) other = ids.Keys.FirstOrDefault(s => s != now.Style && _worn[s] != rest, CursorStyle.Unknown);
                 if (other != CursorStyle.Unknown) Dress(ids[other], MouseLook.Look(other, _size), rest);
 
                 if (other != CursorStyle.Unknown || (now.Style is not null && !_look.Rests)) NextFrame(ref drawn);
@@ -138,6 +149,9 @@ public sealed class SystemCursorLook : IDisposable
             _canvas.Dispose();
         }
     }
+
+    /// <summary>The ones it changes between most of the time.</summary>
+    private static readonly CursorStyle[] Usual = [CursorStyle.Arrow, CursorStyle.IBeam, CursorStyle.Hand];
 
     private void NextFrame(ref TimeSpan drawn)
     {

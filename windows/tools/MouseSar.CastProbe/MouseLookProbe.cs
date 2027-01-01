@@ -8,8 +8,8 @@ using MouseSar.Core.Session;
 using MouseSar.Platform.Cursors;
 
 /// <summary>
-/// 鼠标换装: whether the real system cursor takes the look of a 独立光标, streaks and sways while the mouse moves, dips for
-/// a click, and is what it was before in the end; also when Windows loads its own cursors again meanwhile. Casts the
+/// 鼠标换装: whether the real system cursor takes the look of a 独立光标, streaks and sways while the mouse moves, also where it
+/// becomes another one on its way, dips for a click, and is what it was before in the end; also when Windows loads its own cursors again meanwhile. Casts the
 /// screen while it does (cast-probe-mouse-look.h264), and measures what it costs.
 /// </summary>
 internal static class MouseLookProbe
@@ -37,14 +37,19 @@ internal static class MouseLookProbe
             foreach (var style in originals.Keys.Where(s => Same(originals[s], dressed[s]))) problems.Add($"{style} did not change");
             var still = Arrow();
 
-            var strokes = new List<Picture>();
-            for (var i = 0; i < 3; i++)
+            var (strokes, upright) = (new List<Picture>(), 0);
+            for (var i = 0; i < 6; i++)
             {
-                strokes.AddRange(Stroke(ground.Left, ground.Right, 220));
-                strokes.AddRange(Watch(150));
-                strokes.AddRange(Stroke(ground.Right, ground.Left, 220));
+                var (from, to) = i % 2 == 0 ? (ground.Left, ground.Right) : (ground.Right, ground.Left);
+                var stroke = Stroke(from, to, 220);
+                upright += stroke[(stroke.Count / 4)..(stroke.Count * 3 / 4)].Zip(stroke[(stroke.Count / 4 - 1)..], (now, before) => now.Style != before.Style && Same(now, dressed[now.Style]) ? 1 : 0).Sum();
+                strokes.AddRange(stroke);
                 strokes.AddRange(Watch(150));
             }
+            // It becomes the one of a text and the arrow again twelve times.
+            if (upright > 2) problems.Add($"{upright} times upright in the middle of a stroke, when it became another one");
+            var texts = strokes.Count(p => p.Style == CursorStyle.IBeam);
+            if (texts == 0) problems.Add("it did not become the one of a text");
             var looks = Different(strokes);
             if (looks < 20) problems.Add($"only {looks} pictures while the mouse moves");
             sways = Settled();
@@ -99,7 +104,7 @@ internal static class MouseLookProbe
         return problems.Count == 0;
     }
 
-    private record struct Picture(uint[] Argb, int Width, int Height, int HotX, int HotY);
+    private record struct Picture(CursorStyle Style, uint[] Argb, int Width, int Height, int HotX, int HotY);
 
     private static bool Same(Picture a, Picture b) =>
         (a.Width, a.Height, a.HotX, a.HotY) == (b.Width, b.Height, b.HotX, b.HotY) && a.Argb.AsSpan().SequenceEqual(b.Argb);
@@ -119,12 +124,19 @@ internal static class MouseLookProbe
         return since;
     }
 
-    private static Dictionary<CursorStyle, Picture> All() => SystemCursor.Standard.ToDictionary(c => c.Value, c => Of(c.Key));
+    private static Dictionary<CursorStyle, Picture> All() => SystemCursor.Standard.ToDictionary(c => c.Value, c => Of(c.Key, c.Value));
 
-    private static Picture Arrow() => Of(SystemCursor.Standard.First(c => c.Value == CursorStyle.Arrow).Key);
+    private static Picture Arrow() => Of(SystemCursor.Standard.First(c => c.Value == CursorStyle.Arrow).Key, CursorStyle.Arrow);
 
-    private static Picture Of(nint cursor) =>
-        SystemCursorCopier.Pixels(cursor) is var (argb, width, height, hotX, hotY) ? new(argb, width, height, hotX, hotY) : new([], 0, 0, 0, 0);
+    private static Picture OnScreen()
+    {
+        var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        GetCursorInfo(ref info);
+        return Of(info.hCursor, SystemCursor.Standard.GetValueOrDefault(info.hCursor, CursorStyle.Arrow));
+    }
+
+    private static Picture Of(nint cursor, CursorStyle style) =>
+        SystemCursorCopier.Pixels(cursor) is var (argb, width, height, hotX, hotY) ? new(style, argb, width, height, hotX, hotY) : new(style, [], 0, 0, 0, 0);
 
     private static List<Picture> Stroke(Point from, Point to, int ms) => Watch(ms, t => Move(new Point(from.X + (int)((to.X - from.X) * t), from.Y + (int)((to.Y - from.Y) * t))));
 
@@ -135,7 +147,7 @@ internal static class MouseLookProbe
         {
             // Eased, as a hand does it.
             move?.Invoke((1 - Math.Cos(Math.PI * Math.Min(1, clock.Elapsed.TotalMilliseconds / ms))) / 2);
-            seen.Add(Arrow());
+            seen.Add(OnScreen());
             Thread.Sleep(4);
         }
         move?.Invoke(1);
@@ -146,7 +158,7 @@ internal static class MouseLookProbe
     private static void Move(Point to) => mouse_event(0x8001 /* ABSOLUTE | MOVE */,
         (to.X * 65536 + 32768) / GetSystemMetrics(0), (to.Y * 65536 + 32768) / GetSystemMetrics(1), 0, 0);
 
-    /// <summary>A window that is half light and half dark, in front of everything, and shows the arrow.</summary>
+    /// <summary>A window that is half light and half dark, in front of everything, and shows the arrow, and in its middle the one of a text.</summary>
     private sealed class Ground : IDisposable
     {
         private Form? _form;
@@ -166,6 +178,9 @@ internal static class MouseLookProbe
                     ShowInTaskbar = false, TopMost = true,
                 };
                 _form.Controls.Add(new Panel { Dock = DockStyle.Right, Width = width / 2, BackColor = Color.FromArgb(32, 34, 40) });
+                var text = new Panel { Bounds = new Rectangle(width * 2 / 5, 0, width / 5, height), BackColor = Color.White, Cursor = Cursors.IBeam };
+                _form.Controls.Add(text);
+                text.BringToFront();
                 _form.Shown += (_, _) =>
                 {
                     SetWindowPos(_form.Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x13 /* no size, no move, no activation */);
@@ -184,6 +199,8 @@ internal static class MouseLookProbe
         public void Dispose() => _form!.Invoke(_form.Close);
     }
 
+    [StructLayout(LayoutKind.Sequential)] private struct CURSORINFO { public int cbSize, flags; public nint hCursor; public int x, y; }
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO info);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nint extra);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern uint GetGuiResources(nint process, uint kind);
