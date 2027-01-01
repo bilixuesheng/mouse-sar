@@ -27,12 +27,16 @@ public sealed class SystemCursorCopier
     private (int Steps, double Seconds) _animation;
     private TimeSpan _copiedAt;
 
+    /// <summary>鼠标换装, while it is on.</summary>
+    public SystemCursorLook? Look { get; set; }
+
     /// <summary>The one on the screen now, the same object as long as it looks the same; null when there is none to see.</summary>
     public SystemCursorPicture? Current()
     {
         var info = new SystemCursor.CURSORINFO { cbSize = (uint)Marshal.SizeOf<SystemCursor.CURSORINFO>() };
         // Showing, and not put away because somebody touches the screen.
         if (!SystemCursor.GetCursorInfo(ref info) || info.flags != SystemCursor.CursorShowing || info.hCursor == 0) return null;
+        if (Look?.Picture(info.hCursor) is { } look) return look;
         lock (_lock)
         {
             var now = _clock.Elapsed;

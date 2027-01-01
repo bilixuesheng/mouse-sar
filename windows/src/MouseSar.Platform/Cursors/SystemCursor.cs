@@ -17,6 +17,11 @@ public static class SystemCursor
         (32650, CursorStyle.AppStarting), (32651, CursorStyle.Help), (32671, CursorStyle.Pin), (32672, CursorStyle.Person),
     ];
 
+    /// <summary>The numbers Windows knows its standard cursors by.</summary>
+    internal static IReadOnlyList<(int Id, CursorStyle Style)> Ids => StandardCursors;
+
+    internal static nint Handle(CursorStyle style) => Handles.Value.First(c => c.Value == style).Key;
+
     /// <summary>Shared handles of the standard cursors (LoadCursor with no module returns the system's own).</summary>
     private static readonly Lazy<Dictionary<nint, CursorStyle>> Handles = new(() =>
         StandardCursors
@@ -70,6 +75,15 @@ public static class SystemCursor
         var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
         if (!GetCursorInfo(ref info) || ((info.flags & CursorShowing) == 0 && !_hidden)) return CursorStyle.Unknown;
         return Handles.Value.TryGetValue(info.hCursor, out var style) ? style : CursorStyle.Custom;
+    }
+
+    /// <summary>Where the system cursor is, and which standard one; null when nobody can see it, or it is a program's own.</summary>
+    internal static (int X, int Y, CursorStyle? Style) OnScreen()
+    {
+        var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref info)) return default;
+        CursorStyle? style = info.flags == CursorShowing && !_hidden && Handles.Value.TryGetValue(info.hCursor, out var standard) ? standard : null;
+        return (info.ptScreenPos.X, info.ptScreenPos.Y, style);
     }
 
     [StructLayout(LayoutKind.Sequential)]

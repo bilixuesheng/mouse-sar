@@ -14,6 +14,7 @@ internal static class DressLook
 {
     private const uint Magenta = 0xFFFF00FF, Green = 0xFF00FF00;
     private const int Arrow = 32512, IBeam = 32513;
+    [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(nint context);
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static readonly List<(TimeSpan At, int Magenta, int Green, int Other, Rectangle Box, uint Sample)> Frames = [];
     private static (int X, int Y) _at;
@@ -21,6 +22,7 @@ internal static class DressLook
 
     public static void Run()
     {
+        Say($"aware {SetProcessDpiAwarenessContext(-4)}");
         Say($"{Environment.OSVersion.Version} cursor {GetSystemMetrics(13)}x{GetSystemMetrics(14)} dpi {GetDpiForSystem()} base {Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", "none")}");
         Form? form = null;
         using var shown = new ManualResetEventSlim();
@@ -40,90 +42,49 @@ internal static class DressLook
         Thread.Sleep(300);
         GetCursorPos(out var p); _at = (p.X, p.Y);
         Info("moved");
-        var originals = SystemCursor.Standard.ToDictionary(c => c.Key, c => SystemCursorCopier.Pixels(c.Key)!.Value);
         using var capture = Capture();
         Thread.Sleep(500);
-        Say($"capture {Frames.Count} frames, last {(Frames.Count > 0 ? Frames[^1].ToString() : "")}");
-
-        foreach (var id in new[] { 32512, 32513, 32514, 32515, 32516, 32631, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651, 32671, 32672 })
+        var look = new SystemCursorLook();
+        Thread.Sleep(1000);
+        Shown("100%");
+        Dpi(125); Shown("125%"); Keep("125");
+        Dpi(100); Shown("100% again");
+        // Another pointer size, the way Settings does it.
+        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 64);
+        Say($"size 64: {SystemParametersInfoW(0x2029, 0, 64, 1)}");
+        Thread.Sleep(2500); Shown("pointer size 64"); Keep("size64");
+        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 32);
+        Say($"size 32: {SystemParametersInfoW(0x2029, 0, 32, 1)}");
+        Thread.Sleep(2500); Shown("pointer size 32"); Keep("size32");
+        look.Dispose();
+        Thread.Sleep(300); Shown("off"); Keep("off");
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f, 2.5f })
         {
-            var before = LoadCursorW(0, id);
-            var ok = SetSystemCursor(Make(96, Magenta, 48), id);
-            var error = Marshal.GetLastPInvokeError();
-            var after = LoadCursorW(0, id);
-            var size = SystemCursorCopier.Pixels(after);
-            Say($"set {id}: {ok} {(ok ? "" : error)} handle {before:X} -> {after:X}, now {size?.Width}x{size?.Height} hot {size?.HotX} first {size?.Argb[0]:X}");
-        }
-        Info("all set");
-        Until("magenta", f => f.Magenta > 100);
-        for (var i = 0; i < 6; i++)
-        {
-            var green = i % 2 == 0;
-            Mark(); SetSystemCursor(Make(96, green ? Green : Magenta, 48), Arrow);
-            Until(green ? "at rest to green" : "at rest to magenta", f => green ? f.Green > 100 && f.Magenta == 0 : f.Magenta > 100 && f.Green == 0);
-            Thread.Sleep(200);
-        }
-        foreach (var size in new[] { 32, 64, 128, 180, 256, 300, 360 })
-        {
-            Mark(); var ok = SetSystemCursor(Make(size, Green, size / 2), Arrow);
-            Until($"size {size} ({ok})", f => f.Green > 100 && f.Box.Width != 96);
-            Thread.Sleep(200);
-            Say($"   then {(Frames.Count > 0 ? Frames[^1].ToString() : "")} mouse {_at}");
-        }
-        foreach (var color in new[] { 0x80FF00FFu, 0x80800080u })
-        {
-            Mark(); SetSystemCursor(Make(96, color, 48), Arrow);
-            Thread.Sleep(400);
-            Say($"alpha {color:X}: on gray 808080 it is {_last[200 * 400 + 200]:X}");
-        }
-        form.Invoke(() => form.Cursor = Cursors.IBeam);
-        Mark(); SetSystemCursor(Make(96, Green, 48), IBeam);
-        mouse_event(1, 1, 0, 0, 0); mouse_event(1, -1, 0, 0, 0);
-        Until("the text cursor", f => f.Green > 100);
-        Info("text cursor");
-        form.Invoke(() => form.Cursor = Cursors.Arrow);
-        mouse_event(1, 1, 0, 0, 0); mouse_event(1, -1, 0, 0, 0);
-        Thread.Sleep(300);
-
-        foreach (var (size, moving) in new[] { (180, false), (180, true), (256, true) })
-        {
-            var (gdi, user) = (GetGuiResources(-1, 0), GetGuiResources(-1, 1));
-            var took = new List<double>(); var made = new List<double>();
-            Mark();
-            for (var i = 0; i < 300; i++)
-            {
-                DwmFlush();
-                if (moving) SetCursorPos(500 + (int)(60 * Math.Cos(i * 0.1)), 380 + (int)(60 * Math.Sin(i * 0.1)));
-                var t = Clock.Elapsed;
-                var cursor = Make(size, i % 2 == 0 ? Green : Magenta, size / 2);
-                made.Add((Clock.Elapsed - t).TotalMilliseconds); t = Clock.Elapsed;
-                SetSystemCursor(cursor, Arrow);
-                took.Add((Clock.Elapsed - t).TotalMilliseconds);
-            }
-            List<(TimeSpan At, int Magenta, int Green, int Other, Rectangle Box, uint Sample)> seen;
-            lock (Frames) seen = [.. Frames];
-            made.Sort(); took.Sort();
-            var flips = seen.Zip(seen.Skip(1), (a, b) => (a.Green > 100) != (b.Green > 100)).Count(x => x);
-            Say($"swapping {size} {(moving ? "moving" : "at rest")}: made in {made[150]:0.00} (95% {made[285]:0.00}), set in {took[150]:0.00} (95% {took[285]:0.00}, worst {took[^1]:0.00}) ms; {seen.Count} pictures, without a cursor {seen.Count(f => f.Green + f.Magenta < 100)}, both {seen.Count(f => f.Green > 100 && f.Magenta > 100)}, changes {flips}; gdi {gdi}->{GetGuiResources(-1, 0)} user {user}->{GetGuiResources(-1, 1)}");
-        }
-        SetCursorPos(500, 380);
-        Say($"hide {SystemCursor.Show(false)}"); Thread.Sleep(200); Info("hidden"); Say($"   {Frames[^1]}");
-        form.Invoke(() => form.Cursor = Cursors.IBeam); mouse_event(1, 1, 0, 0, 0); Thread.Sleep(200); Info("hidden, moved, text");
-        Say($"show {SystemCursor.Show(true)}"); Thread.Sleep(200); Info("shown"); Say($"   {Frames[^1]}");
-        form.Invoke(() => form.Cursor = Cursors.Arrow); mouse_event(1, -1, 0, 0, 0); Thread.Sleep(200);
-
-        Dpi(125); Dpi(100);
-
-        Mark();
-        Say($"restore {SystemParametersInfoW(0x57, 0, 0, 0)}");
-        Until("restored", f => f.Green + f.Magenta == 0);
-        Info("restored");
-        foreach (var (handle, was) in originals)
-        {
-            var now = SystemCursorCopier.Pixels(handle);
-            if (now is not { } n || !n.Argb.SequenceEqual(was.Argb) || (n.HotX, n.HotY) != (was.HotX, was.HotY)) Say($"   {SystemCursor.Standard[handle]} is not as before: {now?.Width}x{now?.Height}, was {was.Width}x{was.Height}");
+            var (bgra, w, h, _) = CursorOverlay.RenderSample(MouseSar.Core.Session.MouseLook.Look(MouseSar.Core.Session.CursorStyle.Arrow), scale);
+            var packed = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Optimal)) z.Write(bgra);
+            Say($"scale {scale}: {w}x{h} packed {packed.ToArray().Length}");
         }
         form.Invoke(form.Close);
+    }
+
+    private static void Shown(string when)
+    {
+        mouse_event(1, 1, 0, 0, 0); mouse_event(1, -1, 0, 0, 0);
+        Thread.Sleep(1200);
+        var set = SystemCursorCopier.Pixels(LoadCursorW(0, Arrow));
+        GetCursorPos(out var p);
+        GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out var x, out _);
+        (TimeSpan At, int Magenta, int Green, int Other, Rectangle Box, uint Sample) f;
+        lock (Frames) f = Frames[^1];
+        Say($"{when}: dpi {x}, mouse {p}, system has {set?.Width}x{set?.Height} hot {set?.HotX},{set?.HotY}; on the screen {f.Box}, {f.Other} pixels");
+    }
+
+    private static void Keep(string name)
+    {
+        using var b = new System.Drawing.Bitmap(400, 400, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        for (var i = 0; i < _last.Length; i++) b.SetPixel(i % 400, i / 400, Color.FromArgb((int)(_last[i] | 0xFF000000)));
+        b.Save($"../dist/look-{name}.png");
     }
 
     private static void Dpi(int percent)
@@ -146,10 +107,7 @@ internal static class DressLook
             r = DisplayConfigSetDeviceInfo(set);
             Thread.Sleep(1500);
             mouse_event(1, 1, 0, 0, 0); mouse_event(1, -1, 0, 0, 0);
-            Mark(); SetSystemCursor(Make(96, Green, 48), Arrow);
-            Thread.Sleep(500);
-            GetDpiForMonitor(MonitorFromPoint(new Point(500, 380), 2), 0, out var x, out _);
-            Say($"dpi {percent}: set {r}, display now {x}, system {GetDpiForSystem()}; a cursor of 96 is {(Frames.Count > 0 ? Frames[^1].ToString() : "nothing")}");
+            Say($"dpi {percent}: set {r}");
         }
         catch (Exception e) { Say($"dpi: {e.Message}"); }
     }

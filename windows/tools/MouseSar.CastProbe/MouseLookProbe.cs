@@ -1,0 +1,176 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using MouseSar.Core.Cast;
+using MouseSar.Core.Protocol;
+using MouseSar.Core.Session;
+using MouseSar.Platform.Cursors;
+
+/// <summary>
+/// 鼠标换装: whether the real system cursor takes the look of a 独立光标, streaks and sways while the mouse moves, dips for
+/// a click, and is what it was before in the end; also when Windows loads its own cursors again meanwhile. Casts the
+/// screen while it does (cast-probe-mouse-look.h264), and measures what it costs.
+/// </summary>
+internal static class MouseLookProbe
+{
+    public static bool Run(ICastSource source, DisplayInfo display, string record)
+    {
+        var originals = All();
+        using var ground = new Ground(display);
+        Move(ground.Left);
+        Thread.Sleep(200);
+        var objects = GetGuiResources(-1, 0) + GetGuiResources(-1, 1);
+
+        var clock = Stopwatch.StartNew();
+        var network = new PaceProbe.Network(clock);
+        var look = new SystemCursorLook();
+        var problems = new List<string>();
+        string resting, moving;
+        TimeSpan? back;
+        using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 12000, 60)))
+        {
+            sender.Start();
+            Thread.Sleep(1200);
+            var dressed = All();
+            foreach (var style in originals.Keys.Where(s => Same(originals[s], dressed[s]))) problems.Add($"{style} did not change");
+            var still = Arrow();
+
+            var strokes = new List<Picture>();
+            for (var i = 0; i < 3; i++)
+            {
+                strokes.AddRange(Stroke(ground.Left, ground.Right, 220));
+                strokes.AddRange(Watch(150));
+                strokes.AddRange(Stroke(ground.Right, ground.Left, 220));
+                strokes.AddRange(Watch(150));
+            }
+            var looks = Different(strokes);
+            if (looks < 20) problems.Add($"only {looks} pictures while the mouse moves");
+            Watch(1500);
+            if (!Same(still, Arrow())) problems.Add("it does not come back to rest");
+
+            mouse_event(0x0002 /* LEFTDOWN */, 0, 0, 0, 0);
+            mouse_event(0x0004 /* LEFTUP */, 0, 0, 0, 0); // as quick as a tap on a phone
+            var dips = Different(Watch(400));
+            if (dips < 4) problems.Add($"only {dips} pictures for a click");
+            if (!Same(still, Arrow())) problems.Add("it does not come back from a click");
+
+            SystemParametersInfoW(0x57 /* SPI_SETCURSORS */, 0, 0, 0);
+            var asked = clock.Elapsed;
+            back = null;
+            while (back is null && clock.Elapsed - asked < TimeSpan.FromSeconds(3))
+            {
+                Thread.Sleep(20);
+                if (Same(still, Arrow())) back = clock.Elapsed - asked;
+            }
+            if (back is null) problems.Add("it does not come back when Windows loads its own cursors");
+        }
+
+        // What it costs, without the cast and without watching.
+        var cost = new Cost();
+        Thread.Sleep(2000);
+        resting = cost.SoFar();
+        cost = new Cost();
+        for (var i = 0; i < 2000 / 5; i++)
+        {
+            var angle = i * 0.06;
+            Move(new Point(display.Width / 2 + (int)(200 * Math.Cos(angle)), display.Height / 2 + (int)(100 * Math.Sin(angle))));
+            Thread.Sleep(5);
+        }
+        moving = cost.SoFar();
+        var phone = new SystemCursorCopier { Look = look }.Current();
+        if (phone is null) problems.Add("nothing for a phone that draws it itself");
+
+        look.Dispose();
+        Thread.Sleep(200);
+        var after = All();
+        foreach (var style in originals.Keys.Where(s => !Same(originals[s], after[s]))) problems.Add($"{style} is not what it was before");
+        var left = GetGuiResources(-1, 0) + GetGuiResources(-1, 1) - objects;
+        if (left > 20) problems.Add($"{left} objects left behind");
+        File.WriteAllBytes(record, [.. network.Pictures().SelectMany(p => p.Frame.Data)]);
+
+        Console.WriteLine($"The mouse in the look of a 独立光标: {(problems.Count == 0 ? "good" : string.Join("; ", problems))}; "
+            + $"back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone");
+        Console.WriteLine($"  at rest: {resting}");
+        Console.WriteLine($"  moving: {moving}");
+        return problems.Count == 0;
+    }
+
+    private record struct Picture(uint[] Argb, int Width, int Height, int HotX, int HotY);
+
+    private static bool Same(Picture a, Picture b) =>
+        (a.Width, a.Height, a.HotX, a.HotY) == (b.Width, b.Height, b.HotX, b.HotY) && a.Argb.AsSpan().SequenceEqual(b.Argb);
+
+    private static int Different(IReadOnlyList<Picture> pictures) => pictures.Zip(pictures.Skip(1), (a, b) => Same(a, b) ? 0 : 1).Sum();
+
+    private static Dictionary<CursorStyle, Picture> All() => SystemCursor.Standard.ToDictionary(c => c.Value, c => Of(c.Key));
+
+    private static Picture Arrow() => Of(SystemCursor.Standard.First(c => c.Value == CursorStyle.Arrow).Key);
+
+    private static Picture Of(nint cursor) =>
+        SystemCursorCopier.Pixels(cursor) is var (argb, width, height, hotX, hotY) ? new(argb, width, height, hotX, hotY) : new([], 0, 0, 0, 0);
+
+    private static List<Picture> Stroke(Point from, Point to, int ms) => Watch(ms, t => Move(new Point(from.X + (int)((to.X - from.X) * t), from.Y + (int)((to.Y - from.Y) * t))));
+
+    private static List<Picture> Watch(int ms, Action<double>? move = null)
+    {
+        var (clock, seen) = (Stopwatch.StartNew(), new List<Picture>());
+        while (clock.ElapsedMilliseconds < ms)
+        {
+            // Eased, as a hand does it.
+            move?.Invoke((1 - Math.Cos(Math.PI * Math.Min(1, clock.Elapsed.TotalMilliseconds / ms))) / 2);
+            seen.Add(Arrow());
+            Thread.Sleep(4);
+        }
+        move?.Invoke(1);
+        return seen;
+    }
+
+    /// <summary>As a mouse would: setting the position alone is none of its moves.</summary>
+    private static void Move(Point to) => mouse_event(0x8001 /* ABSOLUTE | MOVE */,
+        (to.X * 65536 + 32768) / GetSystemMetrics(0), (to.Y * 65536 + 32768) / GetSystemMetrics(1), 0, 0);
+
+    /// <summary>A window that is half light and half dark, in front of everything, and shows the arrow.</summary>
+    private sealed class Ground : IDisposable
+    {
+        private Form? _form;
+
+        public Ground(DisplayInfo display)
+        {
+            var (width, height) = (display.Width * 7 / 10, display.Height / 2);
+            var bounds = new Rectangle((display.Width - width) / 2, (display.Height - height) / 2, width, height);
+            Left = new Point(bounds.X + width / 5, bounds.Y + height / 2);
+            Right = new Point(bounds.X + width * 4 / 5, bounds.Y + height / 2);
+            using var shown = new ManualResetEventSlim();
+            var ui = new Thread(() =>
+            {
+                _form = new Form
+                {
+                    FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = bounds, BackColor = Color.FromArgb(236, 239, 244),
+                    ShowInTaskbar = false, TopMost = true,
+                };
+                _form.Controls.Add(new Panel { Dock = DockStyle.Right, Width = width / 2, BackColor = Color.FromArgb(32, 34, 40) });
+                _form.Shown += (_, _) =>
+                {
+                    SetWindowPos(_form.Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x13 /* no size, no move, no activation */);
+                    shown.Set();
+                };
+                Application.Run(_form);
+            }) { IsBackground = true };
+            ui.SetApartmentState(ApartmentState.STA);
+            ui.Start();
+            shown.Wait();
+        }
+
+        public Point Left { get; }
+        public Point Right { get; }
+
+        public void Dispose() => _form!.Invoke(_form.Close);
+    }
+
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nint extra);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern uint GetGuiResources(nint process, uint kind);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint action, uint a, nint b, uint c);
+}

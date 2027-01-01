@@ -193,10 +193,15 @@ begin
     Log(Format('%s did not start: %s', [Filename, SysErrorMessage(Code)]));
 end;
 
-{ It stays in the tray when its window is closed, so its files would be in use. }
+function SystemParametersInfo(Action, Param: Cardinal; Value: Cardinal; Flags: Cardinal): Boolean;
+external 'SystemParametersInfoW@user32.dll stdcall';
+
+{ It stays in the tray when its window is closed, so its files would be in use. Stopped like this it cannot give the mouse
+  its own look back, if it has changed that: $57 is SPI_SETCURSORS, what the user has chosen in Windows. }
 procedure StopProgram;
 begin
   RunHidden('taskkill.exe', '/F /IM MouseSar.exe');
+  SystemParametersInfo($57, 0, 0, 0);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
