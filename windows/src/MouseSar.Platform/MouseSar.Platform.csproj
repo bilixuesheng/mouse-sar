@@ -24,4 +24,7 @@
     <ProjectReference Include="..\MouseSar.Core\MouseSar.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="MouseSar.CastProbe" />
+  </ItemGroup>
 </Project>
