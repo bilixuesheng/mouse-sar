@@ -43,6 +43,8 @@ public sealed class SystemCursorLook : IDisposable
     private readonly Canvas _forPhones = new();
     private volatile float _dpi = 1, _size = 1;
 
+    public static Action<string>? Trace;
+
     public SystemCursorLook()
     {
         _look = new MouseLook(() => _clock.Elapsed);
@@ -107,6 +109,7 @@ public sealed class SystemCursorLook : IDisposable
                 var now = SystemCursor.OnScreen();
                 if (away && now.Style is not null) backAt = _clock.Elapsed;
                 away = now.Style is null;
+                Trace?.Invoke($"look: {(heard ? "heard " : "")}{now.Style?.ToString() ?? "none"}{(now.Touched ? " touched" : "")} {now.X},{now.Y}");
                 var back = _clock.Elapsed - backAt < JustBack;
                 if (back || _clock.Elapsed - checkedAt > TimeSpan.FromMilliseconds(4 * LookAgain))
                 {
@@ -115,6 +118,7 @@ public sealed class SystemCursorLook : IDisposable
                     // touch, and then only some of them.
                     var loaded = _shapes.Where(s => Shape(SystemCursor.Handle(s.Key)) != s.Value).Select(s => s.Key).ToList();
                     foreach (var its in loaded) _worn.Remove(its);
+                    if (loaded.Count > 0) Trace?.Invoke($"look: loaded {string.Join(" ", loaded)}");
                     TakePointerSize(loaded.Count > 0);
                 }
 
@@ -216,6 +220,7 @@ public sealed class SystemCursorLook : IDisposable
         if (cursor == 0) return;
         if (!SetSystemCursor(cursor, id)) DestroyCursor(cursor); // otherwise it is Windows's now
         _shapes[look.Style] = (width, height, hotX, hotY);
+        Trace?.Invoke($"look: dressed {look.Style} {width}x{height}");
     }
 
     private static unsafe nint Cursor(ReadOnlySpan<uint> argb, int width, int height, int hotX, int hotY)
