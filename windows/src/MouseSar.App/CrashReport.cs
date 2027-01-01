@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using MouseSar.Platform.Cursors;
 
 namespace MouseSar.App;
 
@@ -26,6 +27,7 @@ internal static class CrashReport
     /// <summary>Records a fatal error and tells the user, once.</summary>
     public static void Fatal(Exception? exception)
     {
+        SystemCursorLook.TakeOff(); // it would outlive this program
         Write(exception, "崩溃");
         if (Interlocked.Exchange(ref _shown, 1) == 1) return;
         MessageBoxW(0,

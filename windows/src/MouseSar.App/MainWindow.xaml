@@ -255,6 +255,10 @@
                                                   Description="程序支持时，点击直接送给光标下的窗口，也不会把它调到最前面；不支持的程序照旧。">
                                     <ToggleSwitch x:Name="BackgroundClicksSwitch" Toggled="OnBackgroundClicksToggled" />
                                 </local:SettingRow>
+                                <local:SettingRow Glyph="&#xE962;" Title="这台电脑的鼠标也用独立光标的样子"
+                                                  Description="只换样子，运动模糊和晃动都有，用起来和原来一样。大小跟着 Windows 的鼠标指针大小；程序自带的光标不变。">
+                                    <ToggleSwitch x:Name="DressMouseSwitch" Toggled="OnDressMouseToggled" />
+                                </local:SettingRow>
                                 <local:SettingRow Glyph="&#xE8BD;" Title="接收弹窗消息" Description="手机发来的一段文字，在这台电脑的屏幕上弹出来。">
                                     <ToggleSwitch x:Name="PopupsSwitch" Toggled="OnPopupsToggled" />
                                 </local:SettingRow>

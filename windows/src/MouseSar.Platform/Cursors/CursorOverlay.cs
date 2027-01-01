@@ -324,7 +324,7 @@ public sealed class CursorOverlay : IDisposable
     }
 
     /// <summary>Effective DPI of the display at a point, as a factor of 96.</summary>
-    private static float DpiScale(int x, int y)
+    internal static float DpiScale(int x, int y)
     {
         var monitor = MonitorFromPoint(new POINT { X = x, Y = y }, 2 /* MONITOR_DEFAULTTONEAREST */);
         return GetDpiForMonitor(monitor, 0, out var dpi, out _) == 0 && dpi > 0 ? dpi / 96f : 1f;

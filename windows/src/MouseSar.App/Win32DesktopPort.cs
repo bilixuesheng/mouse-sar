@@ -28,6 +28,15 @@ internal sealed partial class Win32DesktopPort(DispatcherQueue ui) : IDesktopPor
 
     public SystemCursorPicture? GetSystemCursorPicture() => _copier.Current();
 
+    /// <summary>鼠标换装: whether the system cursor looks like a 独立光标.</summary>
+    public void DressMouse(bool dress)
+    {
+        if (dress == (_copier.Look is not null)) return;
+        var before = _copier.Look;
+        _copier.Look = dress ? new SystemCursorLook() : null;
+        before?.Dispose();
+    }
+
     public CursorStyle InferCursorStyle(int x, int y) => _styles.Infer(x, y);
 
     private const uint InputMouse = 0;

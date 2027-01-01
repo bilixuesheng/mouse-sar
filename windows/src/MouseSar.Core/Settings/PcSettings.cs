@@ -17,6 +17,9 @@ public sealed record PcSettings
     /// <summary>后台点击: 独立光标 click without moving the system cursor, where the program allows it.</summary>
     public bool BackgroundClicks { get; init; }
 
+    /// <summary>鼠标换装: this PC's own system cursor looks like a 独立光标, streak and sway included.</summary>
+    public bool DressMouse { get; init; }
+
     /// <summary>浏览磁盘: paired 手机端 may look through the folders here, take files and put files there.</summary>
     public bool BrowseFolders { get; init; }
 

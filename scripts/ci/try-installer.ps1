@@ -164,11 +164,16 @@ if ((Get-Content $mine) -ne 'the old one' -or (Test-Path (Join-Path $carried 'ad
 if ((Get-ItemProperty $entry).InstallLocation.TrimEnd('\') -ne $folder) { throw 'Windows now has the 便携版 installed.' }
 Stop-Process -Name MouseSar -Force
 
-# 5. Away again, also while it runs.
+# 5. Away again, also while it runs and the mouse wears its look: Windows would keep that without it.
+$settings = Join-Path $env:LOCALAPPDATA 'MouseSar\settings.json'
+Set-Content $settings '{ "DressMouse": true }'
 Start-Process (Join-Path $folder 'MouseSar.exe')
 Wait-Until 'its firewall rule is there' { (Get-App $folder) -and (Test-Rule) } | Out-Null
+Wait-Until 'the mouse looks like a 独立光标' { Test-Dressed } | Out-Null
 Start-Process (Join-Path $folder 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
 Wait-Until 'all of it is gone' { -not (Test-Path $folder) } | Out-Null
 Wait-Until 'its firewall rule is gone' { -not (Test-Rule) } | Out-Null
 if ((Get-Rights) -ne $rights) { throw "Before, $around had these rights: $rights Now: $(Get-Rights)" }
+if (Test-Dressed) { throw 'The mouse was left in the look of a 独立光标.' }
+Remove-Item $settings
 Write-Host 'Uninstalled while it ran; nothing is left.'

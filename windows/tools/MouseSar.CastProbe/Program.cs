@@ -10,8 +10,8 @@ using MouseSar.Platform.Cursors;
 // writes what the phone would receive to <out.h264> and <out>-compatible.h264. Then tries the system cursor and the
 // clipboard, and measures how evenly and how soon pictures come while the mouse keeps moving, and what happens when the
 // whole screen changes. Then the same for a single window that another one covers. Last, whether pictures that are the
-// same are noticed, whether a 独立光标 and the system cursor can be kept out of the picture, and what the copies of the
-// system cursors look like.
+// same are noticed, whether a 独立光标 and the system cursor can be kept out of the picture, what the copies of the
+// system cursors look like, and whether the system cursor can look like a 独立光标 itself (鼠标换装).
 // Exit code 0 when all of it works.
 if (args is ["fixture"])
 {
@@ -48,6 +48,7 @@ ok &= SceneProbe.Run(source, display);
 ok &= SameProbe.Run();
 ok &= LeftOutProbe.Run(source, display);
 ok &= SystemCursorProbe.Run(source, display, Path.Combine(Path.GetDirectoryName(output)!, "system-cursors.png"));
+ok &= MouseLookProbe.Run(source, display, Path.ChangeExtension(output, null) + "-mouse-look.h264");
 // Whether this Windows can put the app's packets first (Windows Server comes without that).
 // It must be a connection that leaves this PC, but nothing is sent on it.
 using (var elsewhere = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))

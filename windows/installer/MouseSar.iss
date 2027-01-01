@@ -193,10 +193,20 @@ begin
     Log(Format('%s did not start: %s', [Filename, SysErrorMessage(Code)]));
 end;
 
-{ It stays in the tray when its window is closed, so its files would be in use. }
+function SystemParametersInfo(Action, Param: Cardinal; Value: Cardinal; Flags: Cardinal): Boolean;
+external 'SystemParametersInfoW@user32.dll stdcall';
+
+{ It stays in the tray when its window is closed, so its files would be in use. Stopped like this it cannot give the mouse
+  its own look back, if it has changed that (SystemCursorLook.cs): $2029 is the size and $57 SPI_SETCURSORS, both what the
+  user has chosen in Windows. }
 procedure StopProgram;
+var
+  Size: Cardinal;
 begin
   RunHidden('taskkill.exe', '/F /IM MouseSar.exe');
+  if RegQueryDWordValue(HKEY_CURRENT_USER, 'Control Panel\Cursors', 'CursorBaseSize', Size) then
+    SystemParametersInfo($2029, 0, Size, 0);
+  SystemParametersInfo($57, 0, 0, 0);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

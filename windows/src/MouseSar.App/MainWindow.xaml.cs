@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
         PopupsSwitch.IsOn = Settings.ReceivePopups;
         PreviewSwitch.IsOn = Settings.WindowPreview;
         BackgroundClicksSwitch.IsOn = Settings.BackgroundClicks;
+        DressMouseSwitch.IsOn = Settings.DressMouse;
         BrowseSwitch.IsOn = Settings.BrowseFolders;
         StartInTraySwitch.IsOn = Settings.StartInTray;
         PortBox.Value = Settings.Port;
@@ -190,6 +191,12 @@ public sealed partial class MainWindow : Window
     {
         if (BackgroundClicksSwitch.IsOn == Settings.BackgroundClicks) return; // initial load, not a user change
         _background.Change(Settings with { BackgroundClicks = BackgroundClicksSwitch.IsOn });
+    }
+
+    private void OnDressMouseToggled(object sender, RoutedEventArgs e)
+    {
+        if (DressMouseSwitch.IsOn == Settings.DressMouse) return; // initial load, not a user change
+        _background.Change(Settings with { DressMouse = DressMouseSwitch.IsOn });
     }
 
     private void OnBrowseToggled(object sender, RoutedEventArgs e)

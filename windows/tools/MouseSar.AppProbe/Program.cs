@@ -32,6 +32,7 @@ try
     Whole();
     Arriving();
     Quiet("start at sign-in", []);
+    Dressed();
     foreach (var setting in args.Skip(1)) Quiet(setting, setting.Split(','));
 }
 finally
@@ -124,6 +125,20 @@ void Quiet(string name, string[] settings)
     if (app.Quit() is { } trouble) problems.Add($"退出 without a window: {trouble}");
 }
 
+// 鼠标换装: what it takes, and that the mouse is as before once the program is gone.
+void Dressed()
+{
+    (new PcSettings { DressMouse = true }).Save(settingsPath);
+    using var app = new App(exe, "--autostart", []);
+    app.WaitForServer();
+    Thread.Sleep(4000);
+    Measure(app, "鼠标换装, the mouse rests");
+    if (!Mouse.Dressed()) problems.Add("the mouse does not look like a 独立光标");
+    using (Mouse.Moving()) Measure(app, "鼠标换装, the mouse moves");
+    if (app.Quit() is { } trouble) problems.Add($"退出 with 鼠标换装: {trouble}");
+    if (Mouse.Dressed()) problems.Add("the mouse still looks like a 独立光标 after 退出");
+}
+
 Usage Measure(App app, string state)
 {
     Thread.Sleep(3000);
@@ -147,6 +162,42 @@ static IDisposable Moving(Phone phone)
         try { phone.Send(new RelativeMove((int)Math.Round(12 * Math.Cos(at)), (int)Math.Round(12 * Math.Sin(at)))); }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { }
     }, null, 0, 16);
+}
+
+/// <summary>The mouse of this computer.</summary>
+internal static class Mouse
+{
+    /// <summary>A 独立光标 has its glow around it, so its tip is far from the edge of its picture; the arrow of Windows points with its corner.</summary>
+    public static bool Dressed()
+    {
+        if (!GetIconInfo(LoadCursorW(0, 32512), out var icon)) return false;
+        DeleteObject(icon.Mask);
+        DeleteObject(icon.Color);
+        return icon.X > 40;
+    }
+
+    /// <summary>A hand that goes round with it, 125 times a second.</summary>
+    public static IDisposable Moving()
+    {
+        var step = 0;
+        return new Timer(_ =>
+        {
+            var at = Interlocked.Increment(ref step) / 30.0;
+            mouse_event(1 /* MOVE */, (int)Math.Round(8 * Math.Cos(at)), (int)Math.Round(8 * Math.Sin(at)), 0, 0);
+        }, null, 0, 8);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconInfo
+    {
+        public int IsIcon, X, Y;
+        public nint Mask, Color;
+    }
+
+    [DllImport("user32.dll")] private static extern nint LoadCursorW(nint module, nint name);
+    [DllImport("user32.dll")] private static extern bool GetIconInfo(nint cursor, out IconInfo info);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nint extra);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint thing);
 }
 
 /// <summary>The program being measured. Ends with this.</summary>

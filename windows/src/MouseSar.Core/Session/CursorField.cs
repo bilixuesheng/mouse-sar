@@ -47,16 +47,8 @@ public sealed record CursorVisual(
 /// </summary>
 internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 {
-    public static readonly TimeSpan ClickAnimation = TimeSpan.FromMilliseconds(220);
     public static readonly TimeSpan FlightDuration = TimeSpan.FromMilliseconds(300);
-    public const double ClickScale = 0.78;
     private static readonly TimeSpan RestBeforeInference = TimeSpan.FromMilliseconds(80);
-
-    /// <summary>
-    /// How long the motion blur "shutter" is open: the streak covers this much of the recent travel. The renderer also
-    /// limits it to a little over the cursor's own size (<see cref="CursorVisual.MaxBlurSizes"/>).
-    /// </summary>
-    public static readonly TimeSpan Exposure = TimeSpan.FromMilliseconds(14);
 
     /// <summary>
     /// The spring (per ms, critically damped, so it never overshoots) that the drawn cursor follows the real one on. It
@@ -73,12 +65,6 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 
     /// <summary>Moves further apart than this are not one motion: the finger had stopped.</summary>
     private static readonly TimeSpan OneMotion = TimeSpan.FromMilliseconds(50);
-
-    /// <summary>Tilt per unit of horizontal speed (degrees per pixel/ms), and its limit.</summary>
-    public const double TiltPerSpeed = 14, MaxTilt = 35;
-
-    /// <summary>The tilt spring: natural frequency (rad/s) and damping ratio; well under 1 so it sways past upright.</summary>
-    public const double SpringOmega = 14, SpringDamping = 0.36;
 
     /// <summary>
     /// After the last finger is up, how long the system cursor still stays (a program that takes the touch as a click may
@@ -115,9 +101,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         public (double X, double Y)? StyleKnownAt { get; set; }
         public TimeSpan LastMove { get; set; } = TimeSpan.MinValue / 2;
 
-        /// <summary>Where the cursor is drawn, and how fast it moved there since the frame before (pixels/ms).</summary>
+        /// <summary>Where the cursor is drawn.</summary>
         public (double X, double Y) Drawn { get; set; } = (x, y);
-        public (double X, double Y) Speed { get; set; }
+        public CursorMotion Motion { get; } = new();
 
         /// <summary>The follow spring's own velocity (pixels/ms).</summary>
         public (double X, double Y) Pull { get; set; }
@@ -141,8 +127,6 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
 
         /// <summary>单独控制窗口: the window it stays on, and where that is.</summary>
         public (uint Id, WindowPlace Place)? Window { get; set; }
-        public double Angle { get; set; }
-        public double AngularVelocity { get; set; }
         public TimeSpan? LastFrame { get; set; }
     }
 
@@ -387,12 +371,9 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         return [.. _cursors.Values.Select(c =>
         {
             Advance(c, now);
-            var (blurX, blurY) = (c.Speed.X * Exposure.TotalMilliseconds, c.Speed.Y * Exposure.TotalMilliseconds);
-            // Past the limit the streak gets no longer, but keeps its direction.
-            var shorten = Math.Min(1, CursorVisual.MaxBlur / Math.Max(Math.Sqrt(blurX * blurX + blurY * blurY), 1e-9));
             var a = c.Appearance;
-            return new CursorVisual(c.DeviceId, c.Drawn.X, c.Drawn.Y, c.Style, ClickScaleAt(c, now), blurX * shorten, blurY * shorten,
-                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Angle, a.SizePercent / 100.0, c.Window?.Id ?? 0,
+            return new CursorVisual(c.DeviceId, c.Drawn.X, c.Drawn.Y, c.Style, CursorMotion.ScaleAt(c.ClickStart, now), c.Motion.Blur.X, c.Motion.Blur.Y,
+                a.EdgeRgb, a.GlowRgb, a.GlowStrength, a.ShowLabel ? c.Name : null, c.Motion.Angle, a.SizePercent / 100.0, c.Window?.Id ?? 0,
                 LabelSize: (c.Label?.SizePercent ?? a.SizePercent) / 100.0, LabelRgb: c.Label?.FillRgb ?? CursorLabel.DefaultFill);
         })];
     }
@@ -420,10 +401,8 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
             (c.Drawn, c.Pull) = ((x, y), (pullX, pullY));
         }
         // Tilt and streak come from what was really covered since the last frame.
-        if (c.LastFrame is null) c.Speed = (0, 0);
-        else if (ms > 0) c.Speed = ((c.Drawn.X - before.X) / ms, (c.Drawn.Y - before.Y) / ms);
+        if (ms > 0) c.Motion.Step((c.Drawn.X - before.X) / ms, (c.Drawn.Y - before.Y) / ms, ms);
         c.LastFrame = now;
-        StepTilt(c, Math.Clamp(c.Speed.X * TiltPerSpeed, -MaxTilt, MaxTilt), ms / 1000);
     }
 
     /// <summary>Where the finger has the cursor at the time that should be seen <paramref name="now"/>, also between two moves.</summary>
@@ -472,30 +451,6 @@ internal sealed class CursorField(IDesktopPort desktop, Func<TimeSpan> clock)
         var speed = (slope - omega * (offset + slope * ms)) * decay;
         // Close enough: stop, so a resting cursor needs no more drawing.
         return Math.Abs(left) < 0.1 && Math.Abs(speed) < 0.005 ? (target, 0) : (target + left, speed);
-    }
-
-    /// <summary>Moves the tilt toward <paramref name="target"/> with a damped spring (small fixed steps for stability).</summary>
-    private static void StepTilt(Cursor c, double target, double seconds)
-    {
-        for (var left = Math.Min(seconds, 0.5); left > 0; left -= 0.004)
-        {
-            var dt = Math.Min(0.004, left);
-            var acceleration = SpringOmega * SpringOmega * (target - c.Angle) - 2 * SpringDamping * SpringOmega * c.AngularVelocity;
-            c.AngularVelocity += acceleration * dt;
-            c.Angle += c.AngularVelocity * dt;
-        }
-        // It would go on swaying by less and less for minutes: stop, so a resting cursor needs no more drawing.
-        if (target == 0 && Math.Abs(c.Angle) < 0.05 && Math.Abs(c.AngularVelocity) < 0.5) (c.Angle, c.AngularVelocity) = (0, 0);
-    }
-
-    /// <summary>
-    /// The 1 → <see cref="ClickScale"/> → 1 dip after a click: a half sine over <see cref="ClickAnimation"/>.
-    /// </summary>
-    private static double ClickScaleAt(Cursor c, TimeSpan now)
-    {
-        if (c.ClickStart is not { } start || now < start || now - start >= ClickAnimation) return 1;
-        var p = (now - start) / ClickAnimation;
-        return 1 - (1 - ClickScale) * Math.Sin(Math.PI * p);
     }
 
     /// <summary>A point on a flight curve: ease-in-out along a gentle arc.</summary>

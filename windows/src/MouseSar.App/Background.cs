@@ -36,6 +36,7 @@ internal sealed class Background : IDisposable
     private readonly System.Threading.Timer _cursorStyles;
     private readonly System.Threading.Timer _cursorReports;
     private readonly HiddenWindow _window = new();
+    private readonly Win32DesktopPort _desktop;
     private readonly TrayIcon _tray;
 
     /// <param name="open">Shows the main window. Runs on this thread, as does <paramref name="exit"/>.</param>
@@ -57,7 +58,8 @@ internal sealed class Background : IDisposable
             ]));
         var paired = new JsonPairedDeviceStore(() => Config.Folder.File(ConfigFolder.PairedDevices));
         paired.SaveFailed += e => Say($"已配对的手机没存下来，重启后要重新配对：{e.Message}");
-        Session = new SessionCore(new Win32DesktopPort(_ui), new SessionOptions
+        _desktop = new Win32DesktopPort(_ui);
+        Session = new SessionCore(_desktop, new SessionOptions
         {
             PcName = Environment.MachineName,
             ServerFingerprint = PairingCrypto.Fingerprint(_identity.RawData),
@@ -147,6 +149,7 @@ internal sealed class Background : IDisposable
     {
         Session.PopupsEnabled = Settings.ReceivePopups;
         Session.BackgroundClicks = Settings.BackgroundClicks;
+        _desktop.DressMouse(Settings.DressMouse);
         Transfers.ReceiveFolder = Settings.ReceiveFolderOr(UsualReceiveFolder);
         if (Transfers.BrowsingAllowed != Settings.BrowseFolders) Transfers.BrowsingAllowed = Settings.BrowseFolders;
         ShowPreviews();
@@ -190,6 +193,7 @@ internal sealed class Background : IDisposable
         _cursorReports.Dispose();
         _clipboard.Dispose();
         _cursorOverlay.Dispose();
+        _desktop.DressMouse(false);
         _previews.Dispose();
         _windows.Dispose();
         _window.Dispose();
