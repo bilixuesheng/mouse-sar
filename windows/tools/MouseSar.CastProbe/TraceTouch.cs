@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using MouseSar.Core.Protocol;
+using MouseSar.Core.Session;
 using MouseSar.Platform.Cursors;
 using MouseSar.Platform.Input;
 
