@@ -70,6 +70,7 @@ internal static class MouseLookProbe
         }
 
         // What it costs, without the cast and without watching.
+        Thread.Sleep(500);
         var cost = new Cost();
         Thread.Sleep(2000);
         resting = cost.SoFar();

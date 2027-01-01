@@ -115,11 +115,9 @@ public sealed class SystemCursorLook : IDisposable
                 if (now.Style is { } style)
                 {
                     var frame = _look.Frame(now.X, now.Y, style, clicked, _size);
-                    Dress(ids[style], frame, rest with
-                    {
-                        Scale = Math.Round(frame.Scale, 3), BlurX = Math.Round(frame.BlurX), BlurY = Math.Round(frame.BlurY), Angle = Math.Round(frame.Angle, 1),
-                        Seconds = IsAnimated(style) ? _clock.Elapsed.TotalSeconds : 0,
-                    });
+                    // What is hardly different is drawn the same, not again.
+                    frame = frame with { Scale = Math.Round(frame.Scale, 3), BlurX = Math.Round(frame.BlurX), BlurY = Math.Round(frame.BlurY), Angle = Math.Round(frame.Angle, 1) };
+                    Dress(ids[style], frame, new Drawing(frame.Scale, frame.BlurX, frame.BlurY, frame.Angle, IsAnimated(style) ? _clock.Elapsed.TotalSeconds : 0, unit, _dpi));
                 }
                 else
                 {
