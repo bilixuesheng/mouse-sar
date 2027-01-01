@@ -15,9 +15,9 @@ using MouseSar.Platform.Cursors;
 // Exit code 0 when all of it works.
 if (args is ["trace"])
 {
-    TraceTouch.Run();
+
     var screen = new ScreenCastSource(() => []);
-    for (var i = 0; i < 3; i++) MouseLookProbe.Run(screen, screen.GetDisplays().First(d => d.Info.Primary).Info, "look.h264");
+    for (var i = 0; i < 4; i++) MouseLookProbe.Run(screen, screen.GetDisplays().First(d => d.Info.Primary).Info, "look.h264");
     return 0;
 }
 if (args is ["fixture"])
