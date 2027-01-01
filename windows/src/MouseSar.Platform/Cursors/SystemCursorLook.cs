@@ -97,12 +97,13 @@ public sealed class SystemCursorLook : IDisposable
         var ids = SystemCursor.Ids.ToDictionary(c => c.Style, c => c.Id);
         CursorStyle[] kinds = [.. Usual, .. ids.Keys.Except(Usual)];
         var (drawn, checkedAt, next) = (TimeSpan.Zero, TimeSpan.MinValue / 2, 0);
-        var (away, backAt) = (false, TimeSpan.MinValue / 2);
+        var (away, backAt, heardAt) = (false, TimeSpan.MinValue / 2, TimeSpan.MinValue / 2);
         try
         {
             while (!_stop.WaitOne(0))
             {
-                var clicked = Messages();
+                var (heard, clicked) = Messages();
+                if (heard) heardAt = _clock.Elapsed;
                 var now = SystemCursor.OnScreen();
                 if (away && now.Style is not null) backAt = _clock.Elapsed;
                 away = now.Style is null;
@@ -147,7 +148,8 @@ public sealed class SystemCursorLook : IDisposable
                 if (other != CursorStyle.Unknown) Dress(ids[other], MouseLook.Look(other, _size), rest);
 
                 if (other != CursorStyle.Unknown || (now.Style is not null && !_look.Rests) || back) NextFrame(ref drawn);
-                else if (now.Touched) Wait(100);
+                // The mouse tells that it moves a moment before Windows shows it again.
+                else if (now.Touched) Wait(_clock.Elapsed - heardAt < JustBack ? 8u : 100);
                 else if (now.Style is null) _stop.WaitOne(100); // a game may have the mouse: not at every move of it
                 else if (IsAnimated(now.Style.Value)) _stop.WaitOne(33);
                 else Wait(told ? LookAgain : 30);
@@ -184,14 +186,15 @@ public sealed class SystemCursorLook : IDisposable
         MsgWaitForMultipleObjectsEx(1, &stop, ms, 0x4FF /* QS_ALLINPUT */, 4 /* MWMO_INPUTAVAILABLE */);
     }
 
-    /// <summary>Takes what the mouse told; whether a button went down.</summary>
-    private static unsafe bool Messages()
+    /// <summary>Takes what the mouse told: whether anything, and whether a button went down.</summary>
+    private static unsafe (bool Heard, bool Clicked) Messages()
     {
-        var clicked = false;
+        var (heard, clicked) = (false, false);
         while (PeekMessageW(out var message, 0, 0, 0, 1 /* PM_REMOVE */))
         {
             if (message.message == 0xFF /* WM_INPUT */)
             {
+                heard = true;
                 var input = new RAWINPUT();
                 var size = (uint)sizeof(RAWINPUT);
                 var got = GetRawInputData(message.lParam, 0x10000003 /* RID_INPUT */, &input, ref size, (uint)sizeof(RAWINPUTHEADER));
@@ -199,7 +202,7 @@ public sealed class SystemCursorLook : IDisposable
             }
             DispatchMessageW(ref message);
         }
-        return clicked;
+        return (heard, clicked);
     }
 
     private void Dress(int id, CursorVisual look, Drawing drawing)

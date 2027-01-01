@@ -82,21 +82,27 @@ internal static class MouseLookProbe
             var (gone, stays) = Touched(touch, ground);
             touched = $"{gone?.TotalMilliseconds:0} ms after a finger comes down it is gone (without the look {usually.Gone?.TotalMilliseconds:0} ms)";
             if (gone is null != usually.Gone is null || stays != usually.Stays) problems.Add($"a finger on the screen: gone {gone is not null}, stays so {stays}; without the look {usually.Gone is not null}, {usually.Stays}");
-            var (shown, plain) = (TimeSpan.Zero, TimeSpan.Zero);
-            var comes = Stopwatch.StartNew();
-            for (var last = TimeSpan.Zero; comes.ElapsedMilliseconds < 1200; last = comes.Elapsed)
+            // By a nudge, and another time by a stroke.
+            var (came, plain) = (new List<TimeSpan>(), new List<TimeSpan>());
+            for (var i = 0; i < 6; i++)
             {
-                // A nudge, a while later a stroke.
-                if (last == TimeSpan.Zero) mouse_event(1 /* MOVE */, -3, 0, 0, 0);
-                if (comes.ElapsedMilliseconds > 600) mouse_event(1, -3, 0, 0, 0);
-                Thread.Sleep(4);
-                if (!Showing()) continue;
-                if (shown == TimeSpan.Zero) shown = comes.Elapsed;
-                if (OnScreen() is var now && Same(now, originals[now.Style])) plain += comes.Elapsed - last;
+                if (i > 0) Touched(touch, ground, 300);
+                var (comes, last, shown, its) = (Stopwatch.StartNew(), TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
+                mouse_event(1 /* MOVE */, -12, 0, 0, 0);
+                for (; comes.ElapsedMilliseconds < 500; last = comes.Elapsed)
+                {
+                    if (i == 5) mouse_event(1, -3, 0, 0, 0);
+                    Thread.Sleep(4);
+                    if (!Showing()) continue;
+                    if (shown == TimeSpan.Zero) shown = comes.Elapsed;
+                    if (OnScreen() is var now && Same(now, originals[now.Style])) its += comes.Elapsed - last;
+                }
+                if (shown == TimeSpan.Zero) problems.Add("it does not come back when the mouse moves after a touch");
+                came.Add(shown);
+                plain.Add(its);
             }
-            touched += $", back after {shown.TotalMilliseconds:0} ms, {plain.TotalMilliseconds:0} ms of that as Windows has it";
-            if (shown == TimeSpan.Zero) problems.Add("it does not come back when the mouse moves after a touch");
-            if (plain.TotalMilliseconds > 60) problems.Add($"it looks as Windows has it for {plain.TotalMilliseconds:0} ms after a touch");
+            touched += $", back after {string.Join(", ", came.Select(t => $"{t.TotalMilliseconds:0}"))} ms, {string.Join(", ", plain.Select(t => $"{t.TotalMilliseconds:0}"))} ms of that as Windows has it";
+            if (plain.Max().TotalMilliseconds > 60) problems.Add($"it looks as Windows has it for {plain.Max().TotalMilliseconds:0} ms after a touch");
             Settled();
             foreach (var (style, picture) in All().Where(p => !Same(p.Value, dressed[p.Key]))) problems.Add($"{style} has another look after a touch");
         }
@@ -140,7 +146,7 @@ internal static class MouseLookProbe
     private static int Different(IReadOnlyList<Picture> pictures) => pictures.Zip(pictures.Skip(1), (a, b) => Same(a, b) ? 0 : 1).Sum();
 
     /// <summary>A finger taps: how long until the mouse is out of sight, and whether it stays so.</summary>
-    private static (TimeSpan? Gone, bool Stays) Touched(TouchInjector touch, Ground ground)
+    private static (TimeSpan? Gone, bool Stays) Touched(TouchInjector touch, Ground ground, int ms = 1500)
     {
         Move(ground.Left);
         Thread.Sleep(300);
@@ -148,7 +154,7 @@ internal static class MouseLookProbe
         TimeSpan? gone = null;
         var (up, seenAgain) = (false, 0);
         touch.Inject([new TouchPoint(0, TouchPhase.Down, ground.Right.X, ground.Right.Y)]);
-        while (clock.ElapsedMilliseconds < 1500)
+        while (clock.ElapsedMilliseconds < ms)
         {
             if (!up && clock.ElapsedMilliseconds >= 80)
             {
