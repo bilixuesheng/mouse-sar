@@ -168,15 +168,15 @@ internal static class MouseLookProbe
         return GetCursorInfo(ref info) && info.flags == 1;
     }
 
-    /// <summary>Waits until the arrow stays the same: swaying, it also comes past upright. Returns when it did.</summary>
+    /// <summary>Waits until the one on the screen stays the same: swaying, it also comes past upright. Returns when it did.</summary>
     private static TimeSpan Settled()
     {
         var clock = Stopwatch.StartNew();
-        var (last, since) = (Arrow(), TimeSpan.Zero);
+        var (last, since) = (OnScreen(), TimeSpan.Zero);
         while (clock.Elapsed - since < TimeSpan.FromMilliseconds(400) && clock.Elapsed < TimeSpan.FromSeconds(4))
         {
             Thread.Sleep(20);
-            if (Arrow() is var now && !Same(last, now)) (last, since) = (now, clock.Elapsed);
+            if (OnScreen() is var now && !Same(last, now)) (last, since) = (now, clock.Elapsed);
         }
         return since;
     }
