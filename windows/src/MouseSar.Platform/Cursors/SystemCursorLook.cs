@@ -96,7 +96,9 @@ public sealed class SystemCursorLook : IDisposable
         var window = CreateWindowExW(0, "Static", "Mouse SAR 鼠标换装", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, 0, 0);
         // Tells of every move and click wherever it is, without standing in the way of any.
         var mouse = new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0x100 /* RIDEV_INPUTSINK */, hwndTarget = window };
-        var told = RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+        var told = Mode != 7 && RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+        if (Mode == 8) Thread.CurrentThread.Priority = ThreadPriority.Normal;
+        var registered = told;
         var ids = SystemCursor.Ids.ToDictionary(c => c.Style, c => c.Id);
         CursorStyle[] kinds = [.. Usual, .. ids.Keys.Except(Usual)];
         var (drawn, checkedAt, next) = (TimeSpan.Zero, TimeSpan.MinValue / 2, 0);
@@ -109,6 +111,17 @@ public sealed class SystemCursorLook : IDisposable
                 var now = SystemCursor.OnScreen();
                 if (touched && !now.Touched) (backAt, awaited) = (_clock.Elapsed, true);
                 touched = now.Touched;
+                if (Mode == 10 && registered && now.Touched)
+                {
+                    var no = mouse with { dwFlags = 1, hwndTarget = 0 };
+                    RegisterRawInputDevices(ref no, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+                    registered = false;
+                }
+                else if (Mode == 10 && !registered && now.Style is not null)
+                {
+                    RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+                    registered = true;
+                }
                 Trace?.Invoke($"look: {now.Style?.ToString() ?? "none"}{(now.Touched ? " touched" : "")} {now.X},{now.Y}");
                 var back = _clock.Elapsed - backAt;
                 if (back < JustBack || _clock.Elapsed - checkedAt > TimeSpan.FromMilliseconds(4 * LookAgain))
@@ -163,7 +176,7 @@ public sealed class SystemCursorLook : IDisposable
                 if (other != CursorStyle.Unknown) Dress(ids[other], MouseLook.Look(other, _size), rest);
 
                 if (other != CursorStyle.Unknown || (now.Style is not null && !_look.Rests) || back < JustBack) NextFrame(ref drawn);
-                else if (now.Touched) Wait(100);
+                else if (now.Touched) Wait(Mode is 7 or 10 ? 8u : 100);
                 else if (now.Style is null) _stop.WaitOne(100); // a game may have the mouse: not at every move of it
                 else if (IsAnimated(now.Style.Value)) _stop.WaitOne(33);
                 else Wait(told ? LookAgain : 30);

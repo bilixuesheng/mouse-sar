@@ -127,10 +127,11 @@ internal static class MouseLookProbe
         using var touch = new TouchInjector();
         var originals = All();
         foreach (var again in new[] { 1, 2 })
-            foreach (var mode in new[] { 0, 1, 2, 3, 4, 5 })
+            foreach (var mode in new[] { 0, 6, 3, 7, 8, 10 })
             {
                 SystemCursorLook.Mode = mode;
-                var look = mode >= 2 ? new SystemCursorLook() : null;
+                var look = mode is not (0 or 6) ? new SystemCursorLook() : null;
+                using var sink = mode == 6 ? new Sink() : null;
                 Thread.Sleep(700);
                 var came = new List<string>();
                 for (var i = 0; i < 9; i++)
@@ -161,6 +162,29 @@ internal static class MouseLookProbe
                 Thread.Sleep(200);
             }
     }
+    private sealed class Sink : NativeWindow, IDisposable
+    {
+        private readonly ApplicationContext _context = new();
+        public Sink()
+        {
+            using var ready = new ManualResetEventSlim();
+            new Thread(() =>
+            {
+                CreateHandle(new CreateParams { Parent = -3 });
+                var d = new RID { page = 1, usage = 2, flags = 0x100, target = Handle };
+                if (!RegisterRawInputDevices(ref d, 1, Marshal.SizeOf<RID>())) Console.WriteLine("no raw input");
+                ready.Set();
+                Application.Run(_context);
+                d = d with { flags = 1, target = 0 };
+                RegisterRawInputDevices(ref d, 1, Marshal.SizeOf<RID>());
+                DestroyHandle();
+            }) { IsBackground = true }.Start();
+            ready.Wait();
+        }
+        public void Dispose() => _context.ExitThread();
+    }
+    [StructLayout(LayoutKind.Sequential)] private record struct RID { public ushort page, usage; public uint flags; public nint target; }
+    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(ref RID device, uint count, int size);
     [DllImport("user32.dll")] private static extern bool SetSystemCursor(nint cursor, int id);
     [DllImport("user32.dll")] private static extern nint CopyImage(nint image, uint type, int w, int h, uint flags);
     [DllImport("user32.dll")] private static extern nint LoadCursorW(nint instance, nint name);
