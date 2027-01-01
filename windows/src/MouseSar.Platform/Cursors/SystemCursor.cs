@@ -77,13 +77,16 @@ public static class SystemCursor
         return Handles.Value.TryGetValue(info.hCursor, out var style) ? style : CursorStyle.Custom;
     }
 
-    /// <summary>Where the system cursor is, and which standard one; null when nobody can see it, or it is a program's own.</summary>
-    internal static (int X, int Y, CursorStyle? Style) OnScreen()
+    /// <summary>
+    /// Where the system cursor is, and which standard one; null when nobody can see it, or it is a program's own. And whether
+    /// Windows put it away because a finger touches the screen: then it is back as soon as the mouse moves.
+    /// </summary>
+    internal static (int X, int Y, CursorStyle? Style, bool Touched) OnScreen()
     {
         var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
         if (!GetCursorInfo(ref info)) return default;
         CursorStyle? style = info.flags == CursorShowing && !_hidden && Handles.Value.TryGetValue(info.hCursor, out var standard) ? standard : null;
-        return (info.ptScreenPos.X, info.ptScreenPos.Y, style);
+        return (info.ptScreenPos.X, info.ptScreenPos.Y, style, (info.flags & 2 /* CURSOR_SUPPRESSED */) != 0);
     }
 
     [StructLayout(LayoutKind.Sequential)]

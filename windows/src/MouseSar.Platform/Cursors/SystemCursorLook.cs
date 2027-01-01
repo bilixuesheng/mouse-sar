@@ -36,7 +36,13 @@ public sealed class SystemCursorLook : IDisposable
     /// <summary>What each cursor looks like now, as far as this knows.</summary>
     private readonly Dictionary<CursorStyle, Drawing> _worn = [];
     private readonly Canvas _canvas = new();
-    private (int Width, int Height, int HotX, int HotY) _arrow;
+
+    /// <summary>
+    /// The one that tells whether Windows has loaded its own again: hardly ever on the screen, so that a picture of it put on
+    /// since cannot hide that.
+    /// </summary>
+    private const CursorStyle Witness = CursorStyle.Cross;
+    private (int Width, int Height, int HotX, int HotY) _witness;
 
     // For the 手机端, which draw it themselves. They ask from another thread.
     private readonly ConcurrentDictionary<(CursorStyle, int Step, float Unit), SystemCursorPicture> _pictures = new();
@@ -81,7 +87,12 @@ public sealed class SystemCursorLook : IDisposable
     private static bool IsAnimated(CursorStyle style) => style is CursorStyle.Wait or CursorStyle.AppStarting;
 
     /// <summary>All that one picture depends on.</summary>
-    private readonly record struct Drawing(double Scale, double BlurX, double BlurY, double Angle, double Seconds, float Unit, float Dpi);
+    private readonly record struct Drawing(double Scale, double BlurX, double BlurY, double Angle, double Seconds, float Unit, float Dpi)
+    {
+        /// <summary>Whether one may follow the other in a motion without a jump.</summary>
+        public bool Resembles(Drawing other) => (Unit, Dpi) == (other.Unit, other.Dpi) && Math.Abs(Scale - other.Scale) < 0.05
+            && Math.Abs(Angle - other.Angle) < 5 && Math.Abs(BlurX - other.BlurX) < 6 && Math.Abs(BlurY - other.BlurY) < 6;
+    }
 
     private void Run()
     {
@@ -90,27 +101,33 @@ public sealed class SystemCursorLook : IDisposable
         var mouse = new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0x100 /* RIDEV_INPUTSINK */, hwndTarget = window };
         var told = RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
         var ids = SystemCursor.Ids.ToDictionary(c => c.Style, c => c.Id);
+        // The witness first: until it is dressed nothing tells of another loading.
+        CursorStyle[] kinds = [Witness, .. Usual, .. ids.Keys.Except([Witness, .. Usual])];
         var (drawn, checkedAt, next) = (TimeSpan.Zero, TimeSpan.MinValue / 2, 0);
+        var (away, backAt) = (false, TimeSpan.MinValue / 2);
         try
         {
             while (!_stop.WaitOne(0))
             {
                 var clicked = Messages();
-                if (_clock.Elapsed - checkedAt > TimeSpan.FromMilliseconds(4 * LookAgain))
+                var now = SystemCursor.OnScreen();
+                if (away && now.Style is not null) backAt = _clock.Elapsed;
+                away = now.Style is null;
+                var back = _clock.Elapsed - backAt < JustBack;
+                if (back || _clock.Elapsed - checkedAt > TimeSpan.FromMilliseconds(4 * LookAgain))
                 {
                     checkedAt = _clock.Elapsed;
-                    // Windows has loaded its own again: another display, or the user chose others.
-                    var loaded = _worn.ContainsKey(CursorStyle.Arrow) && Shape(SystemCursor.Handle(CursorStyle.Arrow)) != _arrow;
+                    // Windows has loaded its own again: another display, the user chose others, or the mouse moves after a touch.
+                    var loaded = _worn.ContainsKey(Witness) && Shape(SystemCursor.Handle(Witness)) != _witness;
                     if (loaded) _worn.Clear();
                     TakePointerSize(loaded);
                 }
 
-                var now = SystemCursor.OnScreen();
                 _dpi = CursorOverlay.DpiScale(now.X, now.Y);
                 var unit = CursorArt.Unit * _dpi * _size;
                 var rest = new Drawing(1, 0, 0, 0, 0, unit, _dpi);
                 // The others wait for their turn, one a frame: all at once would take a moment.
-                var other = ids.Keys.FirstOrDefault(s => s != now.Style && !_worn.ContainsKey(s), CursorStyle.Unknown);
+                var other = kinds.FirstOrDefault(s => s != now.Style && !_worn.ContainsKey(s), CursorStyle.Unknown);
                 if (now.Style is { } style)
                 {
                     var frame = _look.Frame(now.X, now.Y, style, clicked, _size);
@@ -123,7 +140,7 @@ public sealed class SystemCursorLook : IDisposable
                         // Over a text or a link it becomes another one in the middle of the motion, which must not start upright.
                         next = (next + 1) % Usual.Length;
                         if (Usual[next] == style) next = (next + 1) % Usual.Length;
-                        Dress(ids[Usual[next]], frame with { Style = Usual[next] }, moved);
+                        if (!_worn[Usual[next]].Resembles(moved)) Dress(ids[Usual[next]], frame with { Style = Usual[next] }, moved);
                         NextFrame(ref drawn);
                         continue;
                     }
@@ -132,10 +149,11 @@ public sealed class SystemCursorLook : IDisposable
                 {
                     _look.Forget();
                 }
-                if (other == CursorStyle.Unknown) other = ids.Keys.FirstOrDefault(s => s != now.Style && _worn[s] != rest, CursorStyle.Unknown);
+                if (other == CursorStyle.Unknown) other = kinds.FirstOrDefault(s => s != now.Style && _worn[s] != rest, CursorStyle.Unknown);
                 if (other != CursorStyle.Unknown) Dress(ids[other], MouseLook.Look(other, _size), rest);
 
-                if (other != CursorStyle.Unknown || (now.Style is not null && !_look.Rests)) NextFrame(ref drawn);
+                if (other != CursorStyle.Unknown || (now.Style is not null && !_look.Rests) || back) NextFrame(ref drawn);
+                else if (now.Touched) Wait(100);
                 else if (now.Style is null) _stop.WaitOne(100); // a game may have the mouse: not at every move of it
                 else if (IsAnimated(now.Style.Value)) _stop.WaitOne(33);
                 else Wait(told ? LookAgain : 30);
@@ -152,6 +170,9 @@ public sealed class SystemCursorLook : IDisposable
 
     /// <summary>The ones it changes between most of the time.</summary>
     private static readonly CursorStyle[] Usual = [CursorStyle.Arrow, CursorStyle.IBeam, CursorStyle.Hand];
+
+    /// <summary>For this long after it was out of sight, Windows may still load its own ones.</summary>
+    private static readonly TimeSpan JustBack = TimeSpan.FromMilliseconds(500);
 
     private void NextFrame(ref TimeSpan drawn)
     {
@@ -197,7 +218,7 @@ public sealed class SystemCursorLook : IDisposable
         var cursor = Cursor(_canvas.Pixels[..(width * height)], width, height, hotX, hotY);
         if (cursor == 0) return;
         if (!SetSystemCursor(cursor, id)) DestroyCursor(cursor); // otherwise it is Windows's now
-        if (look.Style == CursorStyle.Arrow) _arrow = (width, height, hotX, hotY);
+        if (look.Style == Witness) _witness = (width, height, hotX, hotY);
     }
 
     private static unsafe nint Cursor(ReadOnlySpan<uint> argb, int width, int height, int hotX, int hotY)

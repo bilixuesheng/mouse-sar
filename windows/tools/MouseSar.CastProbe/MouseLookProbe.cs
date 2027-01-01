@@ -10,8 +10,9 @@ using MouseSar.Platform.Input;
 
 /// <summary>
 /// 鼠标换装: whether the real system cursor takes the look of a 独立光标, streaks and sways while the mouse moves, also where it
-/// becomes another one on its way, dips for a click, and is what it was before in the end; also when Windows loads its own cursors again meanwhile. Casts the
-/// screen while it does (cast-probe-mouse-look.h264), and measures what it costs.
+/// becomes another one on its way, dips for a click, goes away for a finger on the screen, and is what it was before in the
+/// end; also when Windows loads its own cursors again meanwhile. Casts the screen while it does (cast-probe-mouse-look.h264),
+/// and measures what it costs.
 /// </summary>
 internal static class MouseLookProbe
 {
@@ -77,14 +78,27 @@ internal static class MouseLookProbe
             }
             if (back is null) problems.Add("it does not come back when Windows loads its own cursors");
 
-            // Windows puts it away for a finger on the screen, until the mouse moves again.
+            // Windows puts it away for a finger on the screen, until the mouse moves again; then it loads its own.
             var (gone, stays) = Touched(touch, ground);
             touched = $"{gone?.TotalMilliseconds:0} ms after a finger comes down it is gone (without the look {usually.Gone?.TotalMilliseconds:0} ms)";
             if (gone is null != usually.Gone is null || stays != usually.Stays) problems.Add($"a finger on the screen: gone {gone is not null}, stays so {stays}; without the look {usually.Gone is not null}, {usually.Stays}");
-            Move(ground.Left);
+            var (shown, plain) = (TimeSpan.Zero, TimeSpan.Zero);
+            var comes = Stopwatch.StartNew();
+            for (var last = TimeSpan.Zero; comes.ElapsedMilliseconds < 1200; last = comes.Elapsed)
+            {
+                // A nudge, a while later a stroke.
+                if (last == TimeSpan.Zero) mouse_event(1 /* MOVE */, -3, 0, 0, 0);
+                if (comes.ElapsedMilliseconds > 600) mouse_event(1, -3, 0, 0, 0);
+                Thread.Sleep(4);
+                if (!Showing()) continue;
+                if (shown == TimeSpan.Zero) shown = comes.Elapsed;
+                if (OnScreen() is var now && Same(now, originals[now.Style])) plain += comes.Elapsed - last;
+            }
+            touched += $", back after {shown.TotalMilliseconds:0} ms, {plain.TotalMilliseconds:0} ms of that as Windows has it";
+            if (shown == TimeSpan.Zero) problems.Add("it does not come back when the mouse moves after a touch");
+            if (plain.TotalMilliseconds > 60) problems.Add($"it looks as Windows has it for {plain.TotalMilliseconds:0} ms after a touch");
             Settled();
-            if (!Showing()) problems.Add("it does not come back when the mouse moves after a touch");
-            if (!Same(still, Arrow())) problems.Add("it has another look after a touch");
+            foreach (var (style, picture) in All().Where(p => !Same(p.Value, dressed[p.Key]))) problems.Add($"{style} has another look after a touch");
         }
 
         // What it costs, without the cast and without watching.
