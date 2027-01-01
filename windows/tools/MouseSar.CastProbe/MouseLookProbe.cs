@@ -47,14 +47,13 @@ internal static class MouseLookProbe
             }
             var looks = Different(strokes);
             if (looks < 20) problems.Add($"only {looks} pictures while the mouse moves");
-            var stopped = clock.Elapsed;
-            while (!Same(still, Arrow()) && clock.Elapsed - stopped < TimeSpan.FromSeconds(3)) Thread.Sleep(20);
-            sways = clock.Elapsed - stopped;
+            sways = Settled();
             if (!Same(still, Arrow())) problems.Add("it does not come back to rest");
 
             mouse_event(0x0002 /* LEFTDOWN */, 0, 0, 0, 0);
             mouse_event(0x0004 /* LEFTUP */, 0, 0, 0, 0); // as quick as a tap on a phone
             var dips = Different(Watch(400));
+            Settled();
             if (dips < 4) problems.Add($"only {dips} pictures for a click");
             if (!Same(still, Arrow())) problems.Add("it does not come back from a click");
 
@@ -106,6 +105,19 @@ internal static class MouseLookProbe
         (a.Width, a.Height, a.HotX, a.HotY) == (b.Width, b.Height, b.HotX, b.HotY) && a.Argb.AsSpan().SequenceEqual(b.Argb);
 
     private static int Different(IReadOnlyList<Picture> pictures) => pictures.Zip(pictures.Skip(1), (a, b) => Same(a, b) ? 0 : 1).Sum();
+
+    /// <summary>Waits until the arrow stays the same: swaying, it also comes past upright. Returns when it did.</summary>
+    private static TimeSpan Settled()
+    {
+        var clock = Stopwatch.StartNew();
+        var (last, since) = (Arrow(), TimeSpan.Zero);
+        while (clock.Elapsed - since < TimeSpan.FromMilliseconds(400) && clock.Elapsed < TimeSpan.FromSeconds(4))
+        {
+            Thread.Sleep(20);
+            if (Arrow() is var now && !Same(last, now)) (last, since) = (now, clock.Elapsed);
+        }
+        return since;
+    }
 
     private static Dictionary<CursorStyle, Picture> All() => SystemCursor.Standard.ToDictionary(c => c.Value, c => Of(c.Key));
 

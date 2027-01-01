@@ -44,38 +44,34 @@ internal static class DressLook
         Info("moved");
         using var capture = Capture();
         Thread.Sleep(500);
-        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 64);
-        SystemParametersInfoW(0x2029, 0, 64, 1);
+        void Size(int size)
+        {
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", size);
+            SystemParametersInfoW(0x2029, 0, size, 1);
+        }
+        Size(64);
         Thread.Sleep(1000); Shown("size 64, Windows's own");
-        Swap("size 64, Windows makes it bigger", 60);
-        Say($"set to 32, not kept: {SystemParametersInfoW(0x2029, 0, 32, 0)}; registry {Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", "none")}");
-        Thread.Sleep(500); Shown("then, without loading again");
-        SetSystemCursor(Make(120, Green, 60), Arrow); Shown("then, 120 pixels set");
-        Swap("then", 120);
-        Say($"back to 64, not kept: {SystemParametersInfoW(0x2029, 0, 64, 0)}"); SystemParametersInfoW(0x57, 0, 0, 0);
-        Thread.Sleep(300); Shown("back");
-        Swap("back, Windows makes it bigger", 60);
-        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 32);
-        SystemParametersInfoW(0x2029, 0, 32, 1); SystemParametersInfoW(0x57, 0, 0, 0);
+        using (var look = new SystemCursorLook())
+        {
+            Thread.Sleep(1000); Shown("dressed"); Moves("dressed");
+            Size(48); Thread.Sleep(2500); Shown("dressed, now size 48"); Moves("size 48");
+            SystemParametersInfoW(0x57, 0, 0, 0); Thread.Sleep(2500); Shown("size 48, loaded again"); Moves("size 48, loaded again");
+            Size(32); Thread.Sleep(2500); Shown("dressed, now size 32"); Moves("size 32");
+            Size(48); Thread.Sleep(2500); Shown("dressed, size 48 again");
+        }
+        Thread.Sleep(300); Shown("off, size 48");
+        Size(32); SystemParametersInfoW(0x57, 0, 0, 0);
         Thread.Sleep(300); Shown("32 again");
         form.Invoke(form.Close);
     }
 
-    private static void Swap(string when, int size)
+    private static void Moves(string when)
     {
-        foreach (var moving in new[] { false, true })
-        {
-            Mark();
-            for (var i = 0; i < 120; i++)
-            {
-                DwmFlush();
-                if (moving) mouse_event(1, i % 60 < 30 ? 2 : -2, 0, 0, 0);
-                SetSystemCursor(Make(size, i % 2 == 0 ? Green : Magenta, size / 2), Arrow);
-            }
-            List<(TimeSpan At, int Magenta, int Green, int Other, Rectangle Box, uint Sample)> seen;
-            lock (Frames) seen = [.. Frames];
-            Say($"{when}, another picture of {size} each frame{(moving ? ", moving" : "")}: on the screen {string.Join(", ", seen.GroupBy(f => f.Box.Width).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} wide in {g.Count()}"))}");
-        }
+        Mark();
+        for (var i = 0; i < 120; i++) { Thread.Sleep(16); mouse_event(1, i % 60 < 30 ? 2 : -2, 0, 0, 0); }
+        List<(TimeSpan At, int Magenta, int Green, int Other, Rectangle Box, uint Sample)> seen;
+        lock (Frames) seen = [.. Frames];
+        Say($"{when}, moving: on the screen {string.Join(", ", seen.GroupBy(f => f.Box.Width / 10 * 10).OrderByDescending(g => g.Count()).Take(6).Select(g => $"about {g.Key} wide in {g.Count()}"))}");
     }
 
     private static void Shown(string when)

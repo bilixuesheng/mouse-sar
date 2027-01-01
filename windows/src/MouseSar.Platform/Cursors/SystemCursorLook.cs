@@ -90,8 +90,7 @@ public sealed class SystemCursorLook : IDisposable
         var mouse = new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0x100 /* RIDEV_INPUTSINK */, hwndTarget = window };
         var told = RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
         var ids = SystemCursor.Ids.ToDictionary(c => c.Style, c => c.Id);
-        var (drawn, checkedAt) = (TimeSpan.Zero, TimeSpan.Zero);
-        _size = PointerSize();
+        var (drawn, checkedAt) = (TimeSpan.Zero, TimeSpan.MinValue / 2);
         try
         {
             while (!_stop.WaitOne(0))
@@ -100,12 +99,10 @@ public sealed class SystemCursorLook : IDisposable
                 if (_clock.Elapsed - checkedAt > TimeSpan.FromMilliseconds(4 * LookAgain))
                 {
                     checkedAt = _clock.Elapsed;
-                    // Windows has loaded its own again: another display, or the user chose others, or another size.
-                    if (_worn.ContainsKey(CursorStyle.Arrow) && Shape(SystemCursor.Handle(CursorStyle.Arrow)) != _arrow)
-                    {
-                        _worn.Clear();
-                        _size = PointerSize();
-                    }
+                    // Windows has loaded its own again: another display, or the user chose others.
+                    var loaded = _worn.ContainsKey(CursorStyle.Arrow) && Shape(SystemCursor.Handle(CursorStyle.Arrow)) != _arrow;
+                    if (loaded) _worn.Clear();
+                    TakePointerSize(loaded);
                 }
 
                 var now = SystemCursor.OnScreen();
@@ -217,12 +214,27 @@ public sealed class SystemCursorLook : IDisposable
         return (bitmap.bmWidth, bitmap.bmHeight, icon.xHotspot, icon.yHotspot);
     }
 
-    /// <summary>How big the user has set the mouse pointer in Windows; 1 is the normal size.</summary>
-    private static float PointerSize()
+    /// <summary>
+    /// How big the user has set the mouse pointer in Windows: it stretches every cursor by that, but a new picture sometimes
+    /// only a moment after it is there, and then one that changes all the time flickers. So while this is on, Windows is
+    /// to leave the size alone, and the pictures are made as big. What the user has set stays as it is in the registry.
+    /// </summary>
+    private void TakePointerSize(bool again)
     {
-        var size = Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", null) as int? ?? 32;
-        return Math.Clamp(size / 32f, 1, Core.Protocol.CursorAppearance.MaxSizePercent / 100f);
+        var size = PointerSize();
+        if (size == _pointer && !again) return;
+        _pointer = size;
+        _size = Math.Clamp(size / (float)NormalPointer, 1, Core.Protocol.CursorAppearance.MaxSizePercent / 100f);
+        if (size != NormalPointer) SetPointerSize(NormalPointer);
     }
+
+    private const int NormalPointer = 32;
+    private int _pointer = NormalPointer;
+
+    private static int PointerSize() => Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", null) as int? ?? NormalPointer;
+
+    /// <summary>What the slider in the settings of Windows does, but not to be kept. It is not documented.</summary>
+    private static void SetPointerSize(int size) => SystemParametersInfoW(0x2029, 0, size, 0);
 
     private void OnExit(object? sender, EventArgs e) => Dispose();
 
@@ -232,6 +244,7 @@ public sealed class SystemCursorLook : IDisposable
         if (Interlocked.CompareExchange(ref s_on, null, this) != this) return;
         _stop.Set();
         if (Thread.CurrentThread != _thread) _thread.Join(TimeSpan.FromSeconds(1));
+        if (_pointer != NormalPointer) SetPointerSize(PointerSize());
         SystemParametersInfoW(0x57 /* SPI_SETCURSORS: what the user has chosen */, 0, 0, 0);
     }
 
