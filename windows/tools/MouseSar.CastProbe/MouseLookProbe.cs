@@ -6,6 +6,7 @@ using MouseSar.Core.Cast;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Platform.Cursors;
+using MouseSar.Platform.Input;
 
 /// <summary>
 /// 鼠标换装: whether the real system cursor takes the look of a 独立光标, streaks and sways while the mouse moves, also where it
@@ -20,13 +21,17 @@ internal static class MouseLookProbe
         using var ground = new Ground(display);
         Move(ground.Left);
         Thread.Sleep(200);
+        using var touch = new TouchInjector();
+        var usually = Touched(touch, ground);
+        Move(ground.Left);
+        Thread.Sleep(200);
         var objects = GetGuiResources(-1, 0) + GetGuiResources(-1, 1);
 
         var clock = Stopwatch.StartNew();
         var network = new PaceProbe.Network(clock);
         var look = new SystemCursorLook();
         var problems = new List<string>();
-        string resting, moving;
+        string resting, moving, touched;
         TimeSpan? back;
         TimeSpan sways;
         using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 12000, 60)))
@@ -71,6 +76,15 @@ internal static class MouseLookProbe
                 if (Same(still, Arrow())) back = clock.Elapsed - asked;
             }
             if (back is null) problems.Add("it does not come back when Windows loads its own cursors");
+
+            // Windows puts it away for a finger on the screen, until the mouse moves again.
+            var (gone, stays) = Touched(touch, ground);
+            touched = $"{gone?.TotalMilliseconds:0} ms after a finger comes down it is gone (without the look {usually.Gone?.TotalMilliseconds:0} ms)";
+            if (gone is null != usually.Gone is null || stays != usually.Stays) problems.Add($"a finger on the screen: gone {gone is not null}, stays so {stays}; without the look {usually.Gone is not null}, {usually.Stays}");
+            Move(ground.Left);
+            Settled();
+            if (!Showing()) problems.Add("it does not come back when the mouse moves after a touch");
+            if (!Same(still, Arrow())) problems.Add("it has another look after a touch");
         }
 
         // What it costs, without the cast and without watching.
@@ -98,7 +112,7 @@ internal static class MouseLookProbe
         File.WriteAllBytes(record, [.. network.Pictures().SelectMany(p => p.Frame.Data)]);
 
         Console.WriteLine($"The mouse in the look of a 独立光标: {(problems.Count == 0 ? "good" : string.Join("; ", problems))}; "
-            + $"sways for {sways.TotalMilliseconds:0} ms after it stops; back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone");
+            + $"sways for {sways.TotalMilliseconds:0} ms after it stops; back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone; {touched}");
         Console.WriteLine($"  at rest: {resting}");
         Console.WriteLine($"  moving: {moving}");
         return problems.Count == 0;
@@ -110,6 +124,35 @@ internal static class MouseLookProbe
         (a.Width, a.Height, a.HotX, a.HotY) == (b.Width, b.Height, b.HotX, b.HotY) && a.Argb.AsSpan().SequenceEqual(b.Argb);
 
     private static int Different(IReadOnlyList<Picture> pictures) => pictures.Zip(pictures.Skip(1), (a, b) => Same(a, b) ? 0 : 1).Sum();
+
+    /// <summary>A finger taps: how long until the mouse is out of sight, and whether it stays so.</summary>
+    private static (TimeSpan? Gone, bool Stays) Touched(TouchInjector touch, Ground ground)
+    {
+        Move(ground.Left);
+        Thread.Sleep(300);
+        var clock = Stopwatch.StartNew();
+        TimeSpan? gone = null;
+        var (up, seenAgain) = (false, 0);
+        touch.Inject([new TouchPoint(0, TouchPhase.Down, ground.Right.X, ground.Right.Y)]);
+        while (clock.ElapsedMilliseconds < 1500)
+        {
+            if (!up && clock.ElapsedMilliseconds >= 80)
+            {
+                up = true;
+                touch.Inject([new TouchPoint(0, TouchPhase.Up, ground.Right.X, ground.Right.Y)]);
+            }
+            if (!Showing()) gone ??= clock.Elapsed;
+            else if (gone is not null) seenAgain++;
+            Thread.Sleep(2);
+        }
+        return (gone, gone is not null && seenAgain == 0);
+    }
+
+    private static bool Showing()
+    {
+        var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        return GetCursorInfo(ref info) && info.flags == 1;
+    }
 
     /// <summary>Waits until the arrow stays the same: swaying, it also comes past upright. Returns when it did.</summary>
     private static TimeSpan Settled()
