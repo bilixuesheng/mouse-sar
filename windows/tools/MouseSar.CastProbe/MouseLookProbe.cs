@@ -6,11 +6,13 @@ using MouseSar.Core.Cast;
 using MouseSar.Core.Protocol;
 using MouseSar.Core.Session;
 using MouseSar.Platform.Cursors;
+using MouseSar.Platform.Input;
 
 /// <summary>
 /// 鼠标换装: whether the real system cursor takes the look of a 独立光标, streaks and sways while the mouse moves, also where it
-/// becomes another one on its way, dips for a click, and is what it was before in the end; also when Windows loads its own cursors again meanwhile. Casts the
-/// screen while it does (cast-probe-mouse-look.h264), and measures what it costs.
+/// becomes another one on its way, dips for a click, goes away for a finger on the screen, and is what it was before in the
+/// end; also when Windows loads its own cursors again meanwhile. Casts the screen while it does (cast-probe-mouse-look.h264),
+/// and measures what it costs.
 /// </summary>
 internal static class MouseLookProbe
 {
@@ -20,13 +22,18 @@ internal static class MouseLookProbe
         using var ground = new Ground(display);
         Move(ground.Left);
         Thread.Sleep(200);
+        using var touch = new TouchInjector();
+        var usually = Touched(touch, ground);
+        var (cameUsually, _) = Back(touch, ground, originals);
+        Move(ground.Left);
+        Thread.Sleep(200);
         var objects = GetGuiResources(-1, 0) + GetGuiResources(-1, 1);
 
         var clock = Stopwatch.StartNew();
         var network = new PaceProbe.Network(clock);
         var look = new SystemCursorLook();
         var problems = new List<string>();
-        string resting, moving;
+        string resting, moving, touched;
         TimeSpan? back;
         TimeSpan sways;
         using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 12000, 60)))
@@ -71,6 +78,17 @@ internal static class MouseLookProbe
                 if (Same(still, Arrow())) back = clock.Elapsed - asked;
             }
             if (back is null) problems.Add("it does not come back when Windows loads its own cursors");
+
+            // Windows puts it away for a finger on the screen, until the mouse moves again; then it loads its own.
+            var (gone, stays) = Touched(touch, ground);
+            touched = $"{gone?.TotalMilliseconds:0} ms after a finger comes down it is gone (without the look {usually.Gone?.TotalMilliseconds:0} ms)";
+            if (gone is null != usually.Gone is null || stays != usually.Stays) problems.Add($"a finger on the screen: gone {gone is not null}, stays so {stays}; without the look {usually.Gone is not null}, {usually.Stays}");
+            var (came, plain) = Back(touch, ground, originals);
+            touched += $", back after {Told(came)} ms (without the look {Told(cameUsually)}), {Told(plain)} ms of that as Windows has it";
+            if (Late(came) > Late(cameUsually) + 1) problems.Add($"after a touch it is back late {Late(came)} times of {came.Count}, without the look {Late(cameUsually)}");
+            if (plain.Max().TotalMilliseconds > 60) problems.Add($"it looks as Windows has it for {plain.Max().TotalMilliseconds:0} ms after a touch");
+            Settled();
+            foreach (var (style, picture) in All().Where(p => !Same(p.Value, dressed[p.Key]))) problems.Add($"{style} has another look after a touch");
         }
 
         // What it costs, without the cast and without watching.
@@ -93,12 +111,12 @@ internal static class MouseLookProbe
         Thread.Sleep(200);
         var after = All();
         foreach (var style in originals.Keys.Where(s => !Same(originals[s], after[s]))) problems.Add($"{style} is not what it was before");
-        var left = GetGuiResources(-1, 0) + GetGuiResources(-1, 1) - objects;
+        var left = (int)(GetGuiResources(-1, 0) + GetGuiResources(-1, 1)) - (int)objects;
         if (left > 20) problems.Add($"{left} objects left behind");
         File.WriteAllBytes(record, [.. network.Pictures().SelectMany(p => p.Frame.Data)]);
 
         Console.WriteLine($"The mouse in the look of a 独立光标: {(problems.Count == 0 ? "good" : string.Join("; ", problems))}; "
-            + $"sways for {sways.TotalMilliseconds:0} ms after it stops; back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone");
+            + $"sways for {sways.TotalMilliseconds:0} ms after it stops; back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone; {touched}");
         Console.WriteLine($"  at rest: {resting}");
         Console.WriteLine($"  moving: {moving}");
         return problems.Count == 0;
@@ -111,15 +129,74 @@ internal static class MouseLookProbe
 
     private static int Different(IReadOnlyList<Picture> pictures) => pictures.Zip(pictures.Skip(1), (a, b) => Same(a, b) ? 0 : 1).Sum();
 
-    /// <summary>Waits until the arrow stays the same: swaying, it also comes past upright. Returns when it did.</summary>
+    /// <summary>A finger taps: how long until the mouse is out of sight, and whether it stays so.</summary>
+    private static (TimeSpan? Gone, bool Stays) Touched(TouchInjector touch, Ground ground, int ms = 1500)
+    {
+        Move(ground.Left);
+        Thread.Sleep(300);
+        var clock = Stopwatch.StartNew();
+        TimeSpan? gone = null;
+        var (up, seenAgain) = (false, 0);
+        touch.Inject([new TouchPoint(0, TouchPhase.Down, ground.Right.X, ground.Right.Y)]);
+        while (clock.ElapsedMilliseconds < ms)
+        {
+            if (!up && clock.ElapsedMilliseconds >= 80)
+            {
+                up = true;
+                touch.Inject([new TouchPoint(0, TouchPhase.Up, ground.Right.X, ground.Right.Y)]);
+            }
+            if (!Showing()) gone ??= clock.Elapsed;
+            else if (gone is not null) seenAgain++;
+            Thread.Sleep(2);
+        }
+        return (gone, gone is not null && seenAgain == 0);
+    }
+
+    /// <summary>
+    /// After a touch the mouse moves again, by a nudge and other times by a stroke: when it is there, half a second if it
+    /// does not come until then, and for how long it looks as Windows has it.
+    /// </summary>
+    private static (List<TimeSpan> Came, List<TimeSpan> Plain) Back(TouchInjector touch, Ground ground, Dictionary<CursorStyle, Picture> originals)
+    {
+        var (came, plain) = (new List<TimeSpan>(), new List<TimeSpan>());
+        for (var i = 0; i < 6; i++)
+        {
+            Touched(touch, ground, 300);
+            var (comes, last, shown, its) = (Stopwatch.StartNew(), TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
+            mouse_event(1 /* MOVE */, -12, 0, 0, 0);
+            for (; comes.ElapsedMilliseconds < 500; last = comes.Elapsed)
+            {
+                if (i >= 3) mouse_event(1, -3, 0, 0, 0);
+                Thread.Sleep(4);
+                if (!Showing()) continue;
+                if (shown == TimeSpan.Zero) shown = comes.Elapsed;
+                if (OnScreen() is var now && Same(now, originals[now.Style])) its += comes.Elapsed - last;
+            }
+            came.Add(shown == TimeSpan.Zero ? comes.Elapsed : shown);
+            plain.Add(its);
+        }
+        return (came, plain);
+    }
+
+    private static string Told(List<TimeSpan> times) => string.Join(" ", times.Select(t => $"{t.TotalMilliseconds:0}"));
+
+    private static int Late(List<TimeSpan> times) => times.Count(t => t.TotalMilliseconds > 100);
+
+    private static bool Showing()
+    {
+        var info = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        return GetCursorInfo(ref info) && info.flags == 1;
+    }
+
+    /// <summary>Waits until the one on the screen stays the same: swaying, it also comes past upright. Returns when it did.</summary>
     private static TimeSpan Settled()
     {
         var clock = Stopwatch.StartNew();
-        var (last, since) = (Arrow(), TimeSpan.Zero);
+        var (last, since) = (OnScreen(), TimeSpan.Zero);
         while (clock.Elapsed - since < TimeSpan.FromMilliseconds(400) && clock.Elapsed < TimeSpan.FromSeconds(4))
         {
             Thread.Sleep(20);
-            if (Arrow() is var now && !Same(last, now)) (last, since) = (now, clock.Elapsed);
+            if (OnScreen() is var now && !Same(last, now)) (last, since) = (now, clock.Elapsed);
         }
         return since;
     }
