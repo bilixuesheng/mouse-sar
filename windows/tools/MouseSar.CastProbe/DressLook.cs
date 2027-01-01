@@ -44,26 +44,21 @@ internal static class DressLook
         Info("moved");
         using var capture = Capture();
         Thread.Sleep(500);
-        var look = new SystemCursorLook();
-        Thread.Sleep(1000);
-        Shown("100%");
-        Dpi(125); Shown("125%"); Keep("125");
-        Dpi(100); Shown("100% again");
-        // Another pointer size, the way Settings does it.
-        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 64);
-        Say($"size 64: {SystemParametersInfoW(0x2029, 0, 64, 1)}");
-        Thread.Sleep(2500); Shown("pointer size 64"); Keep("size64");
-        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", 32);
-        Say($"size 32: {SystemParametersInfoW(0x2029, 0, 32, 1)}");
-        Thread.Sleep(2500); Shown("pointer size 32"); Keep("size32");
-        look.Dispose();
-        Thread.Sleep(300); Shown("off"); Keep("off");
-        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f, 2.5f })
+        foreach (var size in new[] { 64, 128, 48, 32 })
         {
-            var (bgra, w, h, _) = CursorOverlay.RenderSample(MouseSar.Core.Session.MouseLook.Look(MouseSar.Core.Session.CursorStyle.Arrow), scale);
-            var packed = new MemoryStream();
-            using (var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Optimal)) z.Write(bgra);
-            Say($"scale {scale}: {w}x{h} packed {packed.ToArray().Length}");
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", size);
+            SystemParametersInfoW(0x2029, 0, size, 1);
+            Thread.Sleep(1500); Shown($"size {size}, Windows's own");
+            SetSystemCursor(Make(60, Green, 30), Arrow); Shown($"size {size}, 60 pixels set");
+            SystemParametersInfoW(0x57, 0, 0, 0);
+            Thread.Sleep(500); Shown($"size {size}, loaded again");
+            using (var look = new SystemCursorLook())
+            {
+                Thread.Sleep(1000); Shown($"size {size}, new look");
+                for (var i = 0; i < 12; i++) { mouse_event(1, i % 2 == 0 ? 6 : -6, 0, 0, 0); Thread.Sleep(16); }
+                lock (Frames) Say($"   moving: {Frames[^1].Box}");
+            }
+            Thread.Sleep(500); Shown($"size {size}, look off");
         }
         form.Invoke(form.Close);
     }

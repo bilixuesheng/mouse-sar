@@ -28,6 +28,7 @@ internal static class MouseLookProbe
         var problems = new List<string>();
         string resting, moving;
         TimeSpan? back;
+        TimeSpan sways;
         using (var sender = new VideoSender(network, source, new DisplayTarget(display), new CastSettings(0, 12000, 60)))
         {
             sender.Start();
@@ -46,7 +47,9 @@ internal static class MouseLookProbe
             }
             var looks = Different(strokes);
             if (looks < 20) problems.Add($"only {looks} pictures while the mouse moves");
-            Watch(1500);
+            var stopped = clock.Elapsed;
+            while (!Same(still, Arrow()) && clock.Elapsed - stopped < TimeSpan.FromSeconds(3)) Thread.Sleep(20);
+            sways = clock.Elapsed - stopped;
             if (!Same(still, Arrow())) problems.Add("it does not come back to rest");
 
             mouse_event(0x0002 /* LEFTDOWN */, 0, 0, 0, 0);
@@ -90,7 +93,7 @@ internal static class MouseLookProbe
         File.WriteAllBytes(record, [.. network.Pictures().SelectMany(p => p.Frame.Data)]);
 
         Console.WriteLine($"The mouse in the look of a 独立光标: {(problems.Count == 0 ? "good" : string.Join("; ", problems))}; "
-            + $"back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone");
+            + $"sways for {sways.TotalMilliseconds:0} ms after it stops; back after {back?.TotalMilliseconds:0} ms when Windows loads its own; {phone?.As(1).Packed.Length} bytes for a phone");
         Console.WriteLine($"  at rest: {resting}");
         Console.WriteLine($"  moving: {moving}");
         return problems.Count == 0;
