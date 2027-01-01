@@ -36,13 +36,7 @@ public sealed class SystemCursorLook : IDisposable
     /// <summary>What each cursor looks like now, as far as this knows.</summary>
     private readonly Dictionary<CursorStyle, Drawing> _worn = [];
     private readonly Canvas _canvas = new();
-
-    /// <summary>
-    /// The one that tells whether Windows has loaded its own again: hardly ever on the screen, so that a picture of it put on
-    /// since cannot hide that.
-    /// </summary>
-    private const CursorStyle Witness = CursorStyle.Cross;
-    private (int Width, int Height, int HotX, int HotY) _witness;
+    private readonly Dictionary<CursorStyle, (int Width, int Height, int HotX, int HotY)> _shapes = [];
 
     // For the 手机端, which draw it themselves. They ask from another thread.
     private readonly ConcurrentDictionary<(CursorStyle, int Step, float Unit), SystemCursorPicture> _pictures = new();
@@ -101,8 +95,7 @@ public sealed class SystemCursorLook : IDisposable
         var mouse = new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0x100 /* RIDEV_INPUTSINK */, hwndTarget = window };
         var told = RegisterRawInputDevices(ref mouse, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
         var ids = SystemCursor.Ids.ToDictionary(c => c.Style, c => c.Id);
-        // The witness first: until it is dressed nothing tells of another loading.
-        CursorStyle[] kinds = [Witness, .. Usual, .. ids.Keys.Except([Witness, .. Usual])];
+        CursorStyle[] kinds = [.. Usual, .. ids.Keys.Except(Usual)];
         var (drawn, checkedAt, next) = (TimeSpan.Zero, TimeSpan.MinValue / 2, 0);
         var (away, backAt) = (false, TimeSpan.MinValue / 2);
         try
@@ -117,10 +110,11 @@ public sealed class SystemCursorLook : IDisposable
                 if (back || _clock.Elapsed - checkedAt > TimeSpan.FromMilliseconds(4 * LookAgain))
                 {
                     checkedAt = _clock.Elapsed;
-                    // Windows has loaded its own again: another display, the user chose others, or the mouse moves after a touch.
-                    var loaded = _worn.ContainsKey(Witness) && Shape(SystemCursor.Handle(Witness)) != _witness;
-                    if (loaded) _worn.Clear();
-                    TakePointerSize(loaded);
+                    // Windows has loaded its own again: another display, the user chose others, or the mouse moves after a
+                    // touch, and then only some of them.
+                    var loaded = _shapes.Where(s => Shape(SystemCursor.Handle(s.Key)) != s.Value).Select(s => s.Key).ToList();
+                    foreach (var its in loaded) _worn.Remove(its);
+                    TakePointerSize(loaded.Count > 0);
                 }
 
                 _dpi = CursorOverlay.DpiScale(now.X, now.Y);
@@ -218,7 +212,7 @@ public sealed class SystemCursorLook : IDisposable
         var cursor = Cursor(_canvas.Pixels[..(width * height)], width, height, hotX, hotY);
         if (cursor == 0) return;
         if (!SetSystemCursor(cursor, id)) DestroyCursor(cursor); // otherwise it is Windows's now
-        if (look.Style == Witness) _witness = (width, height, hotX, hotY);
+        _shapes[look.Style] = (width, height, hotX, hotY);
     }
 
     private static unsafe nint Cursor(ReadOnlySpan<uint> argb, int width, int height, int hotX, int hotY)
