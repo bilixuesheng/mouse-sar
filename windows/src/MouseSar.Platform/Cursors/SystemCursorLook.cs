@@ -190,7 +190,8 @@ public sealed class SystemCursorLook : IDisposable
     {
         var header = new BITMAPINFOHEADER { biSize = (uint)sizeof(BITMAPINFOHEADER), biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32 };
         var color = CreateDIBSection(0, ref header, 0, out var bits, 0, 0);
-        var mask = CreateBitmap(width, height, 1, 1, 0);
+        // The alpha tells it all, but there has to be one. Its rows are whole numbers of two bytes.
+        var mask = CreateBitmap(width, height, 1, 1, new byte[(width + 15) / 16 * 2 * height]);
         try
         {
             if (color == 0 || mask == 0) return 0;
@@ -228,10 +229,10 @@ public sealed class SystemCursorLook : IDisposable
         if (size != NormalPointer) SetPointerSize(NormalPointer);
     }
 
-    private const int NormalPointer = 32;
+    internal const int NormalPointer = 32;
     private int _pointer = NormalPointer;
 
-    private static int PointerSize() => Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", null) as int? ?? NormalPointer;
+    internal static int PointerSize() => Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Cursors", "CursorBaseSize", null) as int? ?? NormalPointer;
 
     /// <summary>What the slider in the settings of Windows does, but not to be kept. It is not documented.</summary>
     private static void SetPointerSize(int size) => SystemParametersInfoW(0x2029, 0, size, 0);
@@ -374,7 +375,7 @@ public sealed class SystemCursorLook : IDisposable
     [DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint action, uint a, nint b, uint c);
     [DllImport("gdi32.dll")] private static extern int GetObjectW(nint handle, int size, out BITMAP bitmap);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint handle);
-    [DllImport("gdi32.dll")] private static extern nint CreateBitmap(int width, int height, uint planes, uint bits, nint data);
+    [DllImport("gdi32.dll")] private static extern nint CreateBitmap(int width, int height, uint planes, uint bits, byte[] data);
     [DllImport("gdi32.dll")] private static extern nint CreateDIBSection(nint dc, ref BITMAPINFOHEADER info, uint usage, out nint bits, nint section, uint offset);
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 }

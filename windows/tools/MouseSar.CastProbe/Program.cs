@@ -13,6 +13,11 @@ using MouseSar.Platform.Cursors;
 // same are noticed, whether a 独立光标 and the system cursor can be kept out of the picture, what the copies of the
 // system cursors look like, and whether the system cursor can look like a 独立光标 itself (鼠标换装).
 // Exit code 0 when all of it works.
+if (args is ["demo", ..])
+{
+    Demo.Run(args[1..]);
+    return 0;
+}
 if (args is ["dress"])
 {
     DressLook.Run();

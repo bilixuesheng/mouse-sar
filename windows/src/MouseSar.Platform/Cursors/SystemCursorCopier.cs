@@ -133,13 +133,14 @@ public sealed class SystemCursorCopier
 
     /// <summary>
     /// Windows shows its own cursors bigger or smaller on a display with another scaling than the main one; the handle
-    /// stays that of the main one's.
+    /// stays that of the main one's. And it stretches them by the size the user has set for the mouse pointer.
     /// </summary>
     private static int Percent(SystemCursor.CURSORINFO info)
     {
         if (!SystemCursor.IsStandard(info.hCursor)) return 100;
-        if (GetDpiForMonitor(MonitorFromPoint(info.ptScreenPos, 2 /* nearest */), 0, out var dpi, out _) != 0) return 100;
-        return (int)Math.Clamp(dpi * 100 / Math.Max(1, GetDpiForSystem()), 25, 400);
+        var pointer = SystemCursorLook.PointerSize() * 100 / SystemCursorLook.NormalPointer;
+        if (GetDpiForMonitor(MonitorFromPoint(info.ptScreenPos, 2 /* nearest */), 0, out var dpi, out _) != 0) return pointer;
+        return (int)Math.Clamp(dpi * pointer / Math.Max(1, GetDpiForSystem()), 25, 1600);
     }
 
     /// <summary>How many pictures an animated cursor has, and how long each shows. Windows tells only in a way it does not document.</summary>

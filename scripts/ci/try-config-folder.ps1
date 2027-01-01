@@ -1,10 +1,11 @@
-# Goes through the pages of the finished 电脑端, and tries 配置目录, 接收文件夹 and "启动时只待在托盘" the way a user does, through its
-# buttons. Leaves screenshots.
+# Goes through the pages of the finished 电脑端, and tries 鼠标换装, 配置目录, 接收文件夹 and "启动时只待在托盘" the way a user does,
+# through its buttons. Leaves screenshots.
 # For CI: it takes this computer's own Mouse SAR configuration apart.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Shots)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 if (-not $env:CI) { throw 'Only for CI: this replaces the configuration of the Mouse SAR on this computer.' }
+. "$PSScriptRoot/windows.ps1"
 
 $Exe = (Resolve-Path $Exe).Path
 $program = Split-Path $Exe
@@ -117,6 +118,16 @@ Stop-App
 Set-ItemProperty $looks AppsUseLightTheme 1
 Start-App
 Save-Pages 'light'
+
+# 鼠标换装: the switch dresses the mouse of this computer, and gives it back what it was.
+function Switch-Mouse { (Find 'DressMouseSwitch').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+Open-Page 'ControlItem'
+Assert (-not (Test-Dressed)) 'the mouse is the one of Windows at first'
+Switch-Mouse
+Wait-Until 'the mouse looks like a 独立光标' { Test-Dressed } | Out-Null
+Switch-Mouse
+Wait-Until 'the mouse is the one of Windows again' { -not (Test-Dressed) } | Out-Null
+
 $mine = Get-Identity $usual
 Assert ($null -ne $mine) 'the identity is in the usual folder at first'
 Show-Config
